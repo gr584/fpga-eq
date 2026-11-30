@@ -20,11 +20,22 @@ Stereo room-correction (frequency EQ) box built on an FPGA.
 
 The full design discussion so far (board choice, wiring, clock recovery, toolchains) is in [fpga-room-eq-conversation.md](fpga-room-eq-conversation.md). Read the relevant part of it before making hardware or architecture decisions.
 
+## Repo layout
+
+- `max1000/` — everything specific to the MAX1000 board goes here: HDL, Quartus project files, pin assignments, board wiring notes and test scripts.
+- Root — project-wide files only (this file, README, the design conversation record).
+
+## Tools on this machine (Windows)
+
+- **Quartus Prime Lite 25.1std** at `C:\altera_lite\25.1std` (MAX 10 device support installed). Tools are in `quartus/bin64` and are not on PATH by default, so call them by full path (e.g. `quartus_sh --flow compile <proj>`; a full compile of a trivial design takes ~25 s).
+- **MAX1000 programming:** the board's Arrow USB Programmer2 (FTDI, serial AR1PA6Y0) needs Arrow's Quartus JTAG plug-in, setup version 2.4 or newer (2.5 is current; the "AR" serial prefix means a post-June-2020 module, which older drivers don't support). Download folder: https://www.trenz-electronic.de/Downloads/?path=Trenz_Electronic/Software/Drivers/Arrow_USB_Programmer. Installed 2026-11-29; `jtagconfig` lists `Arrow-USB-Blaster [AR1PA6Y0]`. Program SRAM with `quartus_pgm -c "Arrow-USB-Blaster [AR1PA6Y0]" -m JTAG -o "p;<file>.sof"` (lost on power-cycle; the flash keeps its own image). "No JTAG hardware available" means the plug-in is missing.
+- Quartus 25.1 can drive the programmer natively ("USB-Blaster III mode") with no plug-in, but only after rewriting its FTDI EEPROM, which can't be undone with FTDI's own tool and stops the activity LED. Not used here.
+
 ## Current status (2026-11-29)
 
 Design stage only: no HDL, scripts or build files yet.
 
-- **First board:** Arrow MAX1000 (Intel MAX 10, already owned; 10M08 or 10M16 variant to confirm). Toolchain: Quartus Prime Lite.
+- **First board:** Arrow MAX1000 (Intel MAX 10, already owned). JTAG reads the chip as **10M08SA**; part number 10M08SAU169C8G is assumed from the MAX1000 docs. Toolchain: Quartus Prime Lite.
 - **Upgrade paths if it runs out:** Digilent Cmod A7-35T (Vivado) or Colorlight i9 + ext board (open toolchain).
 - **Dev OS:** Ubuntu LTS; 24.04 recommended because both Quartus Lite and Vivado support it.
 - **Test rig (HIL):** ESI Juli@ sound card. Juli@ optical out → PLR135 receiver → MAX1000 → coax resistor network → Juli@ coax in. Keep the Juli@ on its internal clock.
