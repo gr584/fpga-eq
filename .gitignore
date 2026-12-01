@@ -1,0 +1,22 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# VUnit / simulators
+sim/vunit_out/
+vunit_out/
+*.cf
+work-obj*.cf
+
+# Quartus build products (keep .qpf/.qsf/.sdc and sources)
+db/
+incremental_db/
+output_files/
+qdb/
+greybox_tmp/
+simulation/
+*.qws
+*.bak
+c5_pin_model_dump.txt

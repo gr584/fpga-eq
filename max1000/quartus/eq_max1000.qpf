@@ -1,0 +1,3 @@
+# Quartus Prime Lite project: FPGA room-correction box on the Arrow MAX1000.
+QUARTUS_VERSION = "25.1"
+PROJECT_REVISION = "eq_max1000"

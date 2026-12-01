@@ -1,0 +1,19 @@
+[project]
+name = "fpga-eq"
+version = "0.1.0"
+description = "Models, test runners and analysis tools for the FPGA room-correction project"
+requires-python = ">=3.12"
+dependencies = [
+    "numpy",
+    "scipy",
+    "vunit-hdl",
+    "pytest",
+    "pyserial>=3.5",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["model/tests"]
+pythonpath = ["."]
