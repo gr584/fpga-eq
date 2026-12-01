@@ -1,0 +1,10 @@
+# Same line endings (LF) on every machine: shell scripts must stay LF for bash,
+# and the repo is used on both Windows and Linux.
+* text=auto eol=lf
+
+# Binary files that may be added later
+*.sof binary
+*.pof binary
+*.npz binary
+*.wav binary
+*.pdf binary
