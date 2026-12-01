@@ -50,6 +50,12 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_out
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_out
 
+# Optical S/PDIF output: PLT133 transmitter on Pmod pin 4 (PIO_04)
+set_location_assignment PIN_M1 -to spdif_opt
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_opt
+set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_opt
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_opt
+
 set_location_assignment PIN_A8 -to led_lock
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_lock
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to led_lock

@@ -9,4 +9,4 @@ derive_clock_uncertainty
 set_false_path -from [get_ports {spdif_in}]
 # Outputs: the S/PDIF line (registered, its jitter is set by the clock, not by a
 # board-level setup/hold window) and the lock LED.
-set_false_path -to [get_ports {spdif_out led_lock}]
+set_false_path -to [get_ports {spdif_out spdif_opt led_lock}]

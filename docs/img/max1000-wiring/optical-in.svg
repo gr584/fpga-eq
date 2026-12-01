@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="472" viewBox="0 0 900 472" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<defs>
+<marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
+</defs>
+<rect x="1" y="1" width="898" height="470" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Optical input: PLR135 receiver</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">TOSLINK in → spdif_in (PIN_M3). U101 runs from the Pmod 3.3 V through an LC filter.</text>
+<rect x="40" y="84" width="170" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<polyline points="210,150 234,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="222.0" y="144" font-size="12" text-anchor="middle" fill="#57606a">6</text>
+<text x="201" y="154.5" font-size="13" text-anchor="end" fill="#1f2328">3.3 V</text>
+<polyline points="210,230 234,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="222.0" y="224" font-size="12" text-anchor="middle" fill="#57606a">5</text>
+<text x="201" y="234.5" font-size="13" text-anchor="end" fill="#1f2328">GND</text>
+<polyline points="210,310 234,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="222.0" y="304" font-size="12" text-anchor="middle" fill="#57606a">1</text>
+<text x="201" y="314.5" font-size="13" text-anchor="end" fill="#1f2328">PIO_01 · M3</text>
+<text x="125.0" y="108" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
+<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">J6 Pmod</text>
+<rect x="560" y="84" width="180" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<polyline points="560,150 536,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="548.0" y="144" font-size="12" text-anchor="middle" fill="#57606a">3</text>
+<text x="569" y="154.5" font-size="13" text-anchor="start" fill="#1f2328">Vcc</text>
+<polyline points="560,230 536,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="548.0" y="224" font-size="12" text-anchor="middle" fill="#57606a">2</text>
+<text x="569" y="234.5" font-size="13" text-anchor="start" fill="#1f2328">GND</text>
+<polyline points="560,310 536,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="548.0" y="304" font-size="12" text-anchor="middle" fill="#57606a">1</text>
+<text x="569" y="314.5" font-size="13" text-anchor="start" fill="#1f2328">Vout</text>
+<text x="650.0" y="108" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">U101</text>
+<text x="650.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">PLR135/T9</text>
+<text x="650.0" y="144" font-size="12.5" text-anchor="middle" fill="#57606a">optical receiver</text>
+<polyline points="234,150 330,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="330,150 340,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="380,150 390,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M340,150 a5,5 0 0 1 10,0 a5,5 0 0 1 10,0 a5,5 0 0 1 10,0 a5,5 0 0 1 10,0" fill="none" stroke="#1f2328" stroke-width="2.2"/>
+<text x="360" y="135" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">L101</text>
+<text x="360" y="172" font-size="13" text-anchor="middle" fill="#1f2328">47 µH</text>
+<polyline points="390,150 536,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450" cy="150" r="4" fill="#cf222e"/>
+<polyline points="450,150 450,170" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="450,170 450,186" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="450,194 450,210" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="437,186 463,186" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="437,194 463,194" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="469" y="187" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">C101</text>
+<text x="469" y="204" font-size="13" text-anchor="start" fill="#1f2328">100 nF</text>
+<polyline points="450,210 450,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="450" cy="230" r="4" fill="#57606a"/>
+<polyline points="234,230 536,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="282" y="142" font-size="13" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
+<text x="282" y="222" font-size="13" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
+<polyline points="536,310 234,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M391,304 L379,310 L391,316 z" fill="#0969da"/>
+<text x="385" y="300" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">spdif_in</text>
+<rect x="740" y="189.0" width="16" height="56" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.6"/>
+<circle cx="748.0" cy="217" r="4.5" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
+<polyline points="872,217 760,217" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="872" y="186" font-size="12.5" text-anchor="end" fill="#57606a">TOSLINK fibre in</text>
+<text x="872" y="266" font-size="12.5" text-anchor="end" fill="#57606a">Juli@ optical out</text>
+<text x="872" y="283" font-size="12.5" text-anchor="end" fill="#57606a">or VT1708S optical out</text>
+<text x="24" y="384" font-size="12.5" text-anchor="start" fill="#57606a">L101 and C101 within 7 mm of U101 (datasheet application circuit). U101 must run from 3.3 V, not 5 V: its output then stays</text>
+<text x="24" y="404" font-size="12.5" text-anchor="start" fill="#57606a">below the FPGA's 4.12 V limit.</text>
+<text x="24" y="430" font-size="12.5" text-anchor="start" fill="#57606a">Pin numbers are for PLR135/T9. PLR135/T numbers them the other way (1 Vcc, 3 Vout); the physical order is the same, so wire</text>
+<text x="24" y="450" font-size="12.5" text-anchor="start" fill="#57606a">by name.</text>
+</svg>

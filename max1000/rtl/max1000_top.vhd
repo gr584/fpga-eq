@@ -4,6 +4,10 @@
 --   clk12m    PIN_H6  12 MHz board oscillator
 --   spdif_in  PIN_M3  Pmod pin 1 (PLR135 optical receiver output), 3.3 V Schmitt trigger
 --   spdif_out PIN_L3  Pmod pin 2 (coax resistor network), 3.3-V LVTTL 8 mA
+--   spdif_opt PIN_M1  Pmod pin 4 (optical transmitter, PLT133), 3.3-V LVTTL 8 mA
+--             Same S/PDIF stream as spdif_out. Each pin has its own copy of the output
+--             register (packed into the I/O element), so the two pins switch together
+--             and neither load affects the other.
 --   led_lock  PIN_A8  LED1: on while the receiver and the ASRC tracker are locked
 --
 -- Clock: altpll, 12 MHz * 213 / 26 = 98.3077 MHz (+35 ppm against the nominal
@@ -22,6 +26,7 @@ entity max1000_top is
     clk12m    : in  std_logic;
     spdif_in  : in  std_logic;
     spdif_out : out std_logic;
+    spdif_opt : out std_logic;
     led_lock  : out std_logic
   );
 end entity;
@@ -78,6 +83,16 @@ architecture rtl of max1000_top is
   signal rx_locked    : std_logic;
   signal track_locked : std_logic;
   signal led          : std_logic := '0';
+
+  -- S/PDIF output, retimed once per pin. preserve/dont_merge stop Quartus merging the
+  -- two identical registers, so each can sit in its pin's I/O element.
+  signal spdif_o      : std_logic;
+  signal out_coax     : std_logic := '0';
+  signal out_opt      : std_logic := '0';
+  attribute preserve   : boolean;
+  attribute dont_merge : boolean;
+  attribute preserve   of out_coax, out_opt : signal is true;
+  attribute dont_merge of out_coax, out_opt : signal is true;
 begin
 
   pll_in <= '0' & clk12m;
@@ -135,7 +150,7 @@ begin
     generic map (G_CLK_HZ => CLK_HZ)
     port map (
       clk => clk, rst => rst,
-      spdif_i => spdif_in, spdif_o => spdif_out,
+      spdif_i => spdif_in, spdif_o => spdif_o,
       out_valid => open, out_a => open, out_b => open,
       out_tick => open, ui_tick => open,
       rx_locked => rx_locked, rate => open, track_locked => track_locked, muted => open);
@@ -148,5 +163,16 @@ begin
   end process;
 
   led_lock <= led;
+
+  p_out : process (clk)
+  begin
+    if rising_edge(clk) then
+      out_coax <= spdif_o;
+      out_opt  <= spdif_o;
+    end if;
+  end process;
+
+  spdif_out <= out_coax;
+  spdif_opt <= out_opt;
 
 end architecture;

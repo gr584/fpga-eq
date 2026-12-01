@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="470" viewBox="0 0 900 470" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<defs>
+<marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
+</defs>
+<rect x="1" y="1" width="898" height="468" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Final use (planned)</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">A DIX4192 board does the S/PDIF line interfaces and clock; the MAX1000 does the EQ.</text>
+<rect x="792" y="22" width="84" height="22" rx="11" fill="#fff8c5" stroke="#9a6700" stroke-width="1"/>
+<text x="834.0" y="37.5" font-size="12" text-anchor="middle" fill="#9a6700" font-weight="600">PLANNED</text>
+<rect x="24" y="120" width="150" height="80" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="38" y="143" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Source</text>
+<text x="38" y="161" font-size="12" text-anchor="start" fill="#57606a">TV, streamer, player</text>
+<polyline points="174,160 262,160" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="218" y="150" font-size="12" text-anchor="middle" fill="#57606a">optical</text>
+<rect x="266" y="80" width="380" height="230" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="280" y="103" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">DIX4192 board</text>
+<text x="280" y="121" font-size="12" text-anchor="start" fill="#57606a">own 3.3 V / 1.8 V regulators</text>
+<rect x="278" y="138" width="114" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="335.0" y="157.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">PLR135</text>
+<text x="335.0" y="174.0" font-size="12" text-anchor="middle" fill="#57606a">optical in</text>
+<rect x="410" y="130" width="114" height="100" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="467.0" y="177.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">DIX4192</text>
+<text x="467.0" y="194.0" font-size="12" text-anchor="middle" fill="#57606a">DIR · DIT · ports</text>
+<rect x="278" y="196" width="114" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="335.0" y="215.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">24.576 MHz</text>
+<text x="335.0" y="232.0" font-size="12" text-anchor="middle" fill="#57606a">oscillator</text>
+<rect x="542" y="128" width="92" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="588.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">coax out</text>
+<text x="588.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">R + T</text>
+<rect x="542" y="190" width="92" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="588.0" y="209.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">PLT133</text>
+<text x="588.0" y="226.0" font-size="12" text-anchor="middle" fill="#57606a">optical out</text>
+<polyline points="392,160 410,160" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="392,218 410,218" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="524,150 542,150" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="524,212 542,212" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="716" y="100" width="160" height="80" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="730" y="123" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">AVR / soundbar</text>
+<text x="730" y="141" font-size="12" text-anchor="start" fill="#57606a">coax in</text>
+<rect x="716" y="200" width="160" height="80" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="730" y="223" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Active speakers</text>
+<text x="730" y="241" font-size="12" text-anchor="start" fill="#57606a">or AVR, optical in</text>
+<polyline points="634,150 712,140" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="634,212 712,240" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<rect x="266" y="350" width="380" height="90" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="280" y="373" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Arrow MAX1000</text>
+<text x="280" y="391" font-size="12" text-anchor="start" fill="#57606a">I²S in / out, EQ (IIR / FIR),</text>
+<text x="280" y="409" font-size="12" text-anchor="start" fill="#57606a">SPI setup of the DIX4192</text>
+<polyline points="464,310 464,346" fill="none" stroke="#0969da" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="464,346 464,310" fill="none" stroke="#0969da" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="476" y="326" font-size="12" text-anchor="start" fill="#57606a">I²S in + out, RXCKO, SPI, RST, INT</text>
+<text x="476" y="342" font-size="12" text-anchor="start" fill="#57606a">MKR headers J1 / J2, 3.3 V logic</text>
+<rect x="24" y="350" width="200" height="90" rx="10" fill="#ffffff" stroke="#57606a" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="38" y="373" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Later</text>
+<text x="38" y="395" font-size="12" text-anchor="start" fill="#57606a">HDMI eARC in (SiI9437)</text>
+<text x="38" y="411" font-size="12" text-anchor="start" fill="#57606a">UMIK-1 mic + REW</text>
+<text x="38" y="427" font-size="12" text-anchor="start" fill="#57606a">for measuring</text>
+<text x="716" y="322" font-size="12" text-anchor="start" fill="#57606a">Coax to a TV or AVR:</text>
+<text x="716" y="338" font-size="12" text-anchor="start" fill="#57606a">add the pulse</text>
+<text x="716" y="354" font-size="12" text-anchor="start" fill="#57606a">transformer</text>
+</svg>

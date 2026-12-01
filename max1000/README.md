@@ -25,15 +25,18 @@ Build products (`quartus/db/`, `incremental_db/`, `output_files/`) are git-ignor
 
 ## Pins
 
-From Part 3 of [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md)
-(wiring of the PLR135 optical receiver and the coax output network is drawn there).
-They were not yet checked against the board schematic.
+From Part 3 of [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md).
+**External wiring** (Pmod pin map, optical receiver and transmitter, coax network,
+optional extras, the planned DIX4192 board, bring-up checklist) is in
+[docs/max1000-wiring.md](../docs/max1000-wiring.md), checked against the board
+schematics and part datasheets.
 
 | Signal | Pin | I/O standard | Connection |
 |---|---|---|---|
 | `clk12m` | PIN_H6 | 3.3-V LVTTL | 12 MHz board oscillator |
-| `spdif_in` | PIN_M3 | 3.3 V Schmitt Trigger | Pmod pin 1 ← PLR135/T9 Vout (TOSLINK receiver) |
-| `spdif_out` | PIN_L3 | 3.3-V LVTTL, 8 mA, fast output register | Pmod pin 2 → R1 220 Ω → C2 100 nF → RCA (R2 110 Ω to GND) |
+| `spdif_in` | PIN_M3 | 3.3 V Schmitt Trigger | Pmod pin 1 ← PLR135/T9 Vout (TOSLINK receiver U101) |
+| `spdif_out` | PIN_L3 | 3.3-V LVTTL, 8 mA, fast output register | Pmod pin 2 → R101 220 Ω → C102 100 nF → RCA J101 (R102 110 Ω to GND) |
+| `spdif_opt` | PIN_M1 | 3.3-V LVTTL, 8 mA, fast output register | Pmod pin 4 → PLT133/T10W Vin (TOSLINK transmitter); same stream as `spdif_out` |
 | `led_lock` | PIN_A8 | 3.3-V LVTTL, 8 mA | LED1: on while the receiver and the ASRC tracker are locked |
 
 All other pins are reserved as inputs, tri-stated. Pmod pin 5 = GND, pin 6 = 3.3 V
