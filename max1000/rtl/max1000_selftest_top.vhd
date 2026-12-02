@@ -8,8 +8,10 @@
 --   uart_rxd  PIN_A4  FT2232H BDBUS0 (TXD of the PC side) -> FPGA
 --   uart_txd  PIN_B4  FPGA -> FT2232H BDBUS1 (RXD)
 --   btn_n     PIN_E6  USER_BTN, low when pressed: cycles the source rate
---   spdif_out PIN_L3  eq_rx_asrc S/PDIF output (Pmod)
---   test_out  PIN_M2  copy of the internal source line (Pmod), for a scope
+--   spdif_out         eq_rx_asrc S/PDIF output
+--   test_out          copy of the internal source line, for a scope
+--             These two come from max1000/quartus_selftest/pins_mkr.tcl (MKR header J2,
+--             default) or pins_pmod.tcl (Pmod J6): max1000/build_selftest.sh [mkr|pmod].
 --   led[7:0]  LED8..LED1 = PIN_D8 C10 C9 B10 A10 A11 A9 A8, active high
 -- PLL and reset as in max1000_top (12 MHz * 213 / 26 = 98.3077 MHz).
 library ieee;

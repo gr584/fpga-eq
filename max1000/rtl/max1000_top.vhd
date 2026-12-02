@@ -1,10 +1,12 @@
 -- MAX1000 (10M08SAU169C8G) top level: S/PDIF in -> receiver + ASRC -> S/PDIF out (48 kHz).
 --
--- Pins (max1000/README.md, fpga-room-eq-conversation.md Part 3):
+-- Pins (max1000/README.md, docs/max1000-wiring.md). The external S/PDIF pins come from
+-- max1000/quartus/pins_mkr.tcl (MKR header J2, default) or pins_pmod.tcl (Pmod J6),
+-- chosen by max1000/build.sh [mkr|pmod]:
 --   clk12m    PIN_H6  12 MHz board oscillator
---   spdif_in  PIN_M3  Pmod pin 1 (PLR135 optical receiver output), 3.3 V Schmitt trigger
---   spdif_out PIN_L3  Pmod pin 2 (coax resistor network), 3.3-V LVTTL 8 mA
---   spdif_opt PIN_M1  Pmod pin 4 (optical transmitter, PLT133), 3.3-V LVTTL 8 mA
+--   spdif_in          PLR135 optical receiver output, 3.3 V Schmitt trigger
+--   spdif_out         coax resistor network, 3.3-V LVTTL 8 mA
+--   spdif_opt         optical transmitter (PLT133), 3.3-V LVTTL 8 mA
 --             Same S/PDIF stream as spdif_out. Each pin has its own copy of the output
 --             register (packed into the I/O element), so the two pins switch together
 --             and neither load affects the other.
