@@ -7,7 +7,7 @@
 </defs>
 <rect x="1" y="1" width="898" height="656" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Coax input front end (proposed)</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">RCA → comparator → a free Pmod pin. Lets the board take the Juli@'s coax out as well as optical.</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">RCA → comparator → MKR J2-3 (D8), or Pmod J6-7. Lets the board take the Juli@'s coax out too.</text>
 <rect x="678" y="22" width="198" height="22" rx="11" fill="#fff8c5" stroke="#9a6700" stroke-width="1"/>
 <text x="777.0" y="37.5" font-size="12" text-anchor="middle" fill="#9a6700" font-weight="600">PROPOSED · NOT BUILT</text>
 <polyline points="94,200 64,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
@@ -141,26 +141,30 @@
 <text x="592" y="312" font-size="12" text-anchor="end" fill="#57606a">6 SHDN</text>
 <rect x="760" y="196" width="120" height="260" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="760,230 736,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="748.0" y="224" font-size="12" text-anchor="middle" fill="#57606a">7</text>
-<text x="769" y="234.5" font-size="13" text-anchor="start" fill="#1f2328">PIO_05 · N3</text>
-<polyline points="760,330 736,330" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="748.0" y="324" font-size="12" text-anchor="middle" fill="#57606a">12</text>
-<text x="769" y="334.5" font-size="13" text-anchor="start" fill="#1f2328">3.3 V</text>
-<polyline points="760,400 736,400" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="748.0" y="394" font-size="12" text-anchor="middle" fill="#57606a">11</text>
-<text x="769" y="404.5" font-size="13" text-anchor="start" fill="#1f2328">GND</text>
-<text x="820.0" y="300" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">J6</text>
+<text x="769" y="234.5" font-size="13" text-anchor="start" fill="#1f2328">D8 · J13</text>
+<polyline points="760,340 736,340" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="769" y="344.5" font-size="13" text-anchor="start" fill="#1f2328">3.3 V</text>
+<polyline points="760,410 736,410" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="769" y="414.5" font-size="13" text-anchor="start" fill="#1f2328">GND</text>
+<text x="820.0" y="286" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
+<text x="820.0" y="304" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2 (Pmod J6)</text>
+<text x="755" y="224" font-size="12" text-anchor="end" fill="#57606a">J2-3</text>
+<text x="769" y="251" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-7 · N3</text>
+<text x="755" y="334" font-size="12" text-anchor="end" fill="#57606a">J2-12</text>
+<text x="769" y="361" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-12</text>
+<text x="755" y="404" font-size="12" text-anchor="end" fill="#57606a">J2-11</text>
+<text x="769" y="431" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-11</text>
 <text x="678" y="222" font-size="12" text-anchor="start" fill="#57606a">5 OUT</text>
 <polyline points="690,230 736,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="712,330 712,316" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="700,316 724,316" fill="none" stroke="#cf222e" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="712" y="309" font-size="12.5" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
-<polyline points="736,330 712,330" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="736,400 712,400" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="712,400 712,410" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="700,410 724,410" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="704.5,415 719.5,415" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="709,420 715,420" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="696,340 696,326" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="684,326 708,326" fill="none" stroke="#cf222e" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="696" y="319" font-size="12.5" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
+<polyline points="736,340 696,340" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="736,410 696,410" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="696,410 696,420" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="684,420 708,420" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="688.5,425 703.5,425" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="693,430 699,430" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="24" y="566" width="852" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="40" y="590" font-size="12.5" text-anchor="start" fill="#1f2328">R105/R106/R107 set IN− ≈ 20 mV above VREF (1.64 V), so with no signal the output sits low instead of chattering.</text>
 <text x="40" y="609" font-size="12.5" text-anchor="start" fill="#1f2328">TLV3501: 4.5 ns, 6 mV hysteresis, push-pull output straight to a 3.3 V Schmitt pin; SHDN low = on. Own design, not</text>

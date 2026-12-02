@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="568" viewBox="0 0 900 568" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="612" viewBox="0 0 900 612" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="566" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">MAX1000 Pmod header J6: what goes where</text>
+<rect x="1" y="1" width="898" height="610" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">MAX1000 Pmod header J6 (alternative pin set)</text>
 <text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Board seen from above, USB connector away from you, J6 at the board edge nearest you. Square pad = pin 1.</text>
 <rect x="30" y="236" width="840" height="150" rx="10" fill="#eef6ee" stroke="#8fb996" stroke-width="1.5"/>
 <rect x="46" y="268" width="776" height="86" rx="6" fill="#2d333b" stroke="#2d333b" stroke-width="1.6"/>
@@ -81,15 +81,17 @@
 <text x="854" y="258" font-size="12.5" text-anchor="end" fill="#3d7a46" stroke="#eef6ee" stroke-width="5" stroke-linejoin="round" paint-order="stroke">↑ USB connector this way (away from you)</text>
 <text x="854" y="376" font-size="12.5" text-anchor="end" fill="#3d7a46" stroke="#eef6ee" stroke-width="5" stroke-linejoin="round" paint-order="stroke">board edge (socket opening faces you) ↓</text>
 <circle cx="39" cy="492" r="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2.2"/>
-<text x="54" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">S/PDIF signal (normal build)</text>
-<circle cx="296.20000000000005" cy="492" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
-<text x="311.20000000000005" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">3.3 V</text>
-<circle cx="383.20000000000005" cy="492" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2.2"/>
-<text x="398.20000000000005" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
-<circle cx="455.40000000000003" cy="492" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2.2"/>
-<text x="470.40000000000003" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">self-test build / free</text>
-<circle cx="668.2" cy="492" r="8" fill="#fff8c5" stroke="#9a6700" stroke-width="2.2"/>
-<text x="683.2" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">proposed</text>
+<text x="54" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">S/PDIF signal (Pmod set)</text>
+<circle cx="266.6" cy="492" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
+<text x="281.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">3.3 V</text>
+<circle cx="353.6" cy="492" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2.2"/>
+<text x="368.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
+<circle cx="425.8" cy="492" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2.2"/>
+<text x="440.8" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">self-test build / free</text>
+<circle cx="638.6" cy="492" r="8" fill="#fff8c5" stroke="#9a6700" stroke-width="2.2"/>
+<text x="653.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">proposed</text>
 <text x="30" y="522" font-size="12.5" text-anchor="start" fill="#57606a">Labels: signal in the normal build, FPGA pin · Pmod name, what it connects to, (use in the self-test build).</text>
 <text x="30" y="547" font-size="12.5" text-anchor="start" fill="#57606a">Inner row = pins 1–6, edge row = pins 7–12. All PIO pins are bank 2, 3.3 V; nothing sits between the FPGA and J6.</text>
+<text x="30" y="572" font-size="12.5" text-anchor="start" fill="#57606a">These pins are used only by build.sh pmod and build_selftest.sh pmod (pins_pmod.tcl); the default build puts S/PDIF on MKR</text>
+<text x="30" y="591" font-size="12.5" text-anchor="start" fill="#57606a">J2.</text>
 </svg>

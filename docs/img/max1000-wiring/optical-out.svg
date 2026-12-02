@@ -7,19 +7,22 @@
 </defs>
 <rect x="1" y="1" width="898" height="492" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Optical output: PLT133 transmitter</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_opt (PIN_M1) → TOSLINK out. Same stream as the coax output, its own output register.</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_opt → TOSLINK out: MKR J2-5 (D10, PIN_K12), or Pmod J6-4 (PIN_M1). Same stream as the coax output.</text>
 <rect x="40" y="84" width="170" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="210,150 234,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="222.0" y="144" font-size="12" text-anchor="middle" fill="#57606a">6</text>
 <text x="201" y="154.5" font-size="13" text-anchor="end" fill="#1f2328">3.3 V</text>
 <polyline points="210,230 234,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="222.0" y="224" font-size="12" text-anchor="middle" fill="#57606a">5</text>
 <text x="201" y="234.5" font-size="13" text-anchor="end" fill="#1f2328">GND</text>
 <polyline points="210,310 234,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="222.0" y="304" font-size="12" text-anchor="middle" fill="#57606a">4</text>
-<text x="201" y="314.5" font-size="13" text-anchor="end" fill="#1f2328">PIO_04 · M1</text>
+<text x="201" y="314.5" font-size="13" text-anchor="end" fill="#1f2328">D10 · K12</text>
 <text x="125.0" y="108" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
-<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">J6 Pmod</text>
+<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2 (Pmod J6)</text>
+<text x="215" y="144" font-size="12" text-anchor="start" fill="#57606a">J2-12</text>
+<text x="201" y="171" font-size="12" text-anchor="end" fill="#57606a">Pmod J6-6</text>
+<text x="215" y="224" font-size="12" text-anchor="start" fill="#57606a">J2-11</text>
+<text x="201" y="251" font-size="12" text-anchor="end" fill="#57606a">Pmod J6-5</text>
+<text x="215" y="304" font-size="12" text-anchor="start" fill="#57606a">J2-5</text>
+<text x="201" y="331" font-size="12" text-anchor="end" fill="#57606a">Pmod J6-4 · M1</text>
 <rect x="560" y="84" width="180" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="560,150 536,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="548.0" y="144" font-size="12" text-anchor="middle" fill="#57606a">2</text>

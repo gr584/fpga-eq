@@ -7,18 +7,20 @@
 </defs>
 <rect x="1" y="1" width="898" height="474" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Coax output: resistor network</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_out (PIN_L3) → 75 Ω, 0.5 Vpp S/PDIF on an RCA socket.</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_out → 75 Ω, 0.5 Vpp S/PDIF on an RCA socket. MKR J2-9 (D14, PIN_G12), or Pmod J6-2 (PIN_L3).</text>
 <rect x="40" y="84" width="170" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="210,170 234,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="222.0" y="164" font-size="12" text-anchor="middle" fill="#57606a">2</text>
-<text x="201" y="174.5" font-size="13" text-anchor="end" fill="#1f2328">PIO_02 · L3</text>
+<text x="201" y="174.5" font-size="13" text-anchor="end" fill="#1f2328">D14 · G12</text>
 <polyline points="210,300 234,300" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="222.0" y="294" font-size="12" text-anchor="middle" fill="#57606a">5</text>
 <text x="201" y="304.5" font-size="13" text-anchor="end" fill="#1f2328">GND</text>
 <text x="125.0" y="108" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
-<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">J6 Pmod</text>
-<text x="125" y="210" font-size="12" text-anchor="middle" fill="#57606a">pin driver</text>
-<text x="125" y="226" font-size="12" text-anchor="middle" fill="#57606a">≈ 35 Ω (IBIS)</text>
+<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2 (Pmod J6)</text>
+<text x="215" y="164" font-size="12" text-anchor="start" fill="#57606a">J2-9</text>
+<text x="201" y="191" font-size="12" text-anchor="end" fill="#57606a">Pmod J6-2 · L3</text>
+<text x="215" y="294" font-size="12" text-anchor="start" fill="#57606a">J2-11</text>
+<text x="201" y="321" font-size="12" text-anchor="end" fill="#57606a">Pmod J6-5</text>
+<text x="125" y="230" font-size="12" text-anchor="middle" fill="#57606a">pin driver</text>
+<text x="125" y="246" font-size="12" text-anchor="middle" fill="#57606a">≈ 35 Ω (IBIS)</text>
 <polyline points="234,170 270,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="270,170 282,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="318,170 330,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
@@ -50,8 +52,7 @@
 <text x="590" y="150" font-size="12.5" text-anchor="middle" fill="#57606a">RCA socket</text>
 <polyline points="590,200 590,300" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="234,300 590,300" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="282" y="292" font-size="13" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
-<text x="500" y="160" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600"></text>
+<text x="290" y="292" font-size="13" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
 <polyline points="603,170 720,170" fill="none" stroke="#1f2328" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="603,170 720,170" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="662" y="156" font-size="12" text-anchor="middle" fill="#57606a">75 Ω coax</text>
@@ -72,5 +73,5 @@
 <rect x="24" y="372" width="852" height="88" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="40" y="396" font-size="12.5" text-anchor="start" fill="#1f2328">Source ≈ 77 Ω · 0.49 Vpp into 75 Ω at 3.3 V, 0.45–0.53 Vpp over supply and temperature (spec 0.4–0.6).</text>
 <text x="40" y="421" font-size="12.5" text-anchor="start" fill="#1f2328">High-pass corner ≈ 5.3 kHz (1.6 % droop over the longest 3-UI run) · FPGA pin current ≈ ±5.5 mA (abs max ±25 mA).</text>
-<text x="40" y="446" font-size="12.5" text-anchor="start" fill="#1f2328">C102 between R101 and R102 blocks DC, so the pin never drives a DC load. Keep R101 at the Pmod end of the wiring.</text>
+<text x="40" y="446" font-size="12.5" text-anchor="start" fill="#1f2328">C102 between R101 and R102 blocks DC, so the pin never drives a DC load. Keep R101 at the header pin (J2-9 or J6-2).</text>
 </svg>
