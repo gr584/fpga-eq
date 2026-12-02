@@ -1,12 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="612" viewBox="0 0 900 612" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="631" viewBox="0 0 900 631" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="610" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">MAX1000 Pmod header J6 (alternative pin set)</text>
+<rect x="1" y="1" width="898" height="629" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">MAX1000 Pmod header J6: the optical ports</text>
 <text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Board seen from above, USB connector away from you, J6 at the board edge nearest you. Square pad = pin 1.</text>
 <rect x="30" y="236" width="840" height="150" rx="10" fill="#eef6ee" stroke="#8fb996" stroke-width="1.5"/>
 <rect x="46" y="268" width="776" height="86" rx="6" fill="#2d333b" stroke="#2d333b" stroke-width="1.6"/>
@@ -15,39 +15,37 @@
 <text x="112.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">6</text>
 <polyline points="112.0,277 112.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="112.0" y="116" font-size="14" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
-<text x="112.0" y="136" font-size="12" text-anchor="middle" fill="#57606a">U101, U102 supply</text>
+<text x="112.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">U201, U202 supply</text>
 <circle cx="244.0" cy="292" r="15" fill="#eaeef2" stroke="#57606a" stroke-width="2.5"/>
 <text x="244.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">5</text>
 <polyline points="244.0,277 244.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="244.0" y="116" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
+<text x="244.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">U201, U202 return</text>
 <circle cx="376.0" cy="292" r="15" fill="#ddf4ff" stroke="#0969da" stroke-width="2.5"/>
 <text x="376.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">4</text>
 <polyline points="376.0,277 376.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="376.0" y="116" font-size="14" text-anchor="middle" fill="#0969da" font-weight="600">spdif_opt</text>
 <text x="376.0" y="136" font-size="12" text-anchor="middle" fill="#57606a">PIN_M1 · PIO_04</text>
-<text x="376.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">→ U102 PLT133</text>
-<text x="376.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(self-test: free)</text>
-<circle cx="508.0" cy="292" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
+<text x="376.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">→ U202 PLT133</text>
+<text x="376.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(J201-4; self-test: idle)</text>
+<circle cx="508.0" cy="292" r="15" fill="#ffffff" stroke="#9a6700" stroke-width="2.5" stroke-dasharray="4 3"/>
 <text x="508.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">3</text>
 <polyline points="508.0,277 508.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="508.0" y="116" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">test_out</text>
+<text x="508.0" y="116" font-size="14" text-anchor="middle" fill="#9a6700" font-weight="600">unused</text>
 <text x="508.0" y="136" font-size="12" text-anchor="middle" fill="#57606a">PIN_M2 · PIO_03</text>
-<text x="508.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">self-test: scope</text>
-<text x="508.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(normal build: free)</text>
-<circle cx="640.0" cy="292" r="15" fill="#ddf4ff" stroke="#0969da" stroke-width="2.5"/>
+<text x="508.0" y="155" font-size="12" text-anchor="middle" fill="#9a6700">A201 pin pulled: key</text>
+<circle cx="640.0" cy="292" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
 <text x="640.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">2</text>
 <polyline points="640.0,277 640.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="640.0" y="116" font-size="14" text-anchor="middle" fill="#0969da" font-weight="600">spdif_out</text>
+<text x="640.0" y="116" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">unused</text>
 <text x="640.0" y="136" font-size="12" text-anchor="middle" fill="#57606a">PIN_L3 · PIO_02</text>
-<text x="640.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">→ coax network</text>
-<text x="640.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(self-test: same)</text>
 <rect x="757.0" y="277" width="30" height="30" rx="2" fill="#ddf4ff" stroke="#0969da" stroke-width="2.5"/>
 <text x="772.0" y="296.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">1</text>
 <polyline points="772.0,277 772.0,196" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="772.0" y="116" font-size="14" text-anchor="middle" fill="#0969da" font-weight="600">spdif_in</text>
 <text x="772.0" y="136" font-size="12" text-anchor="middle" fill="#57606a">PIN_M3 · PIO_01</text>
-<text x="772.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">← U101 PLR135</text>
-<text x="772.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(self-test: free)</text>
+<text x="772.0" y="155" font-size="12" text-anchor="middle" fill="#57606a">← U201 PLR135</text>
+<text x="772.0" y="174" font-size="12" text-anchor="middle" fill="#57606a" font-style="italic">(J201-1; self-test: idle)</text>
 <circle cx="112.0" cy="330" r="15" fill="#ffebe9" stroke="#cf222e" stroke-width="2.5"/>
 <text x="112.0" y="334.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">12</text>
 <polyline points="112.0,345 112.0,400" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
@@ -59,39 +57,39 @@
 <circle cx="376.0" cy="330" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
 <text x="376.0" y="334.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">10</text>
 <polyline points="376.0,345 376.0,400" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="376.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">free</text>
+<text x="376.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">unused</text>
 <text x="376.0" y="444" font-size="12" text-anchor="middle" fill="#57606a">PIN_K1 · PIO_08</text>
 <circle cx="508.0" cy="330" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
 <text x="508.0" y="334.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">9</text>
 <polyline points="508.0,345 508.0,400" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="508.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">free</text>
+<text x="508.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">unused</text>
 <text x="508.0" y="444" font-size="12" text-anchor="middle" fill="#57606a">PIN_K2 · PIO_07</text>
 <circle cx="640.0" cy="330" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
 <text x="640.0" y="334.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">8</text>
 <polyline points="640.0,345 640.0,400" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="640.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">free</text>
+<text x="640.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">unused</text>
 <text x="640.0" y="444" font-size="12" text-anchor="middle" fill="#57606a">PIN_N2 · PIO_06</text>
-<circle cx="772.0" cy="330" r="15" fill="#fff8c5" stroke="#9a6700" stroke-width="2.5"/>
+<circle cx="772.0" cy="330" r="15" fill="#ffffff" stroke="#57606a" stroke-width="2.5"/>
 <text x="772.0" y="334.5" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="700">7</text>
 <polyline points="772.0,345 772.0,400" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="772.0" y="424" font-size="14" text-anchor="middle" fill="#9a6700" font-weight="600">coax in?</text>
+<text x="772.0" y="424" font-size="14" text-anchor="middle" fill="#57606a" font-weight="600">unused</text>
 <text x="772.0" y="444" font-size="12" text-anchor="middle" fill="#57606a">PIN_N3 · PIO_05</text>
-<text x="772.0" y="463" font-size="12" text-anchor="middle" fill="#9a6700">proposed (not built)</text>
 <text x="46" y="258" font-size="12.5" text-anchor="start" fill="#3d7a46" font-weight="600" stroke="#eef6ee" stroke-width="5" stroke-linejoin="round" paint-order="stroke">MAX1000 PCB</text>
 <text x="854" y="258" font-size="12.5" text-anchor="end" fill="#3d7a46" stroke="#eef6ee" stroke-width="5" stroke-linejoin="round" paint-order="stroke">↑ USB connector this way (away from you)</text>
 <text x="854" y="376" font-size="12.5" text-anchor="end" fill="#3d7a46" stroke="#eef6ee" stroke-width="5" stroke-linejoin="round" paint-order="stroke">board edge (socket opening faces you) ↓</text>
 <circle cx="39" cy="492" r="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2.2"/>
-<text x="54" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">S/PDIF signal (Pmod set)</text>
-<circle cx="266.6" cy="492" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
-<text x="281.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">3.3 V</text>
-<circle cx="353.6" cy="492" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2.2"/>
-<text x="368.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
-<circle cx="425.8" cy="492" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2.2"/>
-<text x="440.8" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">self-test build / free</text>
-<circle cx="638.6" cy="492" r="8" fill="#fff8c5" stroke="#9a6700" stroke-width="2.2"/>
-<text x="653.6" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">proposed</text>
-<text x="30" y="522" font-size="12.5" text-anchor="start" fill="#57606a">Labels: signal in the normal build, FPGA pin · Pmod name, what it connects to, (use in the self-test build).</text>
-<text x="30" y="547" font-size="12.5" text-anchor="start" fill="#57606a">Inner row = pins 1–6, edge row = pins 7–12. All PIO pins are bank 2, 3.3 V; nothing sits between the FPGA and J6.</text>
-<text x="30" y="572" font-size="12.5" text-anchor="start" fill="#57606a">These pins are used only by build.sh pmod and build_selftest.sh pmod (pins_pmod.tcl); the default build puts S/PDIF on MKR</text>
-<text x="30" y="591" font-size="12.5" text-anchor="start" fill="#57606a">J2.</text>
+<text x="54" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">S/PDIF (to the daughter board)</text>
+<circle cx="311.0" cy="492" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2.2"/>
+<text x="326.0" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">3.3 V</text>
+<circle cx="398.0" cy="492" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2.2"/>
+<text x="413.0" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
+<circle cx="470.2" cy="492" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2.2"/>
+<text x="485.2" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">unused (tri-stated)</text>
+<circle cx="660.8" cy="492" r="8" fill="#ffffff" stroke="#9a6700" stroke-width="2.2" stroke-dasharray="3 2"/>
+<text x="675.8" y="496.5" font-size="12.5" text-anchor="start" fill="#57606a">A201 key</text>
+<text x="30" y="522" font-size="12.5" text-anchor="start" fill="#57606a">Labels: signal, FPGA pin · Pmod name, what it connects to on the optical daughter board. The ribbon W201 keeps the</text>
+<text x="30" y="541" font-size="12.5" text-anchor="start" fill="#57606a">numbers: J6 pin n reaches J201 pin n.</text>
+<text x="30" y="566" font-size="12.5" text-anchor="start" fill="#57606a">Inner row = pins 1–6, edge row = pins 7–12. All PIO pins are bank 2, 3.3 V; nothing sits between the FPGA and J6.</text>
+<text x="30" y="591" font-size="12.5" text-anchor="start" fill="#57606a">J6 holds A201, a 2 × 6 male–male header, as gender changer for the ribbon's IDC socket. Its pin at J6-3 is pulled out as a</text>
+<text x="30" y="610" font-size="12.5" text-anchor="start" fill="#57606a">key (optical-board.svg).</text>
 </svg>

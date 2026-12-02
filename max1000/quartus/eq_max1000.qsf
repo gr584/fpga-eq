@@ -1,5 +1,5 @@
 # MAX1000 (Intel MAX 10 10M08SAU169C8G): S/PDIF receiver + ASRC + S/PDIF transmitter.
-# Build: max1000/build.sh [mkr|pmod]   Program (SRAM, JTAG): max1000/program.sh
+# Build: max1000/build.sh   Program (SRAM, JTAG): max1000/program.sh
 # Build products go to output_files/, db/, incremental_db/ (git-ignored).
 
 set_global_assignment -name FAMILY "MAX 10"
@@ -38,12 +38,9 @@ set_global_assignment -name VHDL_FILE ../../rtl/system/eq_rx_asrc.vhd
 set_global_assignment -name VHDL_FILE ../rtl/max1000_top.vhd
 set_global_assignment -name SDC_FILE eq_max1000.sdc
 
-# Pins. On-board pins are set here. The external S/PDIF pins come from a pin file:
-# pins_mkr.tcl (MKR header J2, the default, also for the Quartus GUI) or pins_pmod.tcl
-# (Pmod J6). `max1000/build.sh pmod` compiles a git-ignored copy of this project,
-# eq_max1000_pmod, that sources pins_pmod.tcl. Wiring: docs/max1000-wiring.md.
-# I/O standards, drive and fast output registers below are by signal name, so they
-# apply to either pin set.
+# Pins. On-board pins are set here, the external ones in pins.tcl (sourced at the end;
+# Pmod J6 to the optical daughter board, MKR J2 to the carrier). I/O standards, drive and
+# fast output registers below are by signal name. Wiring: docs/max1000-wiring.md.
 set_location_assignment PIN_H6 -to clk12m
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk12m
 
@@ -51,18 +48,19 @@ set_location_assignment PIN_A8 -to led_lock
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led_lock
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to led_lock
 
-# Optical S/PDIF input: PLR135 receiver output
+# Optical S/PDIF input: U201 PLR135 receiver output (daughter board, via the ribbon)
 set_instance_assignment -name IO_STANDARD "3.3 V SCHMITT TRIGGER" -to spdif_in
 
-# Coax S/PDIF output: resistor network
+# Coax S/PDIF output: R101/C102/R102 network and transformer T101 on the carrier
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_out
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_out
 
-# Optical S/PDIF output: PLT133 transmitter (same stream as spdif_out)
+# Optical S/PDIF output: U202 PLT133 transmitter (daughter board, via the ribbon; same
+# stream as spdif_out)
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_opt
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_opt
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_opt
 
-# External S/PDIF pin locations (build.sh pmod replaces this line in its copy)
-set_global_assignment -name SOURCE_TCL_SCRIPT_FILE pins_mkr.tcl
+# External pin locations
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE pins.tcl

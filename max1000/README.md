@@ -13,51 +13,53 @@ the transmitter).
 |---|---|
 | `rtl/max1000_top.vhd` | Top level: altpll (12 MHz → 98.3077 MHz), reset from PLL lock, `eq_rx_asrc`, lock LED |
 | `quartus/eq_max1000.qpf`, `.qsf` | Project: device, VHDL-2008, all sources, on-board pins, I/O standards |
-| `quartus/pins_mkr.tcl`, `pins_pmod.tcl` | External S/PDIF pin locations: MKR header J2 (default, sourced by the .qsf) or Pmod J6 |
+| `quartus/pins.tcl` | External pin locations (Pmod J6 and MKR J2), sourced by the .qsf |
 | `quartus/eq_max1000.sdc` | Timing constraints |
-| `build.sh [mkr\|pmod]` | Full compile from the command line; prints the pins as placed, resources, PLL settings, timing; fails on a misplaced pin or negative slack |
+| `build.sh` | Full compile from the command line; prints the pins as placed, resources, PLL settings, timing; fails on a misplaced pin or negative slack |
 | `build_common.sh` | The compile and report steps shared by `build.sh` and `build_selftest.sh` |
 | `program.sh` | Loads the `.sof` into the FPGA's SRAM over JTAG (`program.sh <file.sof>` for another bitstream) |
 | `rtl/max1000_selftest_top.vhd`, `rtl/selftest_*.vhd` | Self-test design (see [Self-test](#self-test)) |
-| `quartus_selftest/eq_selftest.*`, `pins_mkr.tcl`, `pins_pmod.tcl`, `build_selftest.sh [mkr\|pmod]` | Self-test Quartus project, its pin files and build |
+| `quartus_selftest/eq_selftest.*`, `pins.tcl`, `build_selftest.sh` | Self-test Quartus project, its pin file and build |
 | `host/selftest.py`, `host/selftest_proto.py` | Self-test host program and stream parser (`host/test_selftest_proto.py`: pytest) |
 | `host/gen_sine_pkg.py` | Generates `rtl/selftest_sine_pkg.vhd` (the source's sine table) |
 
-Build products (`quartus/db/`, `incremental_db/`, `output_files/`) are git-ignored, and
-so are the `*_pmod.qpf` / `*_pmod.qsf` project copies that the `pmod` builds write.
+Build products (`quartus/db/`, `incremental_db/`, `output_files/`) are git-ignored.
 
 ## Pins
 
-From Part 3 of [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md), moved to
-the MKR header on 2026-12-01. **External wiring** (MKR header pin map, the perfboard
-carrier under the board, the Pmod alternative, optical receiver and transmitter, coax
-network, the planned 24.576 MHz oscillator, optional extras, the optional DIX4192
-board, bring-up checklist) is in
+From Part 3 of [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md), changed
+on 2026-12-01 to one pin set. **External wiring** (MKR header pin map and the perfboard
+carrier under the board, Pmod J6 and the optical daughter board with its ribbon cable,
+optical receiver and transmitter, isolated coax output, proposed coax input, the planned
+24.576 MHz oscillator, 3.3 V budget, bring-up checklist) is in
 [docs/max1000-wiring.md](../docs/max1000-wiring.md), checked against the board
 schematics and part datasheets.
 
-The external S/PDIF pins come from a pin file; everything else is in the .qsf. Two
-pin sets:
+The external pins are in `quartus/pins.tcl` (sourced by the .qsf, so `build.sh` and the
+Quartus GUI build the same thing); everything else is in the .qsf.
 
-- **MKR (default):** `quartus/pins_mkr.tcl`, MKR header J2 (bank 5). This board's MKR
-  headers are male pins pointing down, so the S/PDIF parts sit on a perfboard carrier
-  under it. The .qsf sources this file, so `build.sh` and the Quartus GUI build it.
-- **Pmod (alternative):** `quartus/pins_pmod.tcl`, Pmod socket J6 (bank 2).
-  `build.sh pmod` writes a git-ignored copy of the project, `eq_max1000_pmod.qpf` /
-  `.qsf`, whose only difference is that it sources `pins_pmod.tcl`, and compiles it to
-  `output_files/eq_max1000_pmod.sof`. No tracked file changes.
+- **Pmod J6** (bank 2): only the optical ports. A short 12-way ribbon cable (W201)
+  takes J6 to the optical daughter board with U201 PLR135 and U202 PLT133
+  ([section 3](../docs/max1000-wiring.md#3-pmod-header-j6-and-the-optical-daughter-board)).
+- **MKR J2** (bank 5): coax output and, in the self-test build, `test_out` (test
+  point TP101). This board's MKR headers are male pins pointing down, so these parts,
+  and the planned oscillator X101, sit on a perfboard carrier under it, on the J2 side
+  ([section 2](../docs/max1000-wiring.md#2-mkr-headers-j1j2-and-the-carrier)).
 
-| Signal | MKR set (default) | Pmod set | I/O standard | Connection |
-|---|---|---|---|---|
-| `clk12m` | PIN_H6 | PIN_H6 | 3.3-V LVTTL | 12 MHz board oscillator |
-| `spdif_in` | PIN_H13, J2-8 (D13) | PIN_M3, J6-1 | 3.3 V Schmitt Trigger | ← PLR135/T9 Vout (TOSLINK receiver U101) |
-| `spdif_out` | PIN_G12, J2-9 (D14) | PIN_L3, J6-2 | 3.3-V LVTTL, 8 mA, fast output register | → R101 220 Ω → C102 100 nF → RCA J101 (R102 110 Ω to GND) |
-| `spdif_opt` | PIN_K12, J2-5 (D10) | PIN_M1, J6-4 | 3.3-V LVTTL, 8 mA, fast output register | → PLT133/T10W Vin (TOSLINK transmitter); same stream as `spdif_out` |
-| `led_lock` | PIN_A8 | PIN_A8 | 3.3-V LVTTL, 8 mA | LED1: on while the receiver and the ASRC tracker are locked |
+| Signal | Pin | I/O standard | Connection |
+|---|---|---|---|
+| `clk12m` | PIN_H6 | 3.3-V LVTTL | 12 MHz board oscillator |
+| `spdif_in` | PIN_M3, Pmod J6-1 (PIO_01) | 3.3 V Schmitt Trigger | ← U201 PLR135/T9 Vout through R202 47 Ω (TOSLINK receiver, daughter board, via W201) |
+| `spdif_opt` | PIN_M1, Pmod J6-4 (PIO_04) | 3.3-V LVTTL, 8 mA, fast output register | → R201 220 Ω → U202 PLT133/T10W Vin (TOSLINK transmitter, daughter board, via W201); same stream as `spdif_out` |
+| `spdif_out` | PIN_G12, MKR J2-9 (D14) | 3.3-V LVTTL, 8 mA, fast output register | → R101 220 Ω → C102 100 nF → R102 110 Ω to GND, T101 primary across R102; T101 secondary (isolated) → screw terminal J101 → panel RCA J103 ([section 6](../docs/max1000-wiring.md#6-coax-output-isolated-screw-terminal)) |
+| `led_lock` | PIN_A8 | 3.3-V LVTTL, 8 mA | LED1: on while the receiver and the ASRC tracker are locked |
 
-All other pins are reserved as inputs, tri-stated. Supply for the external parts:
-J2-11 = GND, J2-12 = 3.3 V (Pmod: pin 5 = GND, pin 6 = 3.3 V); the PLR135 takes its
-3.3 V through L101 47 µH. Leave MKR J2-10 (RESET, the FPGA's nCONFIG) unconnected.
+Reserved, no port yet: MKR J2-3 (D8, PIN_J13) for the proposed coax input; MKR J1-12
+(D3, PIN_H4, CLK1p) for the planned oscillator X101. All other pins are reserved as
+inputs, tri-stated. Supply: Pmod J6-5/11 = GND, J6-6/12 = 3.3 V to the daughter board
+(the PLR135 takes its 3.3 V through L201 47 µH); J2-11 = GND, J2-12 = 3.3 V on the
+carrier. Leave MKR J2-10 (RESET, the FPGA's nCONFIG), J2-13 (VIN), J2-14 (5V), J1-1
+(AREF) and J2-6/J2-7 (D11/D12, linked by board resistors) unconnected.
 
 ## Clock
 
@@ -67,10 +69,13 @@ the design only needs to be close). Quartus implements it as N = 2, M = 213, C0 
 clk / 2048 = 48.0018 kHz, the S/PDIF output UI = 16 clocks.
 
 **Planned (final target, 2026-12-01):** an external low-jitter 24.576 MHz oscillator
-(X101) on MKR D3 (PIN_H4, CLK1p) replaces the 12 MHz as the audio clock: × 4 =
-98.304 MHz = exactly 2048 × 48 kHz for the core, with the S/PDIF output register
-clocked from the oscillator pin itself, not through the PLL. Not implemented yet; see
-[docs/max1000-wiring.md](../docs/max1000-wiring.md#9-planned-external-24576-mhz-oscillator).
+(X101) replaces the 12 MHz as the audio clock: × 4 = 98.304 MHz = exactly 2048 × 48 kHz
+for the core, with the S/PDIF output register clocked from the oscillator pin itself,
+not through the PLL. X101 sits on the J2 side of the carrier; its OUT is wired across
+(about 25–30 mm) to MKR J1-12 (D3, PIN_H4, CLK1p), because no J2 pin can feed the PLL (Quartus
+Error 176554 on J2 pins; only CLK0/CLK1 reach PLL1 on this package). Not implemented
+yet; see
+[docs/max1000-wiring.md](../docs/max1000-wiring.md#8-planned-external-24576-mhz-oscillator).
 
 The PLL is declared in `max1000_top.vhd` with its own minimal `altpll` component (not
 `altera_mf_components`): with the library's full declaration Quartus gets every
@@ -79,24 +84,21 @@ default generic as an explicit value and fails to compute the PLL (errors 14024/
 ## Build and program
 
 ```sh
-max1000/build.sh           # MKR pins; ~1 min; output: max1000/quartus/output_files/eq_max1000.sof
+max1000/build.sh           # ~1 min; output: max1000/quartus/output_files/eq_max1000.sof
 max1000/program.sh         # JTAG, SRAM only (lost at power-off); cable "Arrow-USB-Blaster [AR1PA6Y0]"
-
-max1000/build.sh pmod      # Pmod pins; output: max1000/quartus/output_files/eq_max1000_pmod.sof
-max1000/program.sh max1000/quartus/output_files/eq_max1000_pmod.sof
 ```
 
-The build scripts print the pin set used and the user pins as placed by the fitter,
-and fail if a pin from the pin file is elsewhere, has the wrong I/O standard (inputs
-3.3 V Schmitt Trigger, outputs 3.3-V LVTTL) or, for an output, did not get its
-register packed into the I/O cell. Logs: `output_files/<revision>.build.log`.
+The build scripts take no arguments (any argument: usage message, exit 2). They print
+the user pins as placed by the fitter, and fail if a pin from `pins.tcl` is elsewhere,
+has the wrong I/O standard (inputs 3.3 V Schmitt Trigger, outputs 3.3-V LVTTL) or, for
+an output, did not get its register packed into the I/O cell. Logs: `output_files/<revision>.build.log`.
 
 `program.sh` needs Arrow's USB Programmer2 plug-in (see CLAUDE.md). It does not write
 the configuration flash; the board boots its previous flash image after a power cycle
-or a RESET. That image is what first drives the carrier's pins, so write one of this
-project's images to the flash before the carrier (or the Pmod adapter) is first used
-([docs/max1000-wiring.md](../docs/max1000-wiring.md#12-bring-up-and-test-checklist),
-step 4). Each build also writes a .pof next to the .sof; from the repo root
+or a RESET. That image is what first drives the external pins, so write one of this
+project's images to the flash before the carrier or the optical daughter board is first
+connected
+([docs/max1000-wiring.md](../docs/max1000-wiring.md#10-bring-up-and-test-checklist)). Each build also writes a .pof next to the .sof; from the repo root
 (**unverified**: not yet run on this board):
 
 ```sh
@@ -112,24 +114,23 @@ Expected Quartus messages:
   Shown when the ROM is synthesized afresh; an incremental rebuild may not repeat it.
 - Critical Warning 16562: generic reminder to review the power analyzer report.
 
-## Results (2026-12-01, Quartus Prime Lite 25.1std, MKR pin set)
+## Results (2026-12-01, Quartus Prime Lite 25.1std)
 
 | Resource | Used | 10M08 | Budget (rx + ASRC) |
 |---|---|---|---|
-| Logic elements | 4,896 | 8,064 (61 %) | – |
+| Logic elements | 4,902 | 8,064 (61 %) | – |
 | Registers | 3,006 | – | – |
 | M9K blocks | 8 | 42 (19 %) | ≤ 12 |
 | 18×18 multipliers (9-bit elements) | 3 (6) | 24 (48) | ≤ 4 |
 | PLL | 1 | 1 | – |
 
-Timing (98.3077 MHz, all corners met): slow 1200 mV 85 °C setup slack +1.285 ns, hold
-+0.331 ns; minimum pulse width +3.922 ns; Fmax 112.5 MHz. Fit report: `spdif_in` on
-H13 (bank 5, 3.3 V Schmitt Trigger), `spdif_out` on G12 and `spdif_opt` on K12
-(bank 5, 8 mA, output register in the I/O cell). The Pmod set (`build.sh pmod`, same
-day) gives 4,900 LEs and +0.953 ns / +0.315 ns, Fmax 108.5 MHz, with M3, L3 and M1 in
-bank 2; the difference is placement noise, since the I/O ports are false paths.
-(Before the 2026-11-30 review fixes, duty-cycle compensation, frame concealment and
-the non-PCM mute: 4,256 LEs, +1.58 ns.)
+Timing (98.3077 MHz, all corners met): slow 1200 mV 85 °C setup slack +1.404 ns, hold
++0.302 ns; minimum pulse width +3.922 ns; Fmax 114.1 MHz. Fit report: `spdif_in` on M3
+(bank 2, 3.3 V Schmitt Trigger), `spdif_opt` on M1 (bank 2) and `spdif_out` on G12
+(bank 5), both 8 mA with the output register in the I/O cell. Earlier pin placements
+gave 4,896–4,900 LEs and Fmax 108.5–112.5 MHz: placement noise, since the I/O ports
+are false paths. (Before the 2026-11-30 review fixes, duty-cycle compensation, frame
+concealment and the non-PCM mute: 4,256 LEs, +1.58 ns.)
 
 ## Self-test
 
@@ -141,9 +142,8 @@ injects glitches (each must be concealed: no unlock, no mute) and switches the s
 to non-audio channel status (the output must mute, and unmute when it is cleared).
 
 ```sh
-max1000/build_selftest.sh                                          # MKR pins; ~1.5 min, timing must be met
+max1000/build_selftest.sh                                          # ~1.5 min, timing must be met
 max1000/program.sh max1000/quartus_selftest/output_files/eq_selftest.sof   # SRAM only
-# Pmod pins: max1000/build_selftest.sh pmod -> output_files/eq_selftest_pmod.sof
 uv run python max1000/host/selftest.py --rates 44.1k,96k            # exit 0 = all checks pass
 uv run python max1000/host/selftest.py --rates 32k,48k,88.2k,off,44.1k --seconds 2
 uv run python max1000/host/selftest.py --rates 48k --ppm -1000      # any source offset
@@ -162,9 +162,9 @@ uv run python max1000/host/selftest.py --no-robust                  # skip glitc
   and 1503 Hz (B). Channel status: consumer PCM, the source's fs code, 24-bit.
 - The source line goes straight into `eq_rx_asrc` and is copied to `test_out` for a
   scope; `spdif_out` is the system's S/PDIF output. Pins from
-  `quartus_selftest/pins_mkr.tcl` (default): `test_out` PIN_K11 = MKR J2-4 (D9),
-  `spdif_out` PIN_G12 = J2-9 (D14); from `pins_pmod.tcl`: PIN_M2 = J6-3 and
-  PIN_L3 = J6-2.
+  `quartus_selftest/pins.tcl`, both on the carrier: `test_out` PIN_K11 = MKR J2-4 (D9)
+  to test point TP101 (TP102 = GND next to it), `spdif_out` PIN_G12 = J2-9 (D14) to
+  the coax output network.
 - LEDs: LED1 rx locked, LED2 tracker locked, LED3 output unmuted, LED4..6 rx rate code
   (bit 0 = LED4), LED7 source on, LED8 heartbeat (~1.5 Hz).
 - USER_BTN cycles the source 32 → 44.1 → 48 → 88.2 → 96 kHz → off → 32 kHz.
@@ -220,10 +220,11 @@ receives its UART output with ideal timing; the post_check parses it with
 `selftest_proto.py` and checks CRCs, sequence numbers, status, commands and the decoded
 sines (`EQ_PARTS=selftest uv run python sim/run.py`).
 
-Resources (2026-12-01, MKR pin set): 6,343 LEs (79 %), 12 M9K (receiver + ASRC 8,
+Resources (2026-12-01): 6,343 LEs (79 %), 3,897 registers, 12 M9K (receiver + ASRC 8,
 sine table 3, FIFO 1), 6 nine-bit multipliers; timing met at all corners (slow 85 °C
-setup slack +1.477 ns, hold +0.301 ns, Fmax 115.0 MHz). Pmod set: 6,342 LEs,
-+0.371 ns / +0.282 ns, Fmax 102.0 MHz.
+setup slack +1.477 ns, hold +0.301 ns, minimum pulse width +3.922 ns, Fmax
+115.0 MHz). Fit report: `test_out` on K11 and `spdif_out` on G12 (bank 5, 8 mA, output
+register in the I/O cell).
 
 ### Hardware results (2026-11-30)
 

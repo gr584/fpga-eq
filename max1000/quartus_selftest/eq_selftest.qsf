@@ -1,6 +1,6 @@
 # MAX1000 (Intel MAX 10 10M08SAU169C8G) self-test: internal S/PDIF source -> receiver +
 # ASRC -> 48 kHz stream over the FT2232H UART. See max1000/README.md, "Self-test".
-# Build: max1000/build_selftest.sh [mkr|pmod]   Program (SRAM, JTAG): max1000/program.sh <sof>
+# Build: max1000/build_selftest.sh   Program (SRAM, JTAG): max1000/program.sh <sof>
 # Build products go to output_files/, db/, incremental_db/ (git-ignored).
 
 set_global_assignment -name FAMILY "MAX 10"
@@ -42,11 +42,9 @@ set_global_assignment -name VHDL_FILE ../rtl/selftest_core.vhd
 set_global_assignment -name VHDL_FILE ../rtl/max1000_selftest_top.vhd
 set_global_assignment -name SDC_FILE eq_selftest.sdc
 
-# Pins (MAX1000 user guide, July 2017). On-board pins are set here. The external pins
-# (spdif_out, test_out) come from a pin file: pins_mkr.tcl (MKR header J2, the default,
-# also for the Quartus GUI) or pins_pmod.tcl (Pmod J6). `max1000/build_selftest.sh pmod`
-# compiles a git-ignored copy of this project, eq_selftest_pmod, that sources
-# pins_pmod.tcl. I/O standards, drive and fast output registers are by signal name.
+# Pins (MAX1000 user guide, July 2017). On-board pins are set here; the external ones
+# (spdif_out, test_out, both on MKR J2 to the carrier) in pins.tcl, sourced at the end.
+# I/O standards, drive and fast output registers are by signal name.
 set_location_assignment PIN_H6 -to clk12m
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to clk12m
 
@@ -60,12 +58,12 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to uart_txd
 set_location_assignment PIN_E6 -to btn_n
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to btn_n
 
-# Coax S/PDIF output: resistor network
+# Coax S/PDIF output: R101/C102/R102 network and transformer T101 on the carrier
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_out
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_out
 
-# Scope output: copy of the internal S/PDIF source
+# Scope output to test point TP101: copy of the internal S/PDIF source
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to test_out
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to test_out
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to test_out
@@ -81,5 +79,5 @@ set_location_assignment PIN_D8 -to led[7]
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to led[*]
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to led[*]
 
-# External pin locations (build_selftest.sh pmod replaces this line in its copy)
-set_global_assignment -name SOURCE_TCL_SCRIPT_FILE pins_mkr.tcl
+# External pin locations
+set_global_assignment -name SOURCE_TCL_SCRIPT_FILE pins.tcl

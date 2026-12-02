@@ -20,7 +20,3 @@ simulation/
 *.qws
 *.bak
 c5_pin_model_dump.txt
-
-# Pmod-pin copies of the MAX1000 Quartus projects, written by max1000/build*.sh pmod
-max1000/quartus*/*_pmod.qpf
-max1000/quartus*/*_pmod.qsf

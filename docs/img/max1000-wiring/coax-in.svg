@@ -1,53 +1,89 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="658" viewBox="0 0 900 658" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="702" viewBox="0 0 900 702" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="656" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="1" y="1" width="898" height="700" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Coax input front end (proposed)</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">RCA → comparator → MKR J2-3 (D8), or Pmod J6-7. Lets the board take the Juli@'s coax out too.</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Panel RCA J104 → J102 → T102 (isolation) → comparator U103 → MKR J2-3 (D8). Lets the board take the Juli@'s coax out too.</text>
 <rect x="678" y="22" width="198" height="22" rx="11" fill="#fff8c5" stroke="#9a6700" stroke-width="1"/>
 <text x="777.0" y="37.5" font-size="12" text-anchor="middle" fill="#9a6700" font-weight="600">PROPOSED · NOT BUILT</text>
-<polyline points="94,200 64,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="64" cy="200" r="13" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
-<circle cx="64" cy="200" r="3.5" fill="#1f2328"/>
-<polyline points="64,213 64,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="64" y="164" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J102</text>
-<text x="64" y="180" font-size="12.5" text-anchor="middle" fill="#57606a">RCA in</text>
-<polyline points="64,230 64,240" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="52,240 76,240" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="56.5,245 71.5,245" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="61,250 67,250" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="94,200 160,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="142" cy="200" r="4" fill="#0969da"/>
-<polyline points="142,200 142,220" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="142,220 142,232" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="142,268 142,280" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="134" y="232" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
-<text x="127" y="247" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R103</text>
-<text x="127" y="264" font-size="13" text-anchor="end" fill="#1f2328">75 Ω</text>
-<polyline points="142,280 142,290" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="130,290 154,290" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="134.5,295 149.5,295" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="139,300 145,300" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="160,200 176,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="184,200 200,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="176,187 176,213" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="184,187 184,213" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="180" y="179" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">C104</text>
-<text x="180" y="232" font-size="13" text-anchor="middle" fill="#1f2328">100 nF</text>
-<polyline points="200,200 560,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="300" cy="200" r="4" fill="#0969da"/>
-<text x="400" y="190" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">IN+</text>
-<polyline points="300,200 300,290" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="300,290 300,302" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="300,338 300,350" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="292" y="302" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
-<text x="285" y="317" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R104</text>
-<text x="285" y="334" font-size="13" text-anchor="end" fill="#1f2328">10 kΩ</text>
-<polyline points="300,350 300,470 440,470" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="14" y="118" width="202" height="244" rx="10" fill="none" stroke="#bc4c00" stroke-width="1.4" stroke-dasharray="6 5"/>
+<text x="20" y="382" font-size="12" text-anchor="start" fill="#bc4c00">isolated: no link</text>
+<text x="20" y="397" font-size="12" text-anchor="start" fill="#bc4c00">to board GND</text>
+<circle cx="40" cy="200" r="13" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
+<circle cx="40" cy="200" r="3.5" fill="#1f2328"/>
+<text x="22" y="164" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">J104</text>
+<text x="22" y="180" font-size="12" text-anchor="start" fill="#57606a">panel RCA</text>
+<polyline points="40,213 40,280 62,280 72,252" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="40,200 62,200 72,228" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="72,228 82.66666666666667,228" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="72,252 82.66666666666667,252" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="82.66666666666667,228 86.22222222222223,252" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="82.66666666666667,252 86.22222222222223,228" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="86.22222222222223,252 89.77777777777779,228" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="86.22222222222223,228 89.77777777777779,252" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="89.77777777777779,228 93.33333333333334,252" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="89.77777777777779,252 93.33333333333334,228" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="93.33333333333334,252 104,228" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="93.33333333333334,228 104,252" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="104,228 112,200 118,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="104,252 112,280 118,280" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="118" y="178" width="36" height="124" rx="4" fill="#eaeef2" stroke="#1f2328" stroke-width="1.6"/>
+<circle cx="136" cy="200" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<polyline points="130,206 142,194" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="136" cy="280" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<polyline points="130,286 142,274" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="136" y="322" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J102</text>
+<text x="136" y="338" font-size="12" text-anchor="middle" fill="#57606a">screw terminal</text>
+<polyline points="154,200 186,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="154,280 186,280" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M186,200 a10,10 0 0 1 0,20 a10,10 0 0 1 0,20 a10,10 0 0 1 0,20 a10,10 0 0 1 0,20" fill="none" stroke="#1f2328" stroke-width="2.2"/>
+<path d="M246,200 a10,10 0 0 0 0,20 a10,10 0 0 0 0,20 a10,10 0 0 0 0,20 a10,10 0 0 0 0,20" fill="none" stroke="#1f2328" stroke-width="2.2"/>
+<polyline points="212,195 212,285" fill="none" stroke="#1f2328" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="220,195 220,285" fill="none" stroke="#1f2328" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="200" cy="194" r="3.5" fill="#1f2328"/>
+<circle cx="232" cy="194" r="3.5" fill="#1f2328"/>
+<text x="179" y="194" font-size="12" text-anchor="end" fill="#57606a">1</text>
+<text x="179" y="296" font-size="12" text-anchor="end" fill="#57606a">2</text>
+<text x="253" y="194" font-size="12" text-anchor="start" fill="#57606a">3</text>
+<text x="253" y="296" font-size="12" text-anchor="start" fill="#57606a">4</text>
+<text x="216" y="400" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">T102</text>
+<text x="216" y="417" font-size="12" text-anchor="middle" fill="#57606a">1:1, as T101</text>
+<polyline points="246,200 306,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="306" cy="200" r="4" fill="#0969da"/>
+<polyline points="306,200 306,210" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="306,210 306,222" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="306,258 306,270" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="298" y="222" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
+<text x="291" y="237" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R103</text>
+<text x="291" y="254" font-size="13" text-anchor="end" fill="#1f2328">75 Ω</text>
+<polyline points="306,270 306,280" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="246,280 306,280" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="306" cy="280" r="4" fill="#57606a"/>
+<polyline points="306,280 306,290" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="294,290 318,290" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="298.5,295 313.5,295" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="303,300 309,300" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="306,200 320,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="320,200 336,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="344,200 360,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="336,187 336,213" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="344,187 344,213" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="340" y="179" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">C104</text>
+<text x="340" y="232" font-size="13" text-anchor="middle" fill="#1f2328">100 nF</text>
+<polyline points="360,200 560,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="380" cy="200" r="4" fill="#0969da"/>
+<text x="470" y="190" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">IN+</text>
+<polyline points="380,200 380,290" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="380,290 380,302" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="380,338 380,350" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="372" y="302" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
+<text x="365" y="317" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R104</text>
+<text x="365" y="334" font-size="13" text-anchor="end" fill="#1f2328">10 kΩ</text>
+<polyline points="380,350 380,470 440,470" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="440,300 440,286" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="428,286 452,286" fill="none" stroke="#cf222e" stroke-width="2.6" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="440" y="279" font-size="12.5" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
@@ -67,7 +103,7 @@
 <text x="425" y="424" font-size="13" text-anchor="end" fill="#1f2328">120 Ω</text>
 <polyline points="440,440 440,470" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="440" cy="470" r="4" fill="#0969da"/>
-<text x="370" y="462" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">VREF</text>
+<text x="410" y="462" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">VREF</text>
 <polyline points="440,470 440,482" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="440,518 440,530" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="432" y="482" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
@@ -141,19 +177,17 @@
 <text x="592" y="312" font-size="12" text-anchor="end" fill="#57606a">6 SHDN</text>
 <rect x="760" y="196" width="120" height="260" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="760,230 736,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="769" y="234.5" font-size="13" text-anchor="start" fill="#1f2328">D8 · J13</text>
+<text x="769" y="234.5" font-size="13" text-anchor="start" fill="#1f2328">D8</text>
 <polyline points="760,340 736,340" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="769" y="344.5" font-size="13" text-anchor="start" fill="#1f2328">3.3 V</text>
 <polyline points="760,410 736,410" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="769" y="414.5" font-size="13" text-anchor="start" fill="#1f2328">GND</text>
 <text x="820.0" y="286" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
-<text x="820.0" y="304" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2 (Pmod J6)</text>
+<text x="820.0" y="304" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2</text>
 <text x="755" y="224" font-size="12" text-anchor="end" fill="#57606a">J2-3</text>
-<text x="769" y="251" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-7 · N3</text>
+<text x="769" y="251" font-size="12" text-anchor="start" fill="#57606a">PIN_J13</text>
 <text x="755" y="334" font-size="12" text-anchor="end" fill="#57606a">J2-12</text>
-<text x="769" y="361" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-12</text>
 <text x="755" y="404" font-size="12" text-anchor="end" fill="#57606a">J2-11</text>
-<text x="769" y="431" font-size="12" text-anchor="start" fill="#57606a">Pmod J6-11</text>
 <text x="678" y="222" font-size="12" text-anchor="start" fill="#57606a">5 OUT</text>
 <polyline points="690,230 736,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="696,340 696,326" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
@@ -165,8 +199,10 @@
 <polyline points="684,420 708,420" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="688.5,425 703.5,425" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="693,430 699,430" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="24" y="566" width="852" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
-<text x="40" y="590" font-size="12.5" text-anchor="start" fill="#1f2328">R105/R106/R107 set IN− ≈ 20 mV above VREF (1.64 V), so with no signal the output sits low instead of chattering.</text>
-<text x="40" y="609" font-size="12.5" text-anchor="start" fill="#1f2328">TLV3501: 4.5 ns, 6 mV hysteresis, push-pull output straight to a 3.3 V Schmitt pin; SHDN low = on. Own design, not</text>
-<text x="40" y="628" font-size="12.5" text-anchor="start" fill="#1f2328">tested; needs a new input port in the top level.</text>
+<rect x="24" y="566" width="852" height="120" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="40" y="590" font-size="12.5" text-anchor="start" fill="#1f2328">T102 (required if the input is built; same part as T101) keeps the source's ground off the board, as T101 does for the</text>
+<text x="40" y="609" font-size="12.5" text-anchor="start" fill="#1f2328">output (TI DIX4192 Figure 73a). R103 terminates the line on the secondary.</text>
+<text x="40" y="634" font-size="12.5" text-anchor="start" fill="#1f2328">R105/R106/R107 set IN− ≈ 20 mV above VREF (1.64 V), so with no signal the output sits low instead of chattering.</text>
+<text x="40" y="653" font-size="12.5" text-anchor="start" fill="#1f2328">TLV3501: 4.5 ns, 6 mV hysteresis, push-pull output straight to a 3.3 V Schmitt pin; SHDN low = on. Own design, not</text>
+<text x="40" y="672" font-size="12.5" text-anchor="start" fill="#1f2328">tested; needs a new input port in the top level.</text>
 </svg>
