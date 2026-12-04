@@ -1,0 +1,339 @@
+# EQ control: web service on a XIAO ESP32C6
+
+How the EQ settings get into the FPGA: a web page on the local network, served by a
+Seeed Studio XIAO ESP32C6 that talks to the FPGA over a UART.
+
+Status 2026-12-03: **planned, nothing built.** No firmware, RTL or wiring exists yet,
+and no ESP32 toolchain is installed. The board is in hand but not connected. The wiring
+is in [max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
+
+Marks as in the wiring document: **unverified** (no primary source read, or our own
+design), **our estimate**, **planned**.
+
+## Contents
+
+1. [Overview](#1-overview)
+2. [The XIAO ESP32C6](#2-the-xiao-esp32c6)
+3. [Link to the FPGA](#3-link-to-the-fpga)
+4. [FPGA side](#4-fpga-side)
+5. [ESP32 firmware](#5-esp32-firmware)
+6. [HTTP API](#6-http-api)
+7. [Coefficients: where they are computed](#7-coefficients-where-they-are-computed)
+8. [Web page](#8-web-page)
+9. [Measurement and REW](#9-measurement-and-rew)
+10. [Security](#10-security)
+11. [Testing](#11-testing)
+12. [Order of work](#12-order-of-work)
+13. [Open questions](#13-open-questions)
+14. [Sources](#sources)
+
+## 1. Overview
+
+```
+ browser / phone ──Wi-Fi──►  XIAO ESP32C6  ──UART──►  FPGA (MAX1000)
+   web page                   web server,              second command port,
+   (bands, plot,              JSON API, presets,       shadow + active
+    presets)                  filter design            coefficient banks, EQ
+ PC: REW, Python ──HTTP──►    (same API)          ◄──  status records
+                                                   USB UART (FT2232H) stays
+                                                   the PC debug / test link
+```
+
+| Part | Does | Does not |
+|---|---|---|
+| FPGA | holds and applies the coefficients; switches banks between samples; reports what is loaded | networking, filter design, storing presets |
+| XIAO ESP32C6 | web server and API, preset storage, filter design (parameters → quantized coefficients), loads the active preset after power-up | touch the audio; if it stops, the audio keeps the last settings |
+| Browser | shows the page, draws the response from the coefficients the API returns | compute anything the FPGA uses |
+| PC | measurement (REW, UMIK), FIR design, scripted tests: all through the same HTTP API | need a special path into the FPGA |
+
+Rules that follow from this split:
+
+- **The audio never depends on the control path.** If the XIAO is missing, reboots or
+  crashes, the FPGA keeps playing with what it has. After FPGA configuration and reset
+  the EQ is in **bypass**, so a box without a working XIAO is a clean pass-through.
+- **One source of truth for numbers:** coefficient quantization is defined by the
+  Python model in `model/`, and both the FPGA (bit-exact, as for the other cores) and
+  the ESP32's C code are checked against it.
+- **The XIAO owns persistence.** The FPGA keeps nothing over a power cycle; the XIAO
+  stores the presets and reloads the active one.
+
+## 2. The XIAO ESP32C6
+
+Seeed Studio XIAO ESP32C6, in hand, not connected. From the Seeed wiki (read
+2026-12-03, page dated 2024-08-05):
+
+| Item | Value |
+|---|---|
+| Chip | ESP32-C6: a 32-bit RISC-V high-performance core up to 160 MHz and a low-power core up to 20 MHz |
+| Memory | 512 KB SRAM, 4 MB flash, no PSRAM |
+| Radio | Wi-Fi 6 (802.11ax), **2.4 GHz only**; Bluetooth LE (the page says 5.0 in its table, 5.3 in its text); IEEE 802.15.4 (Thread, Zigbee) |
+| Antenna | built-in ceramic, or external on a U.FL connector. GPIO3 low enables the RF switch; then GPIO14 low = ceramic (default), high = U.FL |
+| Size | 21 × 17.8 mm, parts on one side |
+| Power | 5 V on USB-C (also on the 5V pad), or a 3.7 V Li-ion cell on the battery pads (charged over USB-C; then no voltage on the 5V pad). 3V3 pad is an output |
+| Current | modem sleep 30 mA, light sleep 3.1 mA, deep sleep 15 µA (typical, 3.8 V supply); Wi-Fi transmit current not stated |
+| LED / buttons | user LED GPIO15; BOOT = GPIO9 (hold while plugging in USB for the bootloader); RESET = EN |
+
+Pins (Seeed's pin map):
+
+| Pad | GPIO | Seeed's label | Use here |
+|---|---|---|---|
+| D0 | GPIO0 | ADC | free (later: W5500 reset, if wired Ethernet) |
+| D1 | GPIO1 | ADC | free (later: W5500 interrupt) |
+| D2 | GPIO2 | ADC | free (later: W5500 chip select) |
+| D3 | GPIO21 | – | free |
+| **D4** | **GPIO22** | SDA | **UART1 TX → FPGA `ctl_rxd`** |
+| **D5** | **GPIO23** | SCL | **UART1 RX ← FPGA `ctl_txd`** |
+| D6 | GPIO16 | TX | **not for the FPGA**: UART0, see below |
+| D7 | GPIO17 | RX | **not for the FPGA**: UART0 |
+| D8 | GPIO19 | SCK | free (later: W5500 SPI clock) |
+| D9 | GPIO20 | MISO | free (later: W5500 SPI) |
+| D10 | GPIO18 | MOSI | free (later: W5500 SPI) |
+| 5V, GND, 3V3 | – | power | 5V in from USB-C; GND to the MAX1000; 3V3 unused |
+
+Why D4/D5 and not the pads labelled TX/RX: on the ESP32-C6, GPIO16/GPIO17 are UART0,
+where the boot ROM prints its log at every reset and where ESP-IDF puts its console by
+default (our reading of the ESP32-C6 datasheet and ESP-IDF; **unverified** for this
+board). On those pads the FPGA would receive boot text after every XIAO reset. The
+ESP32's GPIO matrix routes UART1 to any pad, and GPIO22/23 are not strapping pins
+(the ESP32-C6's strapping pins are GPIO4, 5, 8, 9 and 15; **unverified**). D8–D10 stay
+free for SPI.
+
+Also from the ESP32-C6 datasheet, not re-read for this document (**unverified**):
+3.3 V I/O, **not 5 V tolerant**; a built-in USB Serial/JTAG controller (so USB-C
+should show up as a COM port with no driver, for flashing and the console; the Seeed
+page does not say); Wi-Fi transmit peaks of a few hundred mA.
+
+**Wired LAN:** the ESP32-C6 has no Ethernet MAC. If Wi-Fi is not good enough in the
+final place, add a WIZnet W5500 module on SPI (D8–D10 plus D0–D2), which ESP-IDF
+supports. Not planned for now.
+
+## 3. Link to the FPGA
+
+- **UART, 8N1, 1 Mbaud** to start (our choice). Traffic is small: a status record is
+  64 bytes every 85 ms (about 750 B/s), a full biquad set for both channels a few
+  hundred bytes, a 4096-tap stereo FIR about 24 KB (about 0.25 s at 1 Mbaud). The
+  FPGA's UART has fractional bit timing, so any rate works; the ESP32-C6 UART goes to
+  5 Mbaud (**unverified**). Raise it only if FIR uploads become slow.
+- **Same framing as the USB link**
+  ([max1000/README.md](../max1000/README.md#commands)): commands are 7 bytes,
+  `5A cmd d0 d1 d2 d3 chk`; the FPGA answers with the same `A5 5A type seq len payload
+  crc` packets, status records only (stream mode 3), no audio. One parser, one test
+  suite, and `host/selftest_proto.py` can talk to either port.
+- **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
+  at the XIAO. Pins, cable and the reasons are in
+  [max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
+- **Not SPI or I2C:** UART keeps the existing parser and needs one wire each way;
+  neither the data rate nor the latency (one 7-byte command in 70 µs at 1 Mbaud) needs more.
+
+## 4. FPGA side
+
+All **planned**; the command letters are placeholders. Today's letters are `I R U M C N
+G W F L S E K`; the test suite uses `Q` as its example of a rejected letter, so `Q` stays
+unused.
+
+**Second command port.** A second UART instance (`ctl_rxd`, `ctl_txd`) beside the USB
+one. Each port has its own receiver and frame checker; a small arbiter hands complete,
+checked 7-byte frames to the one command decoder, one frame at a time. Status records
+go to both ports. Today's UART is 141 LEs (README, Results); the second port with its
+frame checker and the arbiter should be a few hundred LEs (our estimate).
+
+**Coefficient banks.** Two banks in block RAM: **active** (the EQ reads it) and
+**shadow** (commands write it).
+
+| Command (placeholder) | Data | Effect |
+|---|---|---|
+| `A` address | word address in the shadow bank (channel, stage, coefficient) | sets the write pointer |
+| `D` data | one 32-bit word | writes at the pointer, pointer + 1; adds the word to a running checksum |
+| `X` commit | checksum of the words written since the last commit, + flags (fade) | if the checksum matches, swaps banks between two output samples and copies the new active bank into the shadow; otherwise rejects and changes nothing |
+| `Y` bypass | 0 / 1 | EQ bypass (the default after configuration and reset is 1) |
+| `P` preamp | gain in 0.5 dB steps, ≤ 0 dB | digital gain before the EQ, so boosts have headroom |
+
+- The checksum in `X` means an interrupted upload, a lost frame or writes from both
+  ports at once can never go live half-done: the commit is rejected and the sender
+  starts again.
+- **Clicks:** a bank swap between two samples changes the filters at once. Small
+  changes are inaudible; for large ones `X` can ask for a fade (ramp the output down
+  over a few ms, swap, ramp up). Whether the biquad state is kept or cleared at the swap
+  is decided with the EQ design.
+- **Status record** (format version 3): bypass, preamp, the active bank's checksum, a
+  commit counter, and the existing counters for accepted and rejected commands. From
+  the checksum the XIAO knows whether the FPGA holds the preset it expects, including
+  after an FPGA reset or a new bitstream (then it reloads).
+- **Precedence:** none. Both ports have equal rights, last command wins. The XIAO
+  follows changes made over USB or with the button (the input select, for example)
+  through the status record, and the web page shows them.
+- **Word formats** (coefficient widths, number of stages per channel, FIR taps) come
+  with the EQ core. CLAUDE.md's rules of thumb apply: at least 32-bit biquad
+  coefficients, 48-bit accumulators. Values wider than 32 bits take two `D` words.
+
+**Room in the 10M08:** the merged build already uses 93 % of the logic elements
+(README, Results). The control port is small, but the EQ itself will need room:
+dropping the test generator from a product build frees about 1,100 LEs; otherwise the
+upgrade boards in CLAUDE.md.
+
+## 5. ESP32 firmware
+
+**Planned.** Proposed home: `esp32/` in this repo (firmware) with the web page in
+`esp32/web/`.
+
+- **Toolchain: ESP-IDF** (Espressif's framework, open source, CMake, runs on Linux
+  and Windows; our recommendation). It has everything needed: Wi-Fi station, mDNS,
+  HTTP server with WebSocket, NVS key-value storage, a LittleFS/SPIFFS file system,
+  OTA updates, and a Linux host target for unit tests of plain C code. The Arduino core
+  for the ESP32-C6 would also work, but makes host testing and partitioning harder.
+- **Tasks:** Wi-Fi + mDNS (`eq.local`); HTTP server (static page + JSON API +
+  WebSocket); FPGA link (UART1, sends commands, parses status records, keeps the latest
+  status); preset store; filter design.
+- **Storage** (4 MB flash): two OTA app slots, NVS for settings and Wi-Fi credentials,
+  a file system for the web page and the presets (JSON, plus FIR taps later).
+- **Start-up:** connect Wi-Fi; read a status record; if the FPGA's active checksum is not
+  that of the active preset, upload the preset, commit, then clear bypass. The same
+  check runs whenever a status record shows a checksum change the XIAO did not make
+  (FPGA reset or reprogrammed).
+- **Mock FPGA:** a build option that answers the link in software, so the firmware and
+  the web page can be developed and tested with the XIAO alone, nothing wired.
+- **Console and logs** on USB-C (USB Serial/JTAG), also used for flashing.
+
+## 6. HTTP API
+
+JSON over HTTP on port 80, plus one WebSocket. A sketch; names will change.
+
+| Method, path | Body / answer |
+|---|---|
+| `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
+| `PUT /api/input` | `{"input": 1}`: 1 = J6 row 1, 2 = row 2, 3 = test generator |
+| `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
+| `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
+| `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
+| `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off; gain in dB |
+| `GET /api/presets`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply` | stored presets |
+| `GET /ws` | WebSocket: status pushed as it arrives (about 12 per s) |
+
+Parametric settings (example):
+
+```json
+{
+  "preamp_db": -6.0,
+  "link": false,
+  "channels": {
+    "L": [
+      {"type": "peak", "f": 63.0, "q": 4.0, "gain_db": -5.0, "on": true},
+      {"type": "low_shelf", "f": 120.0, "q": 0.7, "gain_db": 2.0, "on": true}
+    ],
+    "R": []
+  }
+}
+```
+
+Filter types: peak, low and high shelf, low and high pass, notch, all-pass (the RBJ
+"Audio EQ Cookbook" set). With `"link": true` the R list is ignored and L applies to
+both channels. Requests are checked (frequency range, Q, gain limits, number of stages)
+and rejected with a reason before anything reaches the FPGA.
+
+## 7. Coefficients: where they are computed
+
+Two ways in, both ending in quantized coefficients the FPGA uses as they are:
+
+1. **Parameters → XIAO.** The ESP32 designs the biquads in double precision (no FPU,
+   so in software, still well under a millisecond for a few dozen biquads; our
+   estimate) and quantizes them exactly as the Python model does.
+2. **Raw coefficients or FIR taps → XIAO → FPGA.** For anything designed on the PC
+   (REW, Python, room-correction FIRs). The XIAO only checks the format and the limits.
+
+Bit-exactness: the Python model (`model/`, planned `eq_coef.py`) is the reference for
+filter design and quantization. It writes golden vectors (parameters in, quantized
+words out); the ESP32's C filter-design code is built for the PC (ESP-IDF Linux target
+or plain gcc) and must reproduce them bit for bit, in pytest. The FPGA's EQ is checked
+against the same model's sample-by-sample output, as the other cores are.
+
+## 8. Web page
+
+- Static files (HTML, JS, CSS) from the XIAO's flash; no external CDN, so it works on
+  a network without internet.
+- Per channel: a list of bands (type, frequency, Q, gain, on/off), preamp, link L/R,
+  bypass; the magnitude response plotted from the **quantized** coefficients the API
+  returns, so the plot is what the FPGA does; a warning when the summed boost can clip
+  against the preamp.
+- Presets: save, load, rename, delete, export / import as a JSON file.
+- Status: input and lock, rate, mute, errors; input select (1, 2, generator).
+- Changes are sent after a short pause in dragging (for example 150 ms), not on every
+  mouse move.
+
+## 9. Measurement and REW
+
+- REW runs on a PC with the UMIK (REW API on localhost:4735, per the conversation
+  record). A Python script on that PC reads REW's measurement or filter results and
+  sends them to `PUT /api/eq` or `PUT /api/eq/coefficients`.
+- REW can export its EQ filters as text (frequency, gain, Q per filter); importing that
+  file in the web page is a small addition (**unverified**: check REW's export format).
+- FIR correction later: designed on the PC (Python), uploaded as taps.
+
+## 10. Security
+
+- Local network only. No cloud service, no port forwarding, no UPnP.
+- Plain HTTP; an optional password on the changing requests (HTTP basic). Enough on a
+  home network; not safe on an untrusted one.
+- Wi-Fi credentials never go into git: a local, git-ignored settings file at build time
+  to start with; later ESP-IDF's provisioning (a temporary access point or BLE) to set
+  them without rebuilding.
+- OTA updates only from a request that carries the password.
+
+## 11. Testing
+
+| Level | How | Needs |
+|---|---|---|
+| Filter design and quantization | pytest: Python model against golden vectors; the ESP32's C code built on the PC against the same vectors | nothing |
+| FPGA control port | VUnit: two UART ports, arbiter, shadow / commit, checksum reject, fade, status record v3; GHDL and NVC as for every test | nothing |
+| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record | MAX1000 on USB |
+| Firmware + web page | mock-FPGA build; Claude runs HTTP requests (curl or Python) and a headless browser against the page | XIAO on USB-C and on Wi-Fi; a network path from the PC running the tests |
+| End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the USB stream captures the output; compare the measured response to the model's | everything wired |
+
+**Network for the tests:** the XIAO joins the user's 2.4 GHz Wi-Fi. The computer that
+runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridges
+Wi-Fi and LAN (most home routers do; guest networks and "AP isolation" do not). The
+plan of 2026-12-03 is to move this Windows development PC onto Wi-Fi. The test bed PC
+`phenom` (192.168.3.54, over SSH) could also run the HTTP tests if the XIAO's network
+reaches it. `eq.local` (mDNS) should resolve on Windows 10 and later and on Debian with
+Avahi (**unverified** here); otherwise use the address the XIAO prints on its USB
+console.
+
+## 12. Order of work
+
+1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
+   of this document), and the commands above on the **existing** USB UART; tested
+   from Python. No XIAO needed.
+2. **Second UART port** and arbiter; pins in the build; VUnit.
+3. **Filter design in the Python model**, golden vectors.
+4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
+   design checked against the golden vectors. Install ESP-IDF then.
+5. **Web page**, tested over the network.
+6. **Wire the XIAO** to the MAX1000 (wiring doc section 11, checklist step 16); end-to-end
+   test.
+7. **REW workflow** on the measurement PC.
+
+## 13. Open questions
+
+- Number of biquad stages per channel and the coefficient format: from the EQ design
+  and the room left in the FPGA.
+- Fade on commit: needed, and how long?
+- Wi-Fi in the final place good enough, or a W5500 for wired LAN? External antenna if
+  the box is metal.
+- Where the XIAO sits in the final box, and one 5 V supply for both boards.
+- Whether the web page also controls the test generator (useful for measurements) or
+  only the input select.
+
+## Sources
+
+- Seeed Studio, "Getting Started with Seeed Studio XIAO ESP32C6" (wiki, page dated
+  2024-08-05, read 2026-12-03): specifications, pin map, RF switch (GPIO3, GPIO14),
+  battery and power notes, current figures, boot mode.
+  <https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/>. Not read yet: the
+  schematic
+  <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/XIAO_ESP32_C6_v1.0_SCH_260114.pdf>
+  and the pin multiplexing page (both should settle the **unverified** items above).
+- Espressif, ESP32-C6 datasheet and ESP-IDF documentation: not re-read for this
+  document; the items taken from them are marked **unverified**.
+- [max1000/README.md](../max1000/README.md): the command and stream format, the
+  resource use of the merged build.
+- [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md): REW API, UMIK, FIR
+  latency.

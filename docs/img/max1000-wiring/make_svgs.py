@@ -545,15 +545,15 @@ PITCH = 2.54
 # J2, pin 1..14 (D6 at the Pmod end ... 5V at the USB end): (pin, name, ball, use, kind)
 J2 = [(1, "D6", "L12", "unused", "free"),
       (2, "D7", "J12", "unused", "free"),
-      (3, "D8", "J13", "unused", "free"),
-      (4, "D9", "K11", "unused", "free"),
+      (3, "D8", "J13", "ctl_txd → U401 (planned)", "prop"),
+      (4, "D9", "K11", "ctl_rxd ← U401 (planned)", "prop"),
       (5, "D10", "K12", "unused", "free"),
       (6, "D11", "J10", "4.7 kΩ link to B11", "dnc"),
       (7, "D12", "H10", "4.7 kΩ link to G13", "dnc"),
       (8, "D13", "H13", "unused", "free"),
       (9, "D14", "G12", "unused", "free"),
       (10, "RESET", "E7", "nCONFIG: leave open", "dnc"),
-      (11, "GND", "", "GND: X101 (planned)", "gnd"),
+      (11, "GND", "", "GND: X101, U401 (planned)", "gnd"),
       (12, "3.3V", "", "3.3 V: X101 (planned)", "pwr"),
       (13, "VIN", "", "power input: never feed", "dnc"),
       (14, "5V", "", "5 V rail: never use", "dnc")]
@@ -788,11 +788,11 @@ def mkr_carrier():
             step=16)
     # J2 contact labels: above the row, outside the board, with leader lines
     labels = {0: ("J2-14 5V: open", "dnc"), 1: ("J2-13 VIN: open", "dnc"),
-              2: ("J2-12 3.3 V (X101)", "pwr"), 3: ("J2-11 GND (X101)", "gnd"),
+              2: ("J2-12 3.3 V (X101)", "pwr"), 3: ("J2-11 GND (X101, W401)", "gnd"),
               4: ("J2-10 RESET: open", "dnc"), 5: ("J2-9 unused", "free"),
               6: ("J2-8 unused", "free"), 7: ("J2-7 D12: open", "dnc"),
               8: ("J2-6 D11: open", "dnc"), 9: ("J2-5 unused", "free"),
-              10: ("J2-4 unused", "free"), 11: ("J2-3 unused", "free"),
+              10: ("J2-4 ctl_rxd (W401)", "prop"), 11: ("J2-3 ctl_txd (W401)", "prop"),
               12: ("J2-2 unused", "free"), 13: ("J2-1 unused (pin 1)", "free")}
     ytop = Y(24.5) - 8
     for kc, (t, kind) in labels.items():
