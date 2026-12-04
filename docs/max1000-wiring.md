@@ -1705,6 +1705,20 @@ controls the EQ: [control-design.md](control-design.md). The pin data of the XIA
 from the Seeed wiki (read 2026-12-03); the hookup is our own design (**unverified**). No
 RTL has the control port yet, and Quartus has not test-fitted the two pins.
 
+### XIAO top view
+
+![XIAO ESP32C6 seen from above, USB-C up: pads D0 to D6 down the left edge, 5V, GND, 3V3 and D10 to D7 down the right; the UART to the FPGA on D4 (TX) and D5 (RX), GND to J2-11, D6/D7 (UART0) not used, 5V and 3V3 unwired](img/max1000-wiring/xiao-top.svg)
+
+Seen from above with the USB-C connector at the top, the left edge runs D0 (USB end)
+to D6 and the right edge 5V, GND, 3V3, D10, D9, D8, D7. The link to the FPGA is on the
+**left edge, the 5th and 6th pads from the USB end: D4 (UART1 TX) and D5 (UART1 RX)**;
+its ground is the **2nd pad on the right (GND)**. Source: Seeed's front and back pinout
+drawing (in `XIAO_ESP32C6_Pinout.xlsx`, read 2026-12-03); pad pitch and row spacing from
+Seeed's KiCad footprint `XIAO-ESP32-C6-SMD`. The buttons, LEDs, U.FL connector and
+antenna are placed roughly from the same drawing.
+
+### Parts and hookup
+
 | Ref | Part / value | Purpose |
 |---|---|---|
 | U401 | Seeed Studio XIAO ESP32C6 | web server for the EQ settings, on Wi-Fi; UART to the FPGA |
@@ -1877,6 +1891,12 @@ Control module:
   and battery notes, size. <https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/>.
   The XIAO schematic and the ESP32-C6 datasheet were not read; the items taken from the
   latter are marked **unverified**.
+- Seeed Studio, XIAO ESP32C6 pinout drawing, front and back (image in
+  <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/res/XIAO_ESP32C6_Pinout.xlsx>,
+  read 2026-12-03): physical pad order, buttons, LEDs, U.FL, antenna, back pads.
+- Seeed Studio, OPL KiCad library, footprint `XIAO-ESP32-C6-SMD.kicad_mod` (read
+  2026-12-03): pad pitch 2.54 mm, rows 16.165 mm apart, first pad 2.88 mm from the
+  USB edge. <https://github.com/Seeed-Studio/OPL_Kicad_Library>
 
 Test bed:
 

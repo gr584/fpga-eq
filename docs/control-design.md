@@ -73,7 +73,8 @@ Seeed Studio XIAO ESP32C6, in hand, not connected. From the Seeed wiki (read
 | Current | modem sleep 30 mA, light sleep 3.1 mA, deep sleep 15 µA (typical, 3.8 V supply); Wi-Fi transmit current not stated |
 | LED / buttons | user LED GPIO15; BOOT = GPIO9 (hold while plugging in USB for the bootloader); RESET = EN |
 
-Pins (Seeed's pin map):
+Pins (Seeed's pin map; where they sit on the board:
+[top view](max1000-wiring.md#xiao-top-view)):
 
 | Pad | GPIO | Seeed's label | Use here |
 |---|---|---|---|
