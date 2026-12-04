@@ -1,101 +1,134 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="604" viewBox="0 0 900 604" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="700" viewBox="0 0 900 700" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="602" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="1" y="1" width="898" height="698" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Test setup now (hardware-in-the-loop)</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Test bed PC plays and records S/PDIF; the MAX1000 with its optical daughter board and carrier sits in the loop.</text>
-<rect x="24" y="80" width="250" height="330" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
-<text x="38" y="103" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Test bed PC</text>
-<text x="38" y="121" font-size="12" text-anchor="start" fill="#57606a">Debian, reached over ssh</text>
-<rect x="40" y="132" width="218" height="160" rx="8" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="54" y="154" font-size="13.5" text-anchor="start" fill="#1f2328" font-weight="600">ESI Juli@ (PCI)</text>
-<text x="54" y="171" font-size="12" text-anchor="start" fill="#57606a">48 kHz; clock mode: see text</text>
-<text x="244" y="204.5" font-size="12.5" text-anchor="end" fill="#1f2328">optical out (48 kHz)</text>
-<rect x="252" y="194" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
-<text x="244" y="239.5" font-size="12.5" text-anchor="end" fill="#1f2328">coax out (unused)</text>
-<rect x="252" y="229" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
-<text x="244" y="274.5" font-size="12.5" text-anchor="end" fill="#1f2328">coax in (RCA)</text>
-<rect x="252" y="264" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
-<rect x="40" y="312" width="218" height="84" rx="8" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="54" y="334" font-size="13.5" text-anchor="start" fill="#1f2328" font-weight="600">VIA VT1708S (onboard)</text>
-<text x="54" y="351" font-size="12" text-anchor="start" fill="#57606a">own crystal, no input</text>
-<text x="244" y="379.5" font-size="12.5" text-anchor="end" fill="#1f2328">optical out (44.1–192k)</text>
-<rect x="252" y="369" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
-<rect x="340" y="80" width="220" height="170" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
-<text x="354" y="103" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Optical daughter board</text>
-<text x="354" y="121" font-size="12" text-anchor="start" fill="#57606a">on J6 via ribbon W201</text>
-<rect x="360" y="130" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="149.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U201 PLR135</text>
-<text x="450.0" y="166.0" font-size="12" text-anchor="middle" fill="#57606a">optical receiver</text>
-<rect x="360" y="190" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="209.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U202 PLT133</text>
-<text x="450.0" y="226.0" font-size="12" text-anchor="middle" fill="#57606a">optical transmitter</text>
-<rect x="340" y="296" width="220" height="174" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
-<text x="354" y="319" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Carrier (perfboard)</text>
-<text x="354" y="337" font-size="12" text-anchor="start" fill="#57606a">MAX1000 plugs in on J1 / J2</text>
-<rect x="360" y="346" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="365.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">R101 C102 R102 T101</text>
-<text x="450.0" y="382.0" font-size="12" text-anchor="middle" fill="#57606a">coax out, isolated</text>
-<rect x="360" y="406" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="425.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">TP101 / TP102</text>
-<text x="450.0" y="442.0" font-size="12" text-anchor="middle" fill="#57606a">self-test scope point</text>
-<polyline points="264,200 300,200 300,146 356,146" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
-<polyline points="264,375 316,375 316,160 356,160" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
-<text x="286" y="334" font-size="12" text-anchor="start" fill="#57606a">or</text>
-<polyline points="360,368 330,368 330,284 280,284 280,270 270,270" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
-<text x="296" y="298" font-size="12" text-anchor="start" fill="#57606a" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">coax</text>
-<text x="332" y="440" font-size="12" text-anchor="end" fill="#57606a">J101 → panel</text>
-<text x="332" y="455" font-size="12" text-anchor="end" fill="#57606a">RCA J103</text>
-<polyline points="540,212 590,212 590,268" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
-<text x="580" y="262" font-size="12" text-anchor="end" fill="#57606a">optical out: loop back</text>
-<text x="580" y="277" font-size="12" text-anchor="end" fill="#57606a">into U201, or a soundbar</text>
-<rect x="660" y="80" width="216" height="390" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
-<text x="674" y="103" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Arrow MAX1000</text>
-<text x="746" y="122" font-size="12" text-anchor="start" fill="#57606a">10M08 FPGA, 12 MHz</text>
-<rect x="660" y="130" width="52" height="120" rx="0" fill="#2d333b" stroke="#2d333b" stroke-width="1"/>
-<text x="686" y="124" font-size="12.5" text-anchor="middle" fill="#1f2328" font-weight="600">J6</text>
-<text x="686" y="150.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">1</text>
-<text x="722" y="150.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">spdif_in</text>
-<text x="686" y="172.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">4</text>
-<text x="722" y="172.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">spdif_opt</text>
-<text x="686" y="202.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">5</text>
-<text x="722" y="202.5" font-size="12.5" text-anchor="start" fill="#57606a" font-weight="600">GND</text>
-<text x="686" y="224.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">6</text>
-<text x="722" y="224.5" font-size="12.5" text-anchor="start" fill="#cf222e" font-weight="600">3.3 V</text>
-<rect x="660" y="330" width="52" height="120" rx="0" fill="#2d333b" stroke="#2d333b" stroke-width="1"/>
-<text x="686" y="324" font-size="12.5" text-anchor="middle" fill="#1f2328" font-weight="600">J2</text>
-<text x="686" y="372.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">9</text>
-<text x="722" y="372.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">spdif_out</text>
-<text x="686" y="394.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">11</text>
-<text x="722" y="394.5" font-size="12.5" text-anchor="start" fill="#57606a" font-weight="600">GND</text>
-<text x="686" y="432.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">4</text>
-<text x="722" y="432.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">test_out</text>
-<polyline points="560,176 660,176" fill="none" stroke="#8c959f" stroke-width="8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="610" y="166" font-size="12" text-anchor="middle" fill="#57606a">W201</text>
-<polyline points="660,368 544,368" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
-<polyline points="660,390 560,390" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="660,428 544,428" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
-<rect x="660" y="500" width="216" height="64" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
-<text x="674" y="523" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Windows dev PC</text>
-<text x="674" y="541" font-size="12" text-anchor="start" fill="#57606a">Quartus, programming, self-test</text>
-<polyline points="768,470 768,500" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="778" y="490" font-size="12" text-anchor="start" fill="#57606a">USB: JTAG + UART</text>
-<polyline points="660,540 149,540 149,410" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="2 5"/>
-<text x="400" y="533" font-size="12" text-anchor="start" fill="#57606a">LAN (ssh)</text>
-<polyline points="30,586 66,586" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6"/>
-<text x="74" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">TOSLINK fibre</text>
-<polyline points="179.7,586 215.7,586" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="223.7" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">coax, isolated (T101)</text>
-<polyline points="384.6,586 420.6,586" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="428.6" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">short wire</text>
-<polyline points="513.6,586 549.6,586" fill="none" stroke="#8c959f" stroke-width="7" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="557.6" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">ribbon</text>
-<polyline points="615.0,586 651.0,586" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="659.0" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">USB</text>
-<polyline points="695.7,586 731.7,586" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="2 5"/>
-<text x="739.7" y="590.5" font-size="12.5" text-anchor="start" fill="#57606a">LAN</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">The test bed PC plays and records S/PDIF; both daughter boards are on J6 at once, and a UART command picks the input.</text>
+<rect x="24" y="96" width="250" height="360" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="38" y="119" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Test bed PC</text>
+<text x="38" y="137" font-size="12" text-anchor="start" fill="#57606a">Debian, reached over ssh</text>
+<rect x="40" y="140" width="218" height="84" rx="8" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="54" y="162" font-size="13.5" text-anchor="start" fill="#1f2328" font-weight="600">VIA VT1708S (onboard)</text>
+<text x="54" y="179" font-size="12" text-anchor="start" fill="#57606a">own crystal, no input</text>
+<rect x="40" y="240" width="218" height="204" rx="8" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="54" y="262" font-size="13.5" text-anchor="start" fill="#1f2328" font-weight="600">ESI Juli@ (PCI)</text>
+<text x="54" y="279" font-size="12" text-anchor="start" fill="#57606a">48 kHz; clock mode: see text</text>
+<text x="244" y="210.5" font-size="12.5" text-anchor="end" fill="#1f2328">optical out (44.1–192k)</text>
+<rect x="252" y="200" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<text x="244" y="316.5" font-size="12.5" text-anchor="end" fill="#1f2328">optical out (≤ 96 kHz)</text>
+<rect x="252" y="306" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<text x="244" y="376.5" font-size="12.5" text-anchor="end" fill="#1f2328">coax out</text>
+<rect x="252" y="366" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<text x="244" y="430.5" font-size="12.5" text-anchor="end" fill="#1f2328">coax in</text>
+<rect x="252" y="420" width="12" height="12" rx="2" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<rect x="316" y="96" width="208" height="170" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="330" y="119" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Optical daughter board</text>
+<text x="330" y="137" font-size="12" text-anchor="start" fill="#57606a">J6 row 1 · W201 · input 1</text>
+<rect x="330" y="150" width="170" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="415.0" y="169.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U201 PLR135</text>
+<text x="415.0" y="186.0" font-size="12" text-anchor="middle" fill="#57606a">optical receiver</text>
+<rect x="330" y="206" width="170" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="415.0" y="225.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U202 PLT133</text>
+<text x="415.0" y="242.0" font-size="12" text-anchor="middle" fill="#57606a">optical transmitter</text>
+<rect x="316" y="300" width="208" height="162" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="330" y="323" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Coax daughter board</text>
+<text x="330" y="341" font-size="12" text-anchor="start" fill="#57606a">J6 row 2 · W301 · input 2</text>
+<rect x="330" y="350" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="420.0" y="369.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J305 → T302 → U301</text>
+<text x="420.0" y="386.0" font-size="12" text-anchor="middle" fill="#57606a">coax in</text>
+<rect x="330" y="404" width="180" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="420.0" y="423.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">R301 … T301 → J304</text>
+<text x="420.0" y="440.0" font-size="12" text-anchor="middle" fill="#57606a">coax out</text>
+<polyline points="264,312 296,312 296,206" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6"/>
+<polyline points="264,206 296,206 296,172 326,172" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="302" y="262" font-size="12" text-anchor="start" fill="#57606a" stroke="#ffffff" stroke-width="5" stroke-linejoin="round" paint-order="stroke">or</text>
+<polyline points="500,228 512,228 512,283 480,283" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="474" y="287" font-size="12" text-anchor="end" fill="#57606a">loopback or soundbar</text>
+<polyline points="264,372 326,372" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="330,426 268,426" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="316" y="482" font-size="12" text-anchor="start" fill="#57606a">J304 → Juli@ coax in records the output;</text>
+<text x="316" y="497" font-size="12" text-anchor="start" fill="#57606a">isolated by T301, T302</text>
+<rect x="590" y="96" width="286" height="384" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="604" y="119" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Arrow MAX1000</text>
+<text x="866" y="119" font-size="12" text-anchor="end" fill="#57606a">10M08, 12 MHz</text>
+<rect x="590" y="150" width="52" height="198" rx="0" fill="#2d333b" stroke="#2d333b" stroke-width="1"/>
+<text x="616" y="144" font-size="12.5" text-anchor="middle" fill="#1f2328" font-weight="600">J6</text>
+<text x="616" y="170.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">1</text>
+<text x="652" y="170.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">in1</text>
+<text x="616" y="192.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">3</text>
+<text x="652" y="192.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">out1</text>
+<text x="616" y="214.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">5</text>
+<text x="652" y="214.5" font-size="12.5" text-anchor="start" fill="#57606a" font-weight="600">GND</text>
+<text x="616" y="236.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">6</text>
+<text x="652" y="236.5" font-size="12.5" text-anchor="start" fill="#cf222e" font-weight="600">3.3 V</text>
+<text x="616" y="274.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">7</text>
+<text x="652" y="274.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">in2</text>
+<text x="616" y="296.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">9</text>
+<text x="652" y="296.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">out2</text>
+<text x="616" y="318.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">11</text>
+<text x="652" y="318.5" font-size="12.5" text-anchor="start" fill="#57606a" font-weight="600">GND</text>
+<text x="616" y="340.5" font-size="12.5" text-anchor="middle" fill="#ffffff" font-weight="700">12</text>
+<text x="652" y="340.5" font-size="12.5" text-anchor="start" fill="#cf222e" font-weight="600">3.3 V</text>
+<polyline points="592,251 640,251" fill="none" stroke="#8c959f" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,197.4 526.0,197.4 528.0,197.4 530.0,197.4 532.0,196.8 534.0,195.3 536.0,194.3 538.0,194.5 540.0,195.7 542.0,197.0 544.0,197.4 546.0,196.4 548.0,195.0 550.0,194.2 552.0,194.7 554.0,196.1 556.0,197.2 558.0,197.2 560.0,196.1 562.0,194.7 564.0,194.2 566.0,195.0 568.0,196.4 570.0,197.4 572.0,197.0 574.0,195.7 576.0,194.5 578.0,194.3 580.0,195.3 582.0,196.8 584.0,197.4 586.0,197.4 588.0,197.4 590.0,197.4" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,194.2 526.0,194.2 528.0,194.2 530.0,194.2 532.0,194.8 534.0,196.3 536.0,197.3 538.0,197.1 540.0,195.9 542.0,194.6 544.0,194.2 546.0,195.2 548.0,196.6 550.0,197.4 552.0,196.9 554.0,195.5 556.0,194.4 558.0,194.4 560.0,195.5 562.0,196.9 564.0,197.4 566.0,196.6 568.0,195.2 570.0,194.2 572.0,194.6 574.0,195.9 576.0,197.1 578.0,197.3 580.0,196.3 582.0,194.8 584.0,194.2 586.0,194.2 588.0,194.2 590.0,194.2" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,203.8 526.0,203.8 528.0,203.8 530.0,203.8 532.0,203.4 534.0,202.5 536.0,201.4 538.0,200.7 540.0,200.7 542.0,201.4 544.0,202.5 546.0,203.4 548.0,203.8 550.0,203.4 552.0,202.5 554.0,201.4 556.0,200.7 558.0,200.7 560.0,201.4 562.0,202.5 564.0,203.4 566.0,203.8 568.0,203.4 570.0,202.5 572.0,201.4 574.0,200.7 576.0,200.7 578.0,201.4 580.0,202.5 582.0,203.4 584.0,203.8 586.0,203.8 588.0,203.8 590.0,203.8" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,200.6 526.0,200.6 528.0,200.6 530.0,200.6 532.0,201.0 534.0,201.9 536.0,203.0 538.0,203.7 540.0,203.7 542.0,203.0 544.0,201.9 546.0,201.0 548.0,200.6 550.0,201.0 552.0,201.9 554.0,203.0 556.0,203.7 558.0,203.7 560.0,203.0 562.0,201.9 564.0,201.0 566.0,200.6 568.0,201.0 570.0,201.9 572.0,203.0 574.0,203.7 576.0,203.7 578.0,203.0 580.0,201.9 582.0,201.0 584.0,200.6 586.0,200.6 588.0,200.6 590.0,200.6" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,379.4 526.0,379.4 528.0,379.4 530.0,379.4 532.0,378.7 534.0,377.1 536.0,376.2 538.0,376.7 540.0,378.2 542.0,379.3 544.0,379.0 546.0,377.6 547.9,376.4 549.2,376.3 550.4,377.1 551.6,377.8 552.8,377.8 553.4,377.0 553.1,375.7 552.1,374.3 551.3,372.8 551.6,371.0 553.1,369.0 554.3,367.0 554.1,365.0 552.8,363.0 551.4,361.0 551.4,359.0 552.6,357.0 554.0,355.0 554.3,353.0 553.2,351.0 551.7,349.0 551.2,347.0 552.1,345.0 553.7,343.0 554.4,341.0 553.7,339.0 552.1,337.0 551.2,335.0 551.7,333.0 553.2,331.0 554.3,329.0 554.0,327.0 552.6,325.0 551.4,323.0 551.4,321.0 552.8,319.0 554.1,317.0 554.3,315.0 553.1,313.0 551.6,310.9 551.4,308.5 552.7,306.2 554.7,304.7 556.6,303.6 558.3,302.8 559.8,301.5 561.7,299.8 563.9,298.4 566.0,298.4 568.0,299.6 570.0,301.0 572.0,301.3 574.0,300.2 576.0,298.7 578.0,298.2 580.0,299.1 582.0,300.7 584.0,301.4 586.0,301.4 588.0,301.4 590.0,301.4" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,376.2 526.0,376.2 528.0,376.2 530.0,376.2 532.0,376.9 534.0,378.5 536.0,379.4 538.0,378.9 540.0,377.4 542.0,376.3 544.0,376.6 546.0,378.0 547.9,379.2 549.6,379.1 550.6,377.8 550.8,376.5 550.7,375.7 550.8,375.5 551.8,375.3 553.3,374.5 554.3,372.9 554.0,371.0 552.5,369.0 551.3,367.0 551.5,365.0 552.8,363.0 554.2,361.0 554.2,359.0 553.0,357.0 551.6,355.0 551.3,353.0 552.4,351.0 553.9,349.0 554.4,347.0 553.5,345.0 551.9,343.0 551.2,341.0 551.9,339.0 553.5,337.0 554.4,335.0 553.9,333.0 552.4,331.0 551.3,329.0 551.6,327.0 553.0,325.0 554.2,323.0 554.2,321.0 552.8,319.0 551.5,317.0 551.3,315.0 552.5,313.0 554.0,310.9 554.5,308.9 554.2,306.7 554.1,304.3 554.8,301.8 556.7,300.0 559.1,299.4 561.7,300.1 563.9,301.2 566.0,301.2 568.0,300.0 570.0,298.6 572.0,298.3 574.0,299.4 576.0,300.9 578.0,301.4 580.0,300.5 582.0,298.9 584.0,298.2 586.0,298.2 588.0,298.2 590.0,298.2" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,385.8 526.0,385.8 528.0,385.8 530.0,385.8 532.0,385.4 534.0,384.5 536.0,383.4 538.0,382.7 540.0,382.7 542.0,383.4 544.0,384.5 546.0,385.4 548.2,385.8 550.5,385.3 552.7,384.0 554.4,382.3 555.5,380.5 556.3,378.8 557.0,377.0 557.9,375.2 558.9,373.1 560.0,371.0 560.7,369.0 560.7,367.0 560.0,365.0 558.9,363.0 558.0,361.0 557.6,359.0 558.0,357.0 558.9,355.0 560.0,353.0 560.7,351.0 560.7,349.0 560.0,347.0 558.9,345.0 558.0,343.0 557.6,341.0 558.0,339.0 558.9,337.0 560.0,335.0 560.7,333.0 560.7,331.0 560.0,329.0 558.9,327.0 558.0,325.0 557.6,323.0 558.0,321.0 558.9,319.0 560.0,317.0 560.7,315.0 560.7,313.0 560.0,311.1 559.1,309.5 558.5,308.2 558.6,307.0 559.1,306.1 560.1,305.8 561.3,306.0 562.6,306.6 564.1,307.4 566.0,307.8 568.0,307.4 570.0,306.5 572.0,305.4 574.0,304.7 576.0,304.7 578.0,305.4 580.0,306.5 582.0,307.4 584.0,307.8 586.0,307.8 588.0,307.8 590.0,307.8" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="524.0,382.6 526.0,382.6 528.0,382.6 530.0,382.6 532.0,383.0 534.0,383.9 536.0,385.0 538.0,385.7 540.0,385.7 542.0,385.0 544.0,383.9 546.0,383.0 548.1,382.6 550.1,382.8 552.3,383.0 554.7,382.9 557.0,382.0 558.9,380.3 560.0,378.0 560.2,375.5 559.5,373.1 558.4,371.0 557.7,369.0 557.7,367.0 558.4,365.0 559.5,363.0 560.4,361.0 560.8,359.0 560.4,357.0 559.5,355.0 558.4,353.0 557.7,351.0 557.7,349.0 558.4,347.0 559.5,345.0 560.4,343.0 560.8,341.0 560.4,339.0 559.5,337.0 558.4,335.0 557.7,333.0 557.7,331.0 558.4,329.0 559.5,327.0 560.4,325.0 560.8,323.0 560.4,321.0 559.5,319.0 558.4,317.0 557.7,315.0 557.7,313.0 558.4,311.1 559.5,309.6 560.5,308.8 561.2,308.6 561.4,308.4 561.4,307.9 561.7,307.1 562.5,306.0 564.1,305.0 566.0,304.6 568.0,305.0 570.0,305.9 572.0,307.0 574.0,307.7 576.0,307.7 578.0,307.0 580.0,305.9 582.0,305.0 584.0,304.6 586.0,304.6 588.0,304.6 590.0,304.6" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="557" y="186" font-size="11.5" text-anchor="middle" fill="#57606a">W201</text>
+<text x="540" y="404" font-size="11.5" text-anchor="middle" fill="#57606a">W301</text>
+<rect x="712" y="150" width="154" height="118" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="789" y="259" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">input selector</text>
+<text x="722" y="170" font-size="12" text-anchor="start" fill="#57606a">1: J6-1, row 1</text>
+<text x="722" y="214" font-size="12" text-anchor="start" fill="#57606a">2: J6-7, row 2</text>
+<text x="722" y="236" font-size="12" text-anchor="start" fill="#57606a">3: test signals</text>
+<polyline points="678,166 710,166" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<path d="M678,270 L695,270 a6,6 0 0 1 12,0 L707,270 L707,210 L710,210" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="770" y="282" width="96" height="40" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="818.0" y="299.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">test</text>
+<text x="818.0" y="316.0" font-size="12" text-anchor="middle" fill="#57606a">signals (3)</text>
+<polyline points="818,282 818,270" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="712" y="336" width="154" height="50" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="789.0" y="358.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">receiver → ASRC</text>
+<text x="789.0" y="375.0" font-size="12" text-anchor="middle" fill="#57606a">→ transmitter</text>
+<polyline points="740,268 740,334" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="712,361 701,361 701,188 682,188" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="701,292 682,292" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="701" cy="292" r="4" fill="#0969da"/>
+<rect x="712" y="404" width="154" height="46" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="789.0" y="424.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">UART</text>
+<text x="789.0" y="441.0" font-size="12" text-anchor="middle" fill="#57606a">commands, status, audio</text>
+<rect x="590" y="496" width="170" height="52" rx="10" fill="#ffffff" stroke="#57606a" stroke-width="1.6" stroke-dasharray="6 4"/>
+<text x="604" y="519" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">Carrier (J1 / J2)</text>
+<text x="604" y="537" font-size="12" text-anchor="start" fill="#57606a">sockets; X101 later</text>
+<rect x="600" y="570" width="276" height="76" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
+<text x="614" y="593" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Windows dev PC</text>
+<text x="614" y="611" font-size="12" text-anchor="start" fill="#57606a">Quartus, programming,</text>
+<text x="614" y="629" font-size="12" text-anchor="start" fill="#57606a">selftest.py (commands, checks)</text>
+<polyline points="820,450 820,570" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="828" y="506" font-size="12" text-anchor="start" fill="#57606a">USB:</text>
+<text x="828" y="521" font-size="12" text-anchor="start" fill="#57606a">JTAG,</text>
+<text x="828" y="536" font-size="12" text-anchor="start" fill="#57606a">UART</text>
+<polyline points="600,608 149,608 149,456" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="2 5"/>
+<text x="400" y="601" font-size="12" text-anchor="start" fill="#57606a">LAN (ssh)</text>
+<polyline points="30,676 66,676" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6"/>
+<text x="74" y="680.5" font-size="12.5" text-anchor="start" fill="#57606a">TOSLINK fibre</text>
+<polyline points="179.7,676 215.7,676" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="223.7" y="680.5" font-size="12.5" text-anchor="start" fill="#57606a">coax, isolated (T301, T302)</text>
+<polyline points="426.0,674.4 428.0,674.4 430.0,674.4 432.0,674.4 434.0,673.6 436.0,672.0 438.0,671.2 440.0,672.0 442.0,673.6 444.0,674.4 446.0,673.6 448.0,672.0 450.0,671.2 452.0,672.0 454.0,673.6 456.0,674.4 458.0,674.4 460.0,674.4 462.0,674.4" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="426.0,671.2 428.0,671.2 430.0,671.2 432.0,671.2 434.0,672.0 436.0,673.6 438.0,674.4 440.0,673.6 442.0,672.0 444.0,671.2 446.0,672.0 448.0,673.6 450.0,674.4 452.0,673.6 454.0,672.0 456.0,671.2 458.0,671.2 460.0,671.2 462.0,671.2" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="426.0,680.8 428.0,680.8 430.0,680.8 432.0,680.8 434.0,680.6 436.0,680.0 438.0,679.2 440.0,678.4 442.0,677.8 444.0,677.6 446.0,677.8 448.0,678.4 450.0,679.2 452.0,680.0 454.0,680.6 456.0,680.8 458.0,680.8 460.0,680.8 462.0,680.8" fill="none" stroke="#8c959f" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="426.0,677.6 428.0,677.6 430.0,677.6 432.0,677.6 434.0,677.8 436.0,678.4 438.0,679.2 440.0,680.0 442.0,680.6 444.0,680.8 446.0,680.6 448.0,680.0 450.0,679.2 452.0,678.4 454.0,677.8 456.0,677.6 458.0,677.6 460.0,677.6 462.0,677.6" fill="none" stroke="#57606a" stroke-width="1.4" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="470.0" y="680.5" font-size="12.5" text-anchor="start" fill="#57606a">cable (two twisted pairs)</text>
+<polyline points="658.5,676 694.5,676" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="702.5" y="680.5" font-size="12.5" text-anchor="start" fill="#57606a">USB</text>
+<polyline points="739.2,676 775.2,676" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="2 5"/>
+<text x="783.2" y="680.5" font-size="12.5" text-anchor="start" fill="#57606a">LAN</text>
 </svg>

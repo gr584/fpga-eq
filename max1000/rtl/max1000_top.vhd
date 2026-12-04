@@ -1,18 +1,25 @@
--- MAX1000 (10M08SAU169C8G) top level: S/PDIF in -> receiver + ASRC -> S/PDIF out (48 kHz).
+-- MAX1000 (10M08SAU169C8G) top level: PLL + reset + max1000_core + two output registers.
+-- S/PDIF in on either Pmod J6 row or from the internal test generator -> receiver +
+-- ASRC -> S/PDIF out (48 kHz) on both J6 rows, plus the UART status / audio stream and
+-- command link. Both outputs carry the same 48 kHz stream; input 1/2/3 by UART command
+-- or USER_BTN (max1000/README.md, "Test generator and UART link").
 --
--- Pins (max1000/README.md, docs/max1000-wiring.md). The external pins are in
--- max1000/quartus/pins.tcl:
---   clk12m    PIN_H6  12 MHz board oscillator
---   spdif_in  PIN_M3  Pmod J6-1: U201 PLR135 optical receiver output through R202
---                     47 ohm (daughter board, via the ribbon), 3.3 V Schmitt trigger
---   spdif_out PIN_G12 MKR J2-9 (D14): coax output network on the carrier (T101),
---                     3.3-V LVTTL 8 mA
---   spdif_opt PIN_M1  Pmod J6-4: R201 220 ohm -> U202 PLT133 optical transmitter
---                     (daughter board, via the ribbon), 3.3-V LVTTL 8 mA
---             Same S/PDIF stream as spdif_out. Each pin has its own copy of the output
---             register (packed into the I/O element), so the two pins switch together
---             and neither load affects the other.
---   led_lock  PIN_A8  LED1: on while the receiver and the ASRC tracker are locked
+-- Pins (max1000/README.md, docs/max1000-wiring.md). The J6 pins are in
+-- max1000/quartus/pins.tcl, the on-board pins in the .qsf:
+--   clk12m     PIN_H6  12 MHz board oscillator
+--   uart_rxd   PIN_A4  FT2232H BDBUS0 (TXD of the PC side) -> FPGA
+--   uart_txd   PIN_B4  FPGA -> FT2232H BDBUS1 (RXD); 8 mA, output register in the I/O element
+--   btn_n      PIN_E6  USER_BTN, low when pressed: cycles the input 1 -> 2 -> 3 -> 1
+--   spdif_in1  PIN_M3  Pmod J6-1 (row 1, position 1), 3.3 V Schmitt trigger, weak pull-up.
+--                      Default board on row 1: optical, R202 47 ohm <- U201 PLR135 Vout
+--   spdif_out1 PIN_M2  Pmod J6-3 (row 1, position 3), 3.3-V LVTTL 8 mA, output register in
+--                      the I/O element. Optical board: R201 220 ohm -> U202 PLT133 Vin
+--   spdif_in2  PIN_N3  Pmod J6-7 (row 2, position 1), as spdif_in1. Default board on row 2:
+--                      coax, R308 47 ohm <- U301 TLV3501 OUT (isolated coax input)
+--   spdif_out2 PIN_K2  Pmod J6-9 (row 2, position 3), as spdif_out1. Coax board: R301 220
+--                      ohm -> C301 -> R302 110 ohm || T301, isolated coax output
+--   led[7:0]   LED8..LED1 = PIN_D8 C10 C9 B10 A10 A11 A9 A8, active high
+-- Both rows have the same pinout, so either board works on either row.
 --
 -- Clock: altpll, 12 MHz * 213 / 26 = 98.3077 MHz (+35 ppm against the nominal
 -- 98.304 MHz; the design does not depend on the exact value). Quartus realises it
@@ -26,12 +33,22 @@ use ieee.numeric_std.all;
 use work.eq_pkg.all;
 
 entity max1000_top is
+  generic (
+    G_FS_CODE : natural := 2;           -- internal source rate after configuration: 44.1 kHz
+    G_PPM     : integer := 150;         -- internal source clock offset
+    G_BAUD    : natural := 6_000_000;
+    G_INPUT   : natural := 1            -- input after configuration: 1 = J6-1
+  );
   port (
-    clk12m    : in  std_logic;
-    spdif_in  : in  std_logic;
-    spdif_out : out std_logic;
-    spdif_opt : out std_logic;
-    led_lock  : out std_logic
+    clk12m     : in  std_logic;
+    uart_rxd   : in  std_logic;
+    uart_txd   : out std_logic;
+    btn_n      : in  std_logic;
+    spdif_in1  : in  std_logic;         -- J6-1
+    spdif_in2  : in  std_logic;         -- J6-7
+    spdif_out1 : out std_logic;         -- J6-3
+    spdif_out2 : out std_logic;         -- J6-9
+    led        : out std_logic_vector(7 downto 0)
   );
 end entity;
 
@@ -84,19 +101,14 @@ architecture rtl of max1000_top is
   signal rst_cnt   : unsigned(7 downto 0) := (others => '0');
   signal rst       : std_logic := '1';
 
-  signal rx_locked    : std_logic;
-  signal track_locked : std_logic;
-  signal led          : std_logic := '0';
-
-  -- S/PDIF output, retimed once per pin. preserve/dont_merge stop Quartus merging the
-  -- two identical registers, so each can sit in its pin's I/O element.
-  signal spdif_o      : std_logic;
-  signal out_coax     : std_logic := '0';
-  signal out_opt      : std_logic := '0';
+  -- S/PDIF output, retimed once more into two registers, one per pin, kept apart so each
+  -- can sit in its pin's I/O element (FAST_OUTPUT_REGISTER in the .qsf).
+  signal spdif_o            : std_logic;
+  signal out1_reg, out2_reg : std_logic := '0';
   attribute preserve   : boolean;
   attribute dont_merge : boolean;
-  attribute preserve   of out_coax, out_opt : signal is true;
-  attribute dont_merge of out_coax, out_opt : signal is true;
+  attribute preserve   of out1_reg, out2_reg : signal is true;
+  attribute dont_merge of out1_reg, out2_reg : signal is true;
 begin
 
   pll_in <= '0' & clk12m;
@@ -150,33 +162,23 @@ begin
     end if;
   end process;
 
-  u_sys : entity work.eq_rx_asrc
-    generic map (G_CLK_HZ => CLK_HZ)
+  u_core : entity work.max1000_core
+    generic map (
+      G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
+      G_INPUT => G_INPUT)
     port map (
-      clk => clk, rst => rst,
-      spdif_i => spdif_in, spdif_o => spdif_o,
-      out_valid => open, out_a => open, out_b => open,
-      out_tick => open, ui_tick => open,
-      rx_locked => rx_locked, rate => open, track_locked => track_locked, muted => open);
-
-  p_led : process (clk)
-  begin
-    if rising_edge(clk) then
-      led <= rx_locked and track_locked;
-    end if;
-  end process;
-
-  led_lock <= led;
+      clk => clk, rst => rst, uart_rxd => uart_rxd, uart_txd => uart_txd, btn_n => btn_n,
+      spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => spdif_o, led => led);
 
   p_out : process (clk)
   begin
     if rising_edge(clk) then
-      out_coax <= spdif_o;
-      out_opt  <= spdif_o;
+      out1_reg <= spdif_o;
+      out2_reg <= spdif_o;
     end if;
   end process;
 
-  spdif_out <= out_coax;
-  spdif_opt <= out_opt;
+  spdif_out1 <= out1_reg;
+  spdif_out2 <= out2_reg;
 
 end architecture;

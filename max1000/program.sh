@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Program the MAX1000's FPGA SRAM over JTAG with the last build (lost at power-off;
-# the configuration flash keeps its own image).
+# Program the MAX1000's FPGA SRAM over JTAG with the one bitstream of this project
+# (default: max1000/quartus/output_files/eq_max1000.sof from max1000/build.sh). Lost at
+# power-off; the configuration flash keeps its own image.
 #
 #   max1000/program.sh [file.sof]
 #

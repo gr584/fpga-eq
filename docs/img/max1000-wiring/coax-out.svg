@@ -1,37 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="536" viewBox="0 0 900 536" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="574" viewBox="0 0 900 574" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="534" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="1" y="1" width="898" height="572" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Coax output: isolated, screw terminal, panel RCA</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_out (MKR J2-9, D14, PIN_G12) → 75 Ω, 0.5 Vpp S/PDIF. T101 isolates the output from the board ground.</text>
-<rect x="30" y="100" width="140" height="250" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">spdif_out2 (J6-9, PIN_K2; spdif_out1 / J6-3 on row 1) → W301 → J301-3 → 75 Ω, 0.5 Vpp S/PDIF, isolated by T301.</text>
+<rect x="30" y="80" width="140" height="270" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="170,170 194,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="161" y="174.5" font-size="13" text-anchor="end" fill="#1f2328">D14</text>
+<text x="161" y="174.5" font-size="13" text-anchor="end" fill="#1f2328">spdif_out2</text>
 <polyline points="170,300 194,300" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="161" y="304.5" font-size="13" text-anchor="end" fill="#1f2328">GND</text>
-<text x="100.0" y="228" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">MAX1000</text>
-<text x="100.0" y="246" font-size="12.5" text-anchor="middle" fill="#57606a">MKR J2</text>
-<text x="175" y="164" font-size="12" text-anchor="start" fill="#57606a">J2-9</text>
-<text x="161" y="191" font-size="12" text-anchor="end" fill="#57606a">PIN_G12</text>
-<text x="175" y="294" font-size="12" text-anchor="start" fill="#57606a">J2-11</text>
-<text x="100" y="262" font-size="12" text-anchor="middle" fill="#57606a">pin ≈ 35 Ω</text>
-<text x="100" y="278" font-size="12" text-anchor="middle" fill="#57606a">(IBIS)</text>
+<text x="100.0" y="104" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">J301</text>
+<text x="100.0" y="122" font-size="12.5" text-anchor="middle" fill="#57606a">to J6 row 2</text>
+<text x="100.0" y="140" font-size="12.5" text-anchor="middle" fill="#57606a">via W301</text>
+<text x="175" y="164" font-size="12" text-anchor="start" fill="#57606a">J301-3</text>
+<text x="161" y="191" font-size="12" text-anchor="end" fill="#57606a">J6-9 · PIN_K2</text>
+<text x="161" y="206" font-size="12" text-anchor="end" fill="#57606a">(row 1: J6-3 · PIN_M2)</text>
+<text x="175" y="294" font-size="12" text-anchor="start" fill="#57606a">J301-5</text>
+<text x="161" y="321" font-size="12" text-anchor="end" fill="#57606a">J6-11 (J6-5)</text>
+<text x="100" y="240" font-size="12" text-anchor="middle" fill="#57606a">pin ≈ 35 Ω (IBIS),</text>
+<text x="100" y="255" font-size="12" text-anchor="middle" fill="#57606a">100 mm twisted pair</text>
 <polyline points="194,170 200,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="200,170 212,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="248,170 260,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="212" y="162" width="36" height="16" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
-<text x="230" y="155" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">R101</text>
+<text x="230" y="155" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">R301</text>
 <text x="230" y="196" font-size="13" text-anchor="middle" fill="#1f2328">220 Ω</text>
 <polyline points="260,170 280,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="280,170 296,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="304,170 320,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="296,157 296,183" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="304,157 304,183" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="300" y="149" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">C102</text>
+<text x="300" y="149" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">C301</text>
 <text x="300" y="202" font-size="13" text-anchor="middle" fill="#1f2328">100 nF</text>
 <polyline points="320,170 430,170 430,195" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="370" cy="170" r="4" fill="#0969da"/>
@@ -40,7 +43,7 @@
 <polyline points="370,200 370,212" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="370,248 370,260" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="362" y="212" width="16" height="36" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
-<text x="355" y="227" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R102</text>
+<text x="355" y="227" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">R302</text>
 <text x="355" y="244" font-size="13" text-anchor="end" fill="#1f2328">110 Ω</text>
 <polyline points="370,260 370,300" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="370" cy="300" r="4" fill="#57606a"/>
@@ -56,7 +59,7 @@
 <text x="423" y="279" font-size="12" text-anchor="end" fill="#57606a">2</text>
 <text x="497" y="199" font-size="12" text-anchor="start" fill="#57606a">3</text>
 <text x="497" y="279" font-size="12" text-anchor="start" fill="#57606a">4</text>
-<text x="398" y="340" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">T101</text>
+<text x="398" y="340" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">T301</text>
 <text x="398" y="357" font-size="12" text-anchor="middle" fill="#57606a">PE-65612NL 1:1</text>
 <rect x="460" y="96" width="282" height="282" rx="10" fill="none" stroke="#bc4c00" stroke-width="1.4" stroke-dasharray="6 5"/>
 <text x="734" y="116" font-size="12" text-anchor="end" fill="#bc4c00">isolated: no link to board GND</text>
@@ -65,7 +68,7 @@
 <polyline points="532,176 544,164" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="538" cy="300" r="9" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="532,306 544,294" fill="none" stroke="#1f2328" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="538" y="342" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J101</text>
+<text x="538" y="342" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J302</text>
 <text x="538" y="358" font-size="12" text-anchor="middle" fill="#57606a">screw terminal</text>
 <polyline points="490,195 490,170 520,170" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="490,275 490,300 520,300" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
@@ -89,10 +92,10 @@
 <polyline points="684,300 714,300 714,183" fill="none" stroke="#1f2328" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="714" cy="170" r="13" fill="#ffffff" stroke="#1f2328" stroke-width="2"/>
 <circle cx="714" cy="170" r="3.5" fill="#1f2328"/>
-<text x="714" y="134" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J103</text>
+<text x="714" y="134" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">J304</text>
 <text x="714" y="150" font-size="12" text-anchor="middle" fill="#57606a">panel RCA</text>
-<text x="702" y="330" font-size="12" text-anchor="middle" fill="#57606a">insulated from</text>
-<text x="702" y="346" font-size="12" text-anchor="middle" fill="#57606a">the panel</text>
+<text x="696" y="330" font-size="12" text-anchor="middle" fill="#57606a">insulated from</text>
+<text x="696" y="346" font-size="12" text-anchor="middle" fill="#57606a">the panel</text>
 <polyline points="727,170 790,170" fill="none" stroke="#1f2328" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="727,170 790,170" fill="none" stroke="#ffffff" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="761" y="196" font-size="12" text-anchor="middle" fill="#57606a">75 Ω</text>
@@ -113,10 +116,12 @@
 <polyline points="825,280 831,280" fill="none" stroke="#57606a" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="828" y="310" font-size="12" text-anchor="middle" fill="#57606a">other PC's</text>
 <text x="828" y="325" font-size="12" text-anchor="middle" fill="#57606a">ground</text>
-<rect x="24" y="400" width="852" height="120" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
-<text x="40" y="424" font-size="12.5" text-anchor="start" fill="#1f2328">Source ≈ 77 Ω · 0.49 Vpp into 75 Ω at 3.3 V, 0.45–0.53 Vpp over supply and temperature (spec 0.4–0.6). Same with T101:</text>
-<text x="40" y="443" font-size="12.5" text-anchor="start" fill="#1f2328">its 1:1 ratio passes level and impedance through.</text>
-<text x="40" y="468" font-size="12.5" text-anchor="start" fill="#1f2328">C102 blocks DC (pin current ≈ ±5.6 mA). T101: 2000 Vrms; its 2.5 mH on the ≈ 38 Ω node gives a 2.4 kHz corner (0.74 %</text>
-<text x="40" y="487" font-size="12.5" text-anchor="start" fill="#1f2328">droop at 48 kHz). Dots: pins 1 and 3. No resistor on the secondary; never bond J103's sleeve to the chassis or the</text>
-<text x="40" y="506" font-size="12.5" text-anchor="start" fill="#1f2328">board ground.</text>
+<rect x="24" y="400" width="852" height="158" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="40" y="424" font-size="12.5" text-anchor="start" fill="#1f2328">Source ≈ 77 Ω · 0.49 Vpp into 75 Ω at 3.3 V, 0.45–0.53 Vpp over supply and temperature (spec 0.4–0.6). Same with T301:</text>
+<text x="40" y="443" font-size="12.5" text-anchor="start" fill="#1f2328">its 1:1 ratio passes level and impedance through. The cable changes nothing here (our estimate): 100 mm of pair B adds</text>
+<text x="40" y="462" font-size="12.5" text-anchor="start" fill="#1f2328">about 0.05 µH and 5 pF, a few ohms at 6 MHz against the ≈ 255 Ω arm. The line rings at R301's input (about 3.5–3.8 V</text>
+<text x="40" y="481" font-size="12.5" text-anchor="start" fill="#1f2328">peak at 100 mm in our model; a resistor, no rating issue); C301, R302 and T301's leakage filter it.</text>
+<text x="40" y="506" font-size="12.5" text-anchor="start" fill="#1f2328">R301 right at J301-3 (within about 10 mm), so the cable ends in R301. C301 blocks DC (pin current ≈ ±5.6 mA). T301</text>
+<text x="40" y="525" font-size="12.5" text-anchor="start" fill="#1f2328">(mandatory): 2000 Vrms; its 2.5 mH on the ≈ 38 Ω node gives a 2.4 kHz corner (0.74 % droop at 48 kHz). Dots: pins 1 and</text>
+<text x="40" y="544" font-size="12.5" text-anchor="start" fill="#1f2328">3. No resistor on the secondary; never bond J304's sleeve to the chassis or the board ground.</text>
 </svg>

@@ -1,29 +1,30 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="900" height="472" viewBox="0 0 900 472" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="492" viewBox="0 0 900 492" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="898" height="470" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
-<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Optical input: PLR135 receiver</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">TOSLINK in → spdif_in: U201 Vout → R202 → J201-1 → ribbon W201 → Pmod J6-1 (PIN_M3). U201 runs from 3.3 V through an LC filter.</text>
-<rect x="40" y="84" width="170" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<rect x="1" y="1" width="898" height="490" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">Optical input: PLR135 receiver (optical board)</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">TOSLINK in → U201 Vout → R202 → J201-1 → W201 → J6-1 (input 1; J6-7 = input 2 on row 2)</text>
+<rect x="40" y="84" width="170" height="276" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="210,150 234,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="201" y="154.5" font-size="13" text-anchor="end" fill="#1f2328">3.3 V</text>
 <polyline points="210,230 234,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="201" y="234.5" font-size="13" text-anchor="end" fill="#1f2328">GND</text>
 <polyline points="210,310 234,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="201" y="314.5" font-size="13" text-anchor="end" fill="#1f2328">spdif_in</text>
+<text x="201" y="314.5" font-size="13" text-anchor="end" fill="#1f2328">spdif_in1</text>
 <text x="125.0" y="108" font-size="14" text-anchor="middle" fill="#1f2328" font-weight="600">J201</text>
-<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">to Pmod J6</text>
+<text x="125.0" y="126" font-size="12.5" text-anchor="middle" fill="#57606a">to J6 row 1</text>
 <text x="125.0" y="144" font-size="12.5" text-anchor="middle" fill="#57606a">via W201</text>
 <text x="215" y="144" font-size="12" text-anchor="start" fill="#57606a">J201-6</text>
-<text x="201" y="171" font-size="12" text-anchor="end" fill="#57606a">J6-6 (and 12)</text>
+<text x="201" y="171" font-size="12" text-anchor="end" fill="#57606a">J6-6 (J6-12)</text>
 <text x="215" y="224" font-size="12" text-anchor="start" fill="#57606a">J201-5</text>
-<text x="201" y="251" font-size="12" text-anchor="end" fill="#57606a">J6-5 (and 11)</text>
+<text x="201" y="251" font-size="12" text-anchor="end" fill="#57606a">J6-5 (J6-11)</text>
 <text x="215" y="304" font-size="12" text-anchor="start" fill="#57606a">J201-1</text>
 <text x="201" y="331" font-size="12" text-anchor="end" fill="#57606a">J6-1 · PIN_M3</text>
+<text x="201" y="346" font-size="12" text-anchor="end" fill="#57606a">(row 2: J6-7 · PIN_N3)</text>
 <rect x="560" y="84" width="180" height="266" rx="8" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <polyline points="560,150 536,150" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <text x="548.0" y="144" font-size="12" text-anchor="middle" fill="#57606a">3</text>
@@ -55,8 +56,20 @@
 <polyline points="450,210 450,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="450" cy="230" r="4" fill="#57606a"/>
 <polyline points="234,230 536,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="290" y="142" font-size="13" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
-<text x="290" y="222" font-size="13" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
+<circle cx="262" cy="150" r="4" fill="#cf222e"/>
+<polyline points="262,150 262,170" fill="none" stroke="#cf222e" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="262,170 262,186" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="262,194 262,210" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="249,186 275,186" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="249,194 275,194" fill="none" stroke="#1f2328" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="281" y="187" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">C203</text>
+<text x="281" y="204" font-size="13" text-anchor="start" fill="#1f2328">10 µF</text>
+<text x="281" y="220" font-size="12" text-anchor="start" fill="#9a6700">(suggested)</text>
+<text x="249" y="184" font-size="13" text-anchor="middle" fill="#cf222e" font-weight="700">+</text>
+<polyline points="262,210 262,230" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<circle cx="262" cy="230" r="4" fill="#57606a"/>
+<text x="300" y="142" font-size="13" text-anchor="middle" fill="#cf222e" font-weight="600">3.3 V</text>
+<text x="390" y="222" font-size="13" text-anchor="middle" fill="#57606a" font-weight="600">GND</text>
 <polyline points="536,310 480,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="420,310 432,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="468,310 480,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
@@ -65,15 +78,16 @@
 <text x="450" y="336" font-size="13" text-anchor="middle" fill="#1f2328">47 Ω</text>
 <polyline points="420,310 234,310" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M336,304 L324,310 L336,316 z" fill="#0969da"/>
-<text x="330" y="300" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">spdif_in</text>
+<text x="330" y="300" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">spdif_in1</text>
 <rect x="740" y="189.0" width="16" height="56" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.6"/>
 <circle cx="748.0" cy="217" r="4.5" fill="#ffffff" stroke="#1f2328" stroke-width="1.5"/>
 <polyline points="872,217 760,217" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
 <text x="872" y="186" font-size="12.5" text-anchor="end" fill="#57606a">TOSLINK fibre in</text>
 <text x="872" y="266" font-size="12.5" text-anchor="end" fill="#57606a">Juli@ optical out</text>
 <text x="872" y="283" font-size="12.5" text-anchor="end" fill="#57606a">or VT1708S optical out</text>
-<text x="24" y="384" font-size="12.5" text-anchor="start" fill="#57606a">L201 and C201 within 7 mm of U201 (datasheet application circuit). U201 must run from 3.3 V, not 5 V: its output then stays</text>
-<text x="24" y="404" font-size="12.5" text-anchor="start" fill="#57606a">below the FPGA's 4.12 V limit. R202 (our suggestion) source-terminates the ribbon.</text>
-<text x="24" y="430" font-size="12.5" text-anchor="start" fill="#57606a">Pin numbers are for PLR135/T9. PLR135/T numbers them the other way (1 Vcc, 3 Vout); the physical order is the same, so wire</text>
-<text x="24" y="450" font-size="12.5" text-anchor="start" fill="#57606a">by name.</text>
+<text x="24" y="384" font-size="12.5" text-anchor="start" fill="#57606a">L201 and C201 within 7 mm of U201 (datasheet application circuit): U201 runs from 3.3 V through this LC filter. It must run</text>
+<text x="24" y="404" font-size="12.5" text-anchor="start" fill="#57606a">from 3.3 V, not 5 V: its output then stays below the FPGA's 4.12 V limit. R202 (our suggestion) source-terminates the cable</text>
+<text x="24" y="424" font-size="12.5" text-anchor="start" fill="#57606a">and limits fault current. C203 (10 µF, our suggestion) at J201 damps the cable's supply loop.</text>
+<text x="24" y="450" font-size="12.5" text-anchor="start" fill="#57606a">Pin numbers are for PLR135/T9. PLR135/T numbers them the other way (1 Vcc, 3 Vout); the physical order is the same, so wire</text>
+<text x="24" y="470" font-size="12.5" text-anchor="start" fill="#57606a">by name.</text>
 </svg>

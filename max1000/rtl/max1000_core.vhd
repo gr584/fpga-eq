@@ -1,33 +1,44 @@
--- MAX1000 self-test core (everything except the PLL and the reset; see
--- max1000_selftest_top). Format and usage: max1000/README.md, "Self-test".
+-- MAX1000 board design: everything except the PLL and the reset (see max1000_top).
+-- Usage, commands and formats: max1000/README.md, "Test generator and UART link".
 --
---   internal S/PDIF source -> eq_rx_asrc -> 48 kHz output stream -> UART packets -> PC
---          |                      `-> spdif_out (S/PDIF, 48 kHz)
---          `-> test_out (copy of the source line, for a scope)
+--   spdif_in1 (J6-1) --2FF--+                         +--> activity bits (status)
+--   spdif_in2 (J6-7) --2FF--+--> input selector ------+--> eq_rx_asrc --> spdif_out (48 kHz,
+--   internal source --------+    (1 / 2 / 3, gap)          |              both J6 rows)
+--     (NCO + spdif_tx + testgen)                           `--> 48 kHz output stream
+--                                                                -> UART packets -> PC
 --
--- Source: spdif_tx whose ui_tick is the carry of a 32-bit NCO (rate 128 * fs * (1 + ppm)
--- from the system clock; single UIs jitter by one clock, as a real source's would by
--- its own jitter). Channel A/B carry -1 dBFS sines from a quarter-wave table
--- (selftest_sine_pkg) with integer phase steps k_a/k_b per frame on a 4096-point
--- period: tone = k * fs / 4096, exactly periodic, no phase-truncation spurs. k is the
--- odd number nearest to 997 Hz (A) / 1503 Hz (B) at the selected rate.
--- Both the source and the output run from the same clock, so the output tone is known
--- exactly: cycles per output sample = k * ui_inc / 2^40 (host: f = 48000 * that, in
--- nominal-48 kHz units).
+-- Input selector: input 1 = J6-1, 2 = J6-7, 3 = the internal source (test mode). Set by
+-- the 'I' command or USER_BTN (cycles 1 -> 2 -> 3 -> 1). Every switch holds the
+-- receiver's line low for 2^G_GAP_LOG2 clocks (41.7 us), so spdif_rx's silence timeout
+-- unlocks it: the output mutes (zeros, the S/PDIF output keeps running) and the new
+-- input is acquired from scratch; no half-decoded frames of two sources reach the ASRC.
+-- Inputs not selected are ignored; their synchronisers run on for the activity bits.
 --
--- Control: rate at reset = G_FS_CODE with G_PPM offset; UART commands change the rate
--- (code 0 = source off: the line stays low), the NCO increment, the stream mode, and
--- clear the counters, set channel-status bit 1 (non-audio: the output must mute), or
--- inject one 2-clock glitch on the source line (a coding violation: must be concealed);
--- USER_BTN cycles 32 -> 44.1 -> 48 -> 88.2 -> 96 kHz -> off.
+-- Internal source: spdif_tx whose ui_tick is the carry of a 32-bit NCO (rate 128 * fs *
+-- (1 + ppm) from the system clock; single UIs jitter by one clock, as a real source's
+-- would by its own jitter). Its samples come from the test-signal generator
+-- (rtl/testgen/testgen.vhd; dual sine after reset, sine, log sweep, white / pink noise,
+-- silence; level and per-channel routing). It runs all the time, whatever input is
+-- selected. With the dual sine both the source and the output run from the same clock,
+-- so the output tone is known exactly: cycles per output sample = k * ui_inc / 2^40
+-- (host: f = 48000 * that, in nominal-48 kHz units).
+--
+-- Control: source rate at reset = G_FS_CODE with G_PPM offset; UART commands select the
+-- input, change the source rate (code 0 = source off: its line stays low), the NCO
+-- increment, the stream mode, clear the counters, set channel-status bit 1 (non-audio:
+-- the output must mute), inject one 2-clock glitch on the source line (a coding
+-- violation: must be concealed), and set the generator (letters it handles are
+-- forwarded to it).
 --
 -- Stream (UART 8N1, G_BAUD): packets "A5 5A type seq len payload crc_hi crc_lo", CRC-16/
 -- CCITT-FALSE over type..payload.
 --   'S' stereo audio: 16 frames x (A, B) 24-bit little-endian, then a flags byte
 --   'A'/'B' mono audio: 16 samples of one channel, then flags
 --       flags: b0 a sample of this packet was muted, b1 rx locked, b2 tracker locked,
---              b3 source on (b1..b3 at the last sample)
---   'T' status, 42 bytes, every 2^G_STATUS_LOG2 outputs (see the st_arr process).
+--              b3 internal source on (b1..b3 at the last sample), b4 sweep start (the
+--              generator started a sweep since the previous flags byte), b6..5 the
+--              selected input
+--   'T' status, 57 bytes, every 2^G_STATUS_LOG2 outputs (see the st_arr process).
 -- An audio packet is skipped whole (seq still advances, drop counter +1) if the byte
 -- FIFO lacks room at its start; a status record likewise (status drop counter).
 library ieee;
@@ -36,46 +47,60 @@ use ieee.numeric_std.all;
 
 use work.eq_pkg.all;
 use work.selftest_pkg.all;
-use work.selftest_sine_pkg.all;
 
-entity selftest_core is
+entity max1000_core is
   generic (
     G_CLK_HZ      : natural := 98_307_692;
-    G_FS_CODE     : natural := 2;           -- source after reset: 0 off, 1..5 = 32 .. 96 kHz
-    G_PPM         : integer := 150;         -- source clock offset (table rates)
+    G_FS_CODE     : natural := 2;     -- internal source after reset: 0 off, 1..5 = 32 .. 96 kHz
+    G_PPM         : integer := 150;   -- internal source clock offset (table rates)
     G_BAUD        : natural := 6_000_000;
-    G_STATUS_LOG2 : natural := 12;          -- status record every 2^n outputs (85 ms)
-    G_BTN_LOG2    : natural := 20;          -- button sampled every 2^n clocks (10.7 ms)
-    G_HEART_BIT   : natural := 25;          -- heartbeat LED = this bit of a clock counter
-    G_KP_LAST     : natural := 13;          -- asrc_track gears (hardware defaults)
+    G_INPUT       : natural := 1;     -- input after reset: 1 = J6-1, 2 = J6-7, 3 = generator
+    G_GAP_LOG2    : natural := 12;    -- input switch: receiver line held low 2^n clocks
+    G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.67 ms)
+    G_STATUS_LOG2 : natural := 12;    -- status record every 2^n outputs (85 ms)
+    G_BTN_LOG2    : natural := 20;    -- button sampled every 2^n clocks (10.7 ms)
+    G_HEART_BIT   : natural := 25;    -- input LEDs blink with this bit of a clock counter
+    G_KP_LAST     : natural := 13;    -- asrc_track gears (hardware defaults)
     G_DWELL_OFS   : natural := 2;
-    G_LOCK_KP     : natural := 6
+    G_LOCK_KP     : natural := 6;
+    G_PINK        : boolean := true   -- false: the generator has no pink noise
   );
   port (
     clk, rst  : in  std_logic;
-    uart_rxd  : in  std_logic;              -- from the PC (asynchronous)
-    uart_txd  : out std_logic;              -- to the PC
-    btn_n     : in  std_logic;              -- user button, low = pressed (asynchronous)
-    spdif_out : out std_logic;              -- eq_rx_asrc S/PDIF output
-    test_out  : out std_logic;              -- copy of the internal source line
+    uart_rxd  : in  std_logic;        -- from the PC (asynchronous)
+    uart_txd  : out std_logic;        -- to the PC
+    btn_n     : in  std_logic;        -- user button, low = pressed (asynchronous)
+    spdif_in1 : in  std_logic;        -- J6-1, asynchronous
+    spdif_in2 : in  std_logic;        -- J6-7, asynchronous
+    spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output; the top drives both pins from it
     led       : out std_logic_vector(7 downto 0)
   );
 end entity;
 
-architecture rtl of selftest_core is
+architecture rtl of max1000_core is
 
   constant UI_TAB : u32_arr_t := ui_inc_table(G_PPM, G_CLK_HZ);
-  constant KA_TAB : u12_arr_t := tone_k_table(997);
-  constant KB_TAB : u12_arr_t := tone_k_table(1503);
   constant CS_TAB : cs_arr_t  := cs_table;
 
   subtype byte_t is std_logic_vector(7 downto 0);
 
-  -- source control
+  -- input selection
+  signal in1_sy   : std_logic_vector(1 downto 0) := (others => '0');
+  signal in2_sy   : std_logic_vector(1 downto 0) := (others => '0');
+  signal sel      : unsigned(1 downto 0) := to_unsigned(G_INPUT, 2);
+  signal gap      : unsigned(G_GAP_LOG2 - 1 downto 0) := (others => '0');
+  signal rx_line  : std_logic := '0';
+  signal in1_q    : std_logic := '0';
+  signal in2_q    : std_logic := '0';
+  signal stk1     : std_logic := '0';     -- an edge on J6-1 in the current window
+  signal stk2     : std_logic := '0';
+  signal act1     : std_logic := '0';     -- an edge on J6-1 in the last window
+  signal act2     : std_logic := '0';
+  signal act_cnt  : unsigned(G_ACT_LOG2 - 1 downto 0) := (others => '0');
+
+  -- internal source control
   signal src_code : unsigned(2 downto 0) := to_unsigned(G_FS_CODE, 3);
   signal ui_inc   : unsigned(31 downto 0) := UI_TAB(G_FS_CODE);
-  signal k_a      : unsigned(11 downto 0) := KA_TAB(G_FS_CODE);
-  signal k_b      : unsigned(11 downto 0) := KB_TAB(G_FS_CODE);
   signal src_cs   : std_logic_vector(39 downto 0) := CS_TAB(G_FS_CODE);
   signal mode     : unsigned(1 downto 0) := "00";
   signal src_na   : std_logic := '0';     -- source sends channel-status bit 1 (non-audio)
@@ -84,31 +109,33 @@ architecture rtl of selftest_core is
   signal gl_pend  : std_logic := '0';     -- glitch requested, waiting for a UI start
   signal gl_sr    : std_logic_vector(4 downto 0) := (others => '0');
 
-  -- source
+  -- internal source
   signal nco      : unsigned(31 downto 0) := (others => '0');
   signal src_tick : std_logic := '0';
   signal src_req  : std_logic;
   signal src_o    : std_logic;
   signal src_line : std_logic := '0';
-  signal src_sa   : sample_t := (others => '0');
-  signal src_sb   : sample_t := (others => '0');
-  signal ph_a     : unsigned(11 downto 0) := (others => '0');
-  signal ph_b     : unsigned(11 downto 0) := to_unsigned(1024, 12);   -- B starts 90 deg later
-  signal sg_st    : natural range 0 to 5 := 0;
-  signal sg_neg   : std_logic := '0';
+  signal src_sa   : sample_t;
+  signal src_sb   : sample_t;
 
-  type rom_t is array (0 to SINE_Q_N - 1) of std_logic_vector(SINE_W - 1 downto 0);
-  function init_rom return rom_t is
-    variable r : rom_t;
-  begin
-    for i in r'range loop
-      r(i) := std_logic_vector(to_unsigned(SINE_Q(i), SINE_W));
-    end loop;
-    return r;
-  end function;
-  signal rom      : rom_t := init_rom;
-  signal rom_addr : natural range 0 to SINE_Q_N - 1 := 0;
-  signal rom_q    : std_logic_vector(SINE_W - 1 downto 0) := (others => '0');
+  -- test-signal generator: command handshake and status
+  signal tg_valid : std_logic := '0';
+  signal tg_ready : std_logic;
+  signal tg_code  : byte_t := (others => '0');
+  signal tg_data  : std_logic_vector(31 downto 0) := (others => '0');
+  signal tg_ok    : std_logic;
+  signal tg_bad   : std_logic;
+  signal tg_sync  : std_logic;
+  signal g_wave   : unsigned(2 downto 0);
+  signal g_route  : std_logic_vector(1 downto 0);
+  signal g_atten  : unsigned(6 downto 0);
+  signal g_k_a    : unsigned(11 downto 0);
+  signal g_k_b    : unsigned(11 downto 0);
+  signal g_f_inc  : unsigned(31 downto 0);
+  signal g_step   : unsigned(23 downto 0);
+  signal g_lo     : unsigned(15 downto 0);
+  signal g_hi     : unsigned(15 downto 0);
+  signal g_count  : unsigned(7 downto 0);
 
   -- system under test
   signal out_valid    : std_logic;
@@ -168,6 +195,7 @@ architecture rtl of selftest_core is
   signal pkt_skip  : std_logic := '0';
   signal pkt_last  : std_logic := '0';
   signal mute_any  : std_logic := '0';
+  signal sw_stk    : std_logic := '0';     -- the generator started a sweep since the last flags byte
   signal aud_seq   : unsigned(7 downto 0) := (others => '0');
   signal st_seq    : unsigned(7 downto 0) := (others => '0');
   signal per_snap  : unsigned(31 downto 0) := (others => '0');
@@ -184,7 +212,13 @@ architecture rtl of selftest_core is
   signal crc       : std_logic_vector(15 downto 0) := (others => '1');
 
   -- byte FIFO (1024 x 8, one M9K) -> UART
-  type fifo_t is array (0 to 1023) of byte_t;
+  constant FIFO_BYTES    : natural := 1024;
+  constant AUD_PKT_BYTES : natural := LEN_STEREO + 7;   -- 104, the longest audio packet
+  constant ST_PKT_BYTES  : natural := LEN_STATUS + 7;   -- 64
+  -- `used` (wp - rp) lags the packetizer by up to 2 bytes (s1_we -> f_we -> wp), so a
+  -- packet starts only if it fits with those 2 bytes counted.
+  constant PIPE_LAG      : natural := 2;
+  type fifo_t is array (0 to FIFO_BYTES - 1) of byte_t;
   signal fifo      : fifo_t;
   signal f_we      : std_logic := '0';
   signal f_din     : byte_t := (others => '0');
@@ -203,10 +237,15 @@ architecture rtl of selftest_core is
     if b then return '1'; else return '0'; end if;
   end function;
 
+  function b2u(b : std_logic) return natural is
+  begin
+    if b = '1' then return 1; else return 0; end if;
+  end function;
+
 begin
 
   ---------------------------------------------------------------------------
-  -- Control: commands, button
+  -- Control: commands, button, input selection
   ---------------------------------------------------------------------------
   u_urx : entity work.st_uart_rx
     generic map (G_CLK_HZ => G_CLK_HZ, G_BAUD => G_BAUD)
@@ -217,16 +256,20 @@ begin
     begin
       src_code <= to_unsigned(code, 3);
       ui_inc   <= UI_TAB(code);
-      k_a      <= KA_TAB(code);
-      k_b      <= KB_TAB(code);
       src_cs   <= CS_TAB(code);
     end procedure;
-    variable nxt : natural range 0 to 7;
+    variable d      : unsigned(31 downto 0);
+    variable n_ok   : natural range 0 to 2;
+    variable n_bad  : natural range 0 to 2;
+    variable switch : boolean;
   begin
     if rising_edge(clk) then
       c_go   <= '0';
       clr    <= '0';
       gl_req <= '0';
+      n_ok   := b2u(tg_ok);               -- the generator's verdicts on forwarded commands
+      n_bad  := b2u(tg_bad);
+      switch := false;
       -- command frame: 5A cmd d0 d1 d2 d3 chk
       if rx_valid = '1' then
         case c_st is
@@ -240,7 +283,7 @@ begin
             if rx_data = std_logic_vector(not c_sum) then
               c_go <= '1';
             else
-              cmd_bad <= cmd_bad + 1;
+              n_bad := n_bad + 1;
             end if;
           when others =>
             case c_st is
@@ -255,55 +298,138 @@ begin
         end case;
       end if;
 
-      if c_go = '1' then
-        if c_cmd = CMD_RATE and unsigned(c_d0) <= 5 then
-          set_rate(to_integer(unsigned(c_d0(2 downto 0))));
-          cmd_ok <= cmd_ok + 1;
-        elsif c_cmd = CMD_UIINC then
-          ui_inc <= unsigned(std_logic_vector'(c_d3 & c_d2 & c_d1 & c_d0));
-          cmd_ok <= cmd_ok + 1;
-        elsif c_cmd = CMD_MODE then
-          mode   <= unsigned(c_d0(1 downto 0));
-          cmd_ok <= cmd_ok + 1;
-        elsif c_cmd = CMD_CLEAR then
-          clr    <= '1';
-          cmd_ok <= cmd_ok + 1;
-        elsif c_cmd = CMD_NONAUD then
-          src_na <= c_d0(0);
-          cmd_ok <= cmd_ok + 1;
-        elsif c_cmd = CMD_GLITCH then
-          gl_req <= '1';
-          cmd_ok <= cmd_ok + 1;
-        else
-          cmd_bad <= cmd_bad + 1;
+      -- Forwarded command: taken by the generator when it is ready (applied there on the
+      -- transfer clock, verdict one clock later). 'R' changes the source rate on the same
+      -- clock as the generator loads that rate's defaults.
+      if tg_valid = '1' and tg_ready = '1' then
+        tg_valid <= '0';
+        if tg_code = CMD_RATE then
+          set_rate(to_integer(unsigned(tg_data(2 downto 0))));
         end if;
       end if;
 
-      -- button: sampled every 2^G_BTN_LOG2 clocks (debounce), press cycles the rate
+      if c_go = '1' then
+        d := unsigned(std_logic_vector'(c_d3 & c_d2 & c_d1 & c_d0));
+        if c_cmd = CMD_RATE then
+          if unsigned(c_d0) <= 5 then
+            tg_valid <= '1';
+            tg_code  <= c_cmd;
+            tg_data  <= x"000000" & c_d0;
+          else
+            n_bad := n_bad + 1;
+          end if;
+        elsif c_cmd = CMD_UIINC then
+          ui_inc <= d;
+          n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_MODE then
+          mode   <= unsigned(c_d0(1 downto 0));
+          n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_CLEAR then
+          clr    <= '1';
+          n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_NONAUD then
+          src_na <= c_d0(0);
+          n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_GLITCH then
+          gl_req <= '1';
+          n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_INPUT then
+          if d >= 1 and d <= 3 then
+            sel    <= d(1 downto 0);
+            switch := true;
+            n_ok   := n_ok + 1;
+          else
+            n_bad := n_bad + 1;
+          end if;
+        else
+          tg_valid <= '1';                -- generator letters (and unknown ones: it rejects them)
+          tg_code  <= c_cmd;
+          tg_data  <= std_logic_vector(d);
+        end if;
+      end if;
+      cmd_ok  <= cmd_ok + n_ok;
+      cmd_bad <= cmd_bad + n_bad;
+
+      -- button: sampled every 2^G_BTN_LOG2 clocks (debounce), press cycles the input
       btn_sy  <= btn_sy(0) & btn_n;
       btn_cnt <= btn_cnt + 1;
       if btn_cnt = 0 then
         btn_q <= btn_sy(1);
         if btn_q = '1' and btn_sy(1) = '0' then
-          if src_code >= 5 then nxt := 0; else nxt := to_integer(src_code) + 1; end if;
-          set_rate(nxt);
+          if sel >= 3 then sel <= "01"; else sel <= sel + 1; end if;
+          switch := true;
         end if;
       end if;
 
+      -- input switch gap: the receiver's line is held low while gap /= 0
+      if switch then
+        gap <= (others => '1');
+      elsif gap /= 0 then
+        gap <= gap - 1;
+      end if;
+
       if rst = '1' then
-        c_st    <= 0;
-        c_go    <= '0';
-        cmd_ok  <= (others => '0');
-        cmd_bad <= (others => '0');
-        mode    <= "00";
-        src_na  <= '0';
+        c_st     <= 0;
+        c_go     <= '0';
+        cmd_ok   <= (others => '0');
+        cmd_bad  <= (others => '0');
+        mode     <= "00";
+        src_na   <= '0';
+        tg_valid <= '0';
+        sel      <= to_unsigned(G_INPUT, 2);
+        gap      <= (others => '0');
         set_rate(G_FS_CODE);
       end if;
     end if;
   end process;
 
+  -- Input synchronisers, selector (one register stage: rx_line is glitch free) and
+  -- activity bits (an edge in the last 2^G_ACT_LOG2 clocks).
+  p_in : process (clk)
+    constant ONES : unsigned(G_ACT_LOG2 - 1 downto 0) := (others => '1');
+  begin
+    if rising_edge(clk) then
+      in1_sy <= in1_sy(0) & spdif_in1;
+      in2_sy <= in2_sy(0) & spdif_in2;
+      if gap /= 0 then
+        rx_line <= '0';
+      else
+        case sel is
+          when "01"   => rx_line <= in1_sy(1);
+          when "10"   => rx_line <= in2_sy(1);
+          when others => rx_line <= src_line;
+        end case;
+      end if;
+
+      in1_q <= in1_sy(1);
+      in2_q <= in2_sy(1);
+      if in1_q /= in1_sy(1) then stk1 <= '1'; end if;
+      if in2_q /= in2_sy(1) then stk2 <= '1'; end if;
+      act_cnt <= act_cnt + 1;
+      if act_cnt = ONES then
+        act1 <= stk1;
+        act2 <= stk2;
+        stk1 <= '0';
+        stk2 <= '0';
+      end if;
+
+      if rst = '1' then
+        in1_sy  <= (others => '0');
+        in2_sy  <= (others => '0');
+        rx_line <= '0';
+        in1_q   <= '0';
+        in2_q   <= '0';
+        stk1    <= '0';
+        stk2    <= '0';
+        act1    <= '0';
+        act2    <= '0';
+        act_cnt <= (others => '0');
+      end if;
+    end if;
+  end process;
+
   ---------------------------------------------------------------------------
-  -- Source: NCO -> spdif_tx, sine generator
+  -- Internal source: NCO -> spdif_tx, samples from the test-signal generator
   ---------------------------------------------------------------------------
   p_nco : process (clk)
     variable s : unsigned(32 downto 0);
@@ -349,64 +475,16 @@ begin
   -- channel-status bit 1 = non-audio on request ('N' command)
   src_csx <= src_cs(39 downto 2) & src_na & src_cs(0);
 
-  p_rom : process (clk)
-  begin
-    if rising_edge(clk) then
-      rom_q <= rom(rom_addr);
-    end if;
-  end process;
-
-  -- After each frame start: advance both phases, then look up A and B (the samples are
-  -- latched at the next frame start, a whole frame later).
-  p_sine : process (clk)
-    procedure lookup(ph : unsigned(11 downto 0)) is
-      variable j : unsigned(9 downto 0);
-    begin
-      j := ph(9 downto 0);
-      if ph(10) = '1' then
-        j := not j;                       -- 1023 - j
-      end if;
-      rom_addr <= to_integer(j);
-      sg_neg   <= ph(11);
-    end procedure;
-    variable s : sample_t;
-  begin
-    if rising_edge(clk) then
-      s := signed(std_logic_vector'('0' & rom_q));
-      if sg_neg = '1' then
-        s := -s;
-      end if;
-      case sg_st is
-        when 0 =>
-          if src_req = '1' then
-            ph_a  <= ph_a + k_a;
-            ph_b  <= ph_b + k_b;
-            sg_st <= 1;
-          end if;
-        when 1 =>
-          lookup(ph_a);
-          sg_st <= 2;
-        when 2 =>
-          sg_st <= 3;                     -- rom_q valid next clock
-        when 3 =>
-          src_sa <= s;
-          lookup(ph_b);
-          sg_st  <= 4;
-        when 4 =>
-          sg_st <= 5;
-        when 5 =>
-          src_sb <= s;
-          sg_st  <= 0;
-      end case;
-      if rst = '1' then
-        sg_st <= 0;
-        ph_a  <= (others => '0');
-        ph_b  <= to_unsigned(1024, 12);
-      end if;
-    end if;
-  end process;
-
-  test_out <= src_line;
+  u_gen : entity work.testgen
+    generic map (G_FS_CODE => G_FS_CODE, G_PINK => G_PINK)
+    port map (
+      clk => clk, rst => rst,
+      req => src_req, smp_a => src_sa, smp_b => src_sb, sync => tg_sync,
+      cmd_valid => tg_valid, cmd_ready => tg_ready, cmd_code => tg_code,
+      cmd_data => tg_data, cmd_ok => tg_ok, cmd_bad => tg_bad,
+      st_wave => g_wave, st_route => g_route, st_atten => g_atten,
+      st_k_a => g_k_a, st_k_b => g_k_b, st_f_inc => g_f_inc, st_sw_step => g_step,
+      st_sw_lo => g_lo, st_sw_hi => g_hi, st_sw_count => g_count);
 
   ---------------------------------------------------------------------------
   -- System under test
@@ -416,7 +494,7 @@ begin
       G_CLK_HZ => G_CLK_HZ, G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
       G_LOCK_KP => G_LOCK_KP)
     port map (
-      clk => clk, rst => rst, spdif_i => src_line, spdif_o => spdif_out,
+      clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => open, ui_tick => open,
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
@@ -459,20 +537,26 @@ begin
     end if;
   end process;
 
-  -- Status record (little-endian fields):
-  --   0     flags: b0 rx locked, b1 tracker locked, b2 muted, b3 source on, b5..4 mode
-  --   1     b2..0 rx rate code, b6..4 source rate code
+  -- Status record v2 (little-endian fields):
+  --   0     flags: b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on,
+  --         b5..4 stream mode
+  --   1     b2..0 rx rate code, b6..4 internal source rate code
   --   2..5  tracker period (clocks per input sample, UQ16.16, sampled at the record start)
   --   6..7  parity errors     8..9  coding (frame) errors
   --   10..11 rx unlocks       12..13 tracker unlocks
   --   14..15 audio packets dropped (FIFO full)
   --   16..20 received channel status bits 0..39 (0 while unlocked)
-  --   21..24 source NCO increment (UI rate = inc / 2^32 * clk)
-  --   25..26 k_a   27..28 k_b  (tone = k * fs / 4096)
+  --   21..24 internal source NCO increment (UI rate = inc / 2^32 * clk)
+  --   25..26 generator k_a   27..28 k_b  (dual sine: tone = k * fs / 4096)
   --   29..32 output sample counter
   --   33 commands accepted   34 commands rejected
   --   35 status records dropped   36 FIFO overflows (must stay 0)
-  --   37 format version   38..41 G_CLK_HZ (nominal system clock, Hz)
+  --   37 format version (2)   38..41 G_CLK_HZ (nominal system clock, Hz)
+  --   42    b1..0 selected input, b4 activity on J6-1, b5 activity on J6-7
+  --   43    generator: b2..0 waveform, b4 channel A on, b5 channel B on
+  --   44    generator attenuation, dB
+  --   45..48 sine phase increment F   49..51 sweep step   52..53 sweep lo (Q5.11)
+  --   54..55 sweep hi (Q5.11)         56 sweeps started (mod 256)
   p_star : process (all)
     variable a : st_arr_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -484,6 +568,7 @@ begin
       a(21 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
       a(29 + i) := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));
       a(38 + i) := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
+      a(45 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 1 loop
       a(6 + i)  := std_logic_vector(n_par(8 * i + 7 downto 8 * i));
@@ -491,19 +576,28 @@ begin
       a(10 + i) := std_logic_vector(n_rxunl(8 * i + 7 downto 8 * i));
       a(12 + i) := std_logic_vector(n_trkunl(8 * i + 7 downto 8 * i));
       a(14 + i) := std_logic_vector(n_drop(8 * i + 7 downto 8 * i));
+      a(52 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
+      a(54 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
+    end loop;
+    for i in 0 to 2 loop
+      a(49 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 4 loop
       a(16 + i) := cs_q(8 * i + 7 downto 8 * i);
     end loop;
-    a(25) := std_logic_vector(k_a(7 downto 0));
-    a(26) := "0000" & std_logic_vector(k_a(11 downto 8));
-    a(27) := std_logic_vector(k_b(7 downto 0));
-    a(28) := "0000" & std_logic_vector(k_b(11 downto 8));
+    a(25) := std_logic_vector(g_k_a(7 downto 0));
+    a(26) := "0000" & std_logic_vector(g_k_a(11 downto 8));
+    a(27) := std_logic_vector(g_k_b(7 downto 0));
+    a(28) := "0000" & std_logic_vector(g_k_b(11 downto 8));
     a(33) := std_logic_vector(cmd_ok);
     a(34) := std_logic_vector(cmd_bad);
     a(35) := std_logic_vector(n_sdrop);
     a(36) := std_logic_vector(n_ovf);
     a(37) := std_logic_vector(to_unsigned(ST_VERSION, 8));
+    a(42) := "00" & act2 & act1 & "00" & std_logic_vector(sel);
+    a(43) := "00" & g_route(1) & g_route(0) & '0' & std_logic_vector(g_wave);
+    a(44) := '0' & std_logic_vector(g_atten);
+    a(56) := std_logic_vector(g_count);
     st_arr <= a;
   end process;
 
@@ -530,7 +624,7 @@ begin
                 mute_any <= lat_mute;
                 pkt_last <= '0';
                 pkt_idx  <= pkt_idx + 1;
-                if used > 1024 - 128 then
+                if used > FIFO_BYTES - AUD_PKT_BYTES - PIPE_LAG then
                   pkt_skip <= '1';
                   n_drop   <= n_drop + 1;
                 else
@@ -554,7 +648,7 @@ begin
           elsif stat_pend = '1' and pkt_idx = 0 then
             stat_pend <= '0';
             per_snap  <= period;
-            if used > 1024 - 64 then
+            if used > FIFO_BYTES - ST_PKT_BYTES - PIPE_LAG then
               n_sdrop <= n_sdrop + 1;
             else
               q_st <= Q_STAT;
@@ -587,7 +681,10 @@ begin
             when 8  => bt := std_logic_vector(lat_b(7 downto 0));
             when 9  => bt := std_logic_vector(lat_b(15 downto 8));
             when 10 => bt := std_logic_vector(lat_b(23 downto 16));
-            when 11 => bt := "0000" & b2sl(src_code /= 0) & trk_locked & rx_locked & mute_any;
+            when 11 =>
+              bt := '0' & std_logic_vector(sel) & sw_stk & b2sl(src_code /= 0) & trk_locked
+                    & rx_locked & mute_any;
+              sw_stk <= '0';                    -- (set again below if a sweep starts now)
             when 12 => bt := (others => '0'); kd := K_CRCH;
             when others => bt := (others => '0'); kd := K_CRCL;
           end case;
@@ -640,6 +737,9 @@ begin
       if stat_trig = '1' then
         stat_pend <= '1';
       end if;
+      if tg_sync = '1' then
+        sw_stk <= '1';
+      end if;
 
       if clr = '1' then
         n_drop  <= (others => '0');
@@ -656,6 +756,7 @@ begin
         n_drop    <= (others => '0');
         n_sdrop   <= (others => '0');
         s1_we     <= '0';
+        sw_stk    <= '0';
       end if;
     end if;
   end process;
@@ -693,7 +794,7 @@ begin
   begin
     if rising_edge(clk) then
       if f_we = '1' then
-        if used /= 1024 then
+        if used /= FIFO_BYTES then
           fifo(to_integer(wp(9 downto 0))) <= f_din;
           wp <= wp + 1;
         else
@@ -726,14 +827,17 @@ begin
       txd => uart_txd);
 
   ---------------------------------------------------------------------------
-  -- LEDs: 1 rx locked, 2 tracker locked, 3 unmuted, 4..6 rx rate code, 7 source on,
-  -- 8 heartbeat
+  -- LEDs: 1 rx locked, 2 tracker locked, 3 unmuted, 4..6 rx rate code, 7/8 the selected
+  -- input (bit 0 / bit 1: input 1 = LED7, 2 = LED8, 3 = both), blinking while the
+  -- receiver is not locked
   ---------------------------------------------------------------------------
   p_led : process (clk)
+    variable lit : std_logic;
   begin
     if rising_edge(clk) then
       heart <= heart + 1;
-      led_r <= heart(G_HEART_BIT) & b2sl(src_code /= 0) & std_logic_vector(rx_rate)
+      lit   := rx_locked or heart(G_HEART_BIT);
+      led_r <= (sel(1) and lit) & (sel(0) and lit) & std_logic_vector(rx_rate)
                & (not muted) & trk_locked & rx_locked;
     end if;
   end process;

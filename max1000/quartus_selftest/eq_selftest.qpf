@@ -1,3 +1,0 @@
-# Quartus Prime Lite project: MAX1000 self-test (internal S/PDIF source -> eq_rx_asrc -> UART).
-QUARTUS_VERSION = "25.1"
-PROJECT_REVISION = "eq_selftest"

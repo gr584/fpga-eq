@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Shared by build.sh and build_selftest.sh (sourced, not run):
+# Used by build.sh (sourced, not run):
 #
 #   quartus_build <project dir> <revision> <script name>
 #
