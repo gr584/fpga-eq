@@ -37,7 +37,7 @@ The full design discussion so far (board choice, wiring, clock recovery, toolcha
 - **Quartus Prime Lite 25.1std** at `C:\altera_lite\25.1std` (MAX 10 device support installed), tools in `quartus/bin64`. A full compile of a trivial design takes ~25 s. Lite has no `quartus_syn` (Pro only): use `quartus_map`. `tools/quartus_check.sh <top> <files...>` synthesizes VHDL for the 10M08 in a temp project to prove Quartus accepts it.
 - **Simulators:** GHDL 6.0.0 (mcode) and NVC 1.23.1, both installed with winget 2026-11-29. No account needed. Questa (bundled with Quartus) needs a license and isn't used.
 - **Python:** managed with **uv** (`pyproject.toml`, `.venv/`): `uv sync`, then `uv run ...`. Packages: numpy, scipy, vunit-hdl, pytest.
-- **Tests:** `uv run python sim/run.py` (GHDL; `VUNIT_SIMULATOR=nvc` for NVC; `EQ_PARTS=spdif,...` limits compilation to those parts; `-o <dir>` for a separate output folder). Python: `uv run pytest`.
+- **Tests:** `VUNIT_SIMULATOR=nvc uv run python sim/run.py` (without `VUNIT_SIMULATOR` it runs GHDL, which is used only on request; `-p 4` runs tests in parallel; `EQ_PARTS=spdif,...` limits compilation to those parts; `-o <dir>` for a separate output folder). Python: `uv run pytest`.
 - **MAX1000 programming:** the board's Arrow USB Programmer2 (FTDI, serial AR1PA6Y0) needs Arrow's Quartus JTAG plug-in, setup version 2.4 or newer (2.5 is current; the "AR" serial prefix means a post-June-2020 module, which older drivers don't support). Download folder: https://www.trenz-electronic.de/Downloads/?path=Trenz_Electronic/Software/Drivers/Arrow_USB_Programmer. Installed 2026-11-29; `jtagconfig` lists `Arrow-USB-Blaster [AR1PA6Y0]`. Program SRAM with `quartus_pgm -c "Arrow-USB-Blaster [AR1PA6Y0]" -m JTAG -o "p;<file>.sof"` (lost on power-cycle; the flash keeps its own image). "No JTAG hardware available" means the plug-in is missing.
 - Quartus 25.1 can drive the programmer natively ("USB-Blaster III mode") with no plug-in, but only after rewriting its FTDI EEPROM, which can't be undone with FTDI's own tool and stops the activity LED. Not used here.
 
@@ -61,8 +61,8 @@ First code: S/PDIF receiver/transmitter and resampler (ASRC) per [docs/rx-asrc-d
 
 ## Working conventions
 
-- **HDL is VHDL** (user's choice, 2026-11-29). VHDL-2008, but RTL may only use what Quartus Prime Lite accepts: check with `tools/quartus_check.sh`. Testbenches may use full VHDL-2008 and VUnit. Every test must pass on both GHDL and NVC.
-- **Simulator use:** NVC for the edit–test loop, because it is 4–8× faster than the GHDL mcode build here (full suite 151 s vs 624 s, 2026-11-30). Run both before a commit: each one's front end rejects some non-standard VHDL the other accepts, which catches code that only works in one tool.
+- **HDL is VHDL** (user's choice, 2026-11-29). VHDL-2008, but RTL may only use what Quartus Prime Lite accepts: check with `tools/quartus_check.sh`. Testbenches may use full VHDL-2008 and VUnit. Every test must pass on NVC.
+- **Simulator use:** NVC only, also before a commit. Don't run GHDL unless the user explicitly asks for it (user decision, 2026-12-03): the GHDL mcode build is 4–8× slower here (full suite 434 s on NVC vs 1,753 s on GHDL, 2026-12-03). Keep the code GHDL-compatible anyway: write portable VHDL-2008, because the testbenches have passed on both so far.
 - RTL style: one clock domain where possible, synchronous active-high reset, `numeric_std` (no `std_logic_arith`, no `fixed_pkg` in RTL), one-cycle strobes.
 - Fixed-point hardware is checked bit-exactly against the Python model in `model/` where one exists.
 - Python environments use uv, never a global pip install.
