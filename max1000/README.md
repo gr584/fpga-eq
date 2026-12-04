@@ -448,5 +448,28 @@ no unlock and no muted packet; non-audio channel status muted the output within
 0.05–0.11 s with receiver and tracker still locked, and clearing it unmuted within
 0.05–0.10 s.
 
-The merged build (2026-12-03) has not been run on the board yet: the generator checks,
-input switching and the two J6 rows are verified in simulation only.
+**Merged build on the board (2026-12-03),** input 3 only (nothing on J6 or the MKR
+headers), `selftest.py --input 3 --rates 32k,44.1k,48k,88.2k,96k`, SRAM image from
+commit f761e5a:
+
+- Dual sine at all five rates: THD+N −107.5 to −108.0 dB, tones exact (±0.000 ppm),
+  level within 0.006 dB, tracker period vs NCO ±0.001 ppm. Lock within 0.05–0.10 s.
+- Robustness: 10 glitches gave 10 (one rate 11) coding errors with no unlock or muted
+  packet; non-audio muted within 0.10 s and unmuted within 0.05–0.10 s.
+- Generator: commanded sine 999.9624 Hz at `L` 20, level −20.993 to −21.000 dB,
+  THD+N −107.4 to −107.8 dB; `K` 1 / `K` 2 leave the other channel all zero; silence
+  all zero; white noise −10.93 dBFS (−13.97 at 88.2/96 kHz, where resampling to 48 kHz
+  removes half the band), octave densities within ±0.74 dB, A/B correlation ≤ 0.003;
+  pink noise octave bands within ±0.68 dB; sweep starts 48,000–48,016 samples apart
+  (expected 48,002 ± 32), status sweep counter agrees.
+- **Link:** 3 of 40 captures failed the link check with 1 CRC error and 10–27 lost
+  packets, while the FPGA counted no drops and no FIFO overflow. The old self-test image
+  (9e6e5e7) does the same today. Diagnosis: each hole is exactly one 4080-byte FTDI USB
+  transfer (8 × 510 data bytes), preceded by 10–15 ms with no data from the driver,
+  i.e. the PC stopped polling the FT2232H long enough for its 4 KB receive buffer to
+  overflow at 313 kB/s (stereo stream). Holes recur about 8.15 s apart, often with a
+  second one 0.65 s later. The host's read method and buffer size make no difference,
+  running `jtagconfig` during a capture causes none, and at half the rate (`M` 1, one
+  channel, 169 kB/s) 120 s had no loss. On 2026-11-30 the same link was clean, so
+  something on the Windows PC changed; the audio checks use gap-free stretches and all
+  passed.
