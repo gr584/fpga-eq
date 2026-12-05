@@ -25,6 +25,7 @@ The room-correction EQ will later go between the ASRC and the transmitter.
 | `build_common.sh` | The compile and report steps used by `build.sh` |
 | `program.sh` | Loads the `.sof` into the FPGA's SRAM over JTAG (`program.sh <file.sof>` for another bitstream) |
 | `host/selftest.py`, `host/selftest_proto.py` | Test host program and stream parser (`host/test_selftest_proto.py`: pytest) |
+| `host/soak_host.py`, `host/soak_juli_rec.sh`, `host/soak_ana.py` | Soak test of an S/PDIF output: generator schedule with raw stream dump (PC), Juli@ recorder (test bed), sample-by-sample comparison and measurements ([results](#hardware-results-2026-11-30)) |
 
 Build products (`quartus/db/`, `incremental_db/`, `output_files/`) are git-ignored. Some
 names still say "selftest" (`selftest_pkg`, `selftest_uart`, `host/selftest*.py`,
@@ -473,3 +474,53 @@ commit f761e5a:
   channel, 169 kB/s) 120 s had no loss. On 2026-11-30 the same link was clean, so
   something on the Windows PC changed; the audio checks use gap-free stretches and all
   passed.
+
+**Coax output soak test (2026-12-04),** same bitstream (rebuilt from 58b7cc1, identical
+timing), input 3. Only the coax board's output is wired: J6 row 2 → J302 → J304 → Juli@
+coax in on the test bed; the Juli@ on `Multi Track Internal Clock` = `IEC958 In` (on
+its internal clock it cannot record S/PDIF at all: [wiring section
+1](../docs/max1000-wiring.md#test-setup-now)). For 48 min the host stepped the generator
+through 38 segments while saving the UART stream; the test bed recorded the Juli@'s
+S/PDIF input (`arecord -D hw:2,1`, S32_LE) for 50 min. Tools: `host/soak_host.py`
+(schedule, raw stream dump, command log), `host/soak_juli_rec.sh` (the recorder, run on
+the test bed) and `host/soak_ana.py` (the comparison and measurements); the steps are
+in `soak_host.py`'s docstring.
+
+- **Link over coax: bit-exact.** All 138,258,768 stereo samples the UART delivered
+  (48.0 min) equal the Juli@ recording (24-bit, low byte 0), at one constant offset: no
+  bit error, no dropped or repeated sample. The AK4114 counted no parity, V-bit, C-CRC
+  or Q-CRC error in 600 polls, read 48 kHz throughout, `arecord` ran without an xrun.
+  Signals: white and pink noise at 0 dB, dual sine, sines, sweeps, silence (all zero),
+  one channel off (the other exactly zero), and source changes to 32 / 48 / 88.2 / 96
+  kHz and 48 kHz ±500 ppm (each: the internal receiver relocks, the output is muted
+  for a few packets, 153 muted packets = 0.05 s in all; the S/PDIF output itself never
+  stops, so the Juli@ stays locked).
+- **Generator → ASRC, measured on the recording** (source 44.1 kHz +150 ppm; tone
+  frequencies equal the exact value from the NCO to ±0.001 ppm):
+
+  | Sine 1 kHz at `L` | 0 | 10 | 20 | 40 | 60 | 80 | 100 | 120 |
+  |---|---|---|---|---|---|---|---|---|
+  | Level (dBFS) | −0.994 | −10.994 | −20.994 | −40.994 | −60.994 | −80.994 | −100.99 | −121.14 |
+  | THD+N (dB) | −107.7 | −107.7 | −107.6 | −101.6 | −82.9 | −62.9 | −43.1 | −23.2 |
+
+  Below about −40 dBFS the THD+N follows a fixed noise floor of about −144 dBFS (the
+  24-bit output's quantization).
+
+  | Sine at `L` 3 (Hz) | 20–1000 | 2000 | 5000 | 10,000 | 15,000 | 18,000 | 20,000 | 21,000 |
+  |---|---|---|---|---|---|---|---|---|
+  | Level (dBFS, −4.00 expected) | −4.006 … −3.994 | −4.004 | −4.001 | −3.994 | −3.996 | −4.005 | −4.007 | −5.528 |
+  | THD+N (dB) | −107.7 … −107.9 | −107.5 | −106.4 | −100.8 | −95.9 | −91.3 | −89.5 | −88.6 |
+
+  Flat within ±0.013 dB to 20 kHz; 21 kHz is in the transition band (−1.5 dB). THD+N
+  rises above 2 kHz to −89.5 dB at 20 kHz (the spec sets targets only at 1 kHz); likely
+  the interpolator's error, which grows with frequency; not investigated.
+- **Output rate:** the Juli@ follows the MAX1000's clock, so the recording counts its
+  output samples: 48001.80 frames/s against the test bed's NTP clock (300–2700 s; the
+  file grows in 480-frame periods, so windows shorter than a few minutes mislead), and
+  48001.71 against the Windows PC's clock from the stream. The design value is
+  48001.803 (12 MHz × 213 / 26 / 2048), so the MAX1000's 12 MHz oscillator is within
+  about ±4 ppm of nominal.
+- **USB link:** 11 holes (327 packets, 0.11 s) with 11 CRC errors in 48 min, largest 51
+  packets, far fewer than the one per ~8 s of 2026-12-03. This host read the port in a
+  dedicated thread into a 4 MB buffer and wrote raw bytes only; whether that or a change
+  on the PC made the difference is not known. The FPGA counted no drops or overflows.

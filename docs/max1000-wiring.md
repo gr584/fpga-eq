@@ -124,6 +124,13 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
   Juli@ on its internal clock" dates from the earlier designs, where the FPGA output
   followed its input. Settle it with step 13 of the
   [checklist](#10-bring-up-and-test-checklist).
+  **Result 2026-12-04 (input 3 only): use `IEC958 In`.** On its internal clock the
+  Juli@ cannot record its S/PDIF input at all: the AK4114 measures the input rate
+  against the card's own master clock, so with the internal clock at 48000 it reads
+  192 kHz (96000 → 96 kHz; 44100 and 32000 → 192 kHz), and the Linux `ak4114` driver
+  stops any capture whose rate differs from that reading (`arecord` fails at once with
+  "File descriptor in bad state"). On `IEC958 In` it reads 48 kHz and records cleanly.
+  Set `IEC958 In` only for the recording and set 48000 again afterwards.
 - The MAX1000's USB goes to the Windows PC for JTAG programming and the UART
   (commands, status and audio stream). The two PCs talk over the LAN (ssh).
 - **Grounds:** the MAX1000's ground is tied to the Windows PC through USB. The Juli@
@@ -1660,6 +1667,16 @@ but does not show the value at the J6 pin itself.
     samples; keep whichever records cleanly ([section 1](#test-setup-now)). The
     recording is the played signal **resampled**, not a sample-identical copy: check
     tone frequency, level and THD+N (as `selftest.py` does), not bit equality.
+    2026-12-04, (iii) done with only the coax board's output wired (J302/J304 → Juli@
+    coax in): 1 kHz sine `W` 1 at `L` 20, source 44.1 kHz +150 ppm. Internal clock:
+    no recording possible (section 1). `IEC958 In`: AK4114 locked, channel status
+    consumer PCM 48 kHz 24-bit, no parity, V-bit or CRC errors; 3 s at 48 kHz
+    recorded: 1000.113 Hz (expected 1000.150 Hz × (1 − 37.6 ppm) = 1000.112 Hz),
+    −20.99 dBFS, L = R exactly, no dropped or repeated samples. Then a 48 min soak
+    (noise, sines 20 Hz–21 kHz at 0 to −120 dB, sweeps, source rate changes): the
+    recording equals the FPGA's output stream bit for bit, 138 million stereo samples,
+    no receiver error ([max1000/README.md](../max1000/README.md#hardware-results-2026-11-30),
+    "Coax output soak test"). (i) and (ii) still open.
 14. **Swap rows:** unplug USB; swap the boards at the KK ends (optical board on W301,
     coax board on W201), holding header and housing, not the wires; check that each KK
     housing covers all six header pins with its ramp on the header's wall, and that
