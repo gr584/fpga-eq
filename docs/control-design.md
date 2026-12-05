@@ -169,17 +169,23 @@ USB port, equal rights, usable at the same time
 |---|---|---|
 | `A` address | word address in the shadow bank (channel, stage, coefficient) | sets the write pointer |
 | `D` data | one 32-bit word | writes at the pointer, pointer + 1; adds the word to a running checksum |
-| `X` commit | checksum of the words written since the last commit, + flags (fade) | if the checksum matches, swaps banks between two output samples and copies the new active bank into the shadow; otherwise rejects and changes nothing |
+| `X` commit | checksum of the words written since the last commit, + flags (clear, fade) | if the checksum matches, swaps banks between two output samples and copies the new active bank into the shadow; otherwise rejects and changes nothing |
 | `Y` bypass | 0 / 1 | EQ bypass (the default after configuration and reset is 1) |
-| `P` preamp | gain in 0.5 dB steps, ≤ 0 dB | digital gain before the EQ, so boosts have headroom |
+| `P` preamp | gain in 0.5 dB steps, ≤ 0 dB | the EQ core's per-channel gain word (applied after the cascade, whose nodes have +12 dB headroom), so boosts don't clip; possibly just a word in the bank, no command of its own |
 
 - The checksum in `X` means an interrupted upload, a lost frame or writes from both
   ports at once can never go live half-done: the commit is rejected and the sender
   starts again.
 - **Clicks:** a bank swap between two samples changes the filters at once. Small
-  changes are inaudible; for large ones `X` can ask for a fade (ramp the output down
-  over a few ms, swap, ramp up). Whether the biquad state is kept or cleared at the swap
-  is decided with the EQ design.
+  changes are inaudible and keep the filters' history. Large ones need the EQ core's
+  **clear** (decided 2026-12-05,
+  [eq-iir-design.md](eq-iir-design.md#bank-switches-bypass-clear)): with the old
+  history, a low-frequency resonator can ring at full scale. A clear still starts the
+  filters with a step; a fade (ramp the output down over a few ms, swap with clear,
+  ramp up) would hide it.
+- **Copy to the shadow:** copying the new active bank into the shadow needs a copy
+  engine (logic). The cheaper alternative is that the sender always writes a whole bank
+  (2 × 81 words, about 11 ms at 1 Mbaud); decide with the command layer.
 - **Status record** (format version 4): bypass, preamp, the active bank's checksum, a
   commit counter, and the existing counters for accepted and rejected commands. From
   the checksum the XIAO knows whether the FPGA holds the preset it expects, including
@@ -187,14 +193,16 @@ USB port, equal rights, usable at the same time
 - **Precedence:** none. Both ports have equal rights, last command wins. The XIAO
   follows changes made over USB or with the button (the input select, for example)
   through the status record, and the web page shows them.
-- **Word formats** (coefficient widths, number of stages per channel, FIR taps) come
-  with the EQ core. CLAUDE.md's rules of thumb apply: at least 32-bit biquad
-  coefficients, 48-bit accumulators. Values wider than 32 bits take two `D` words.
+- **Word formats:** settled by the EQ core ([eq-iir-design.md](eq-iir-design.md)):
+  32-bit Q3.29 coefficient words, 5 per stage (`b0, b1, b2, −a1, −a2`), 16 stages per
+  channel, one gain word per channel; 512 word addresses (`bank & ch & stage & k`). One
+  `D` per word.
 
-**Room in the 10M08:** the merged build already uses 93 % of the logic elements
-(README, Results). The control port is small, but the EQ itself will need room:
-dropping the test generator from a product build frees about 1,100 LEs; otherwise the
-upgrade boards in CLAUDE.md.
+**Room in the 10M08:** the build uses 7,320 of 8,064 LEs (91 %, README, Results). The
+IIR core needs about 350 net (standalone fit, 2026-12-05) and the command layer an
+estimated 100–200, which leaves the device about 96–97 % full. If that does not fit or
+meet timing: dropping the test generator from a product build frees about 1,100 LEs;
+otherwise the upgrade boards in CLAUDE.md.
 
 ## 5. ESP32 firmware
 
@@ -326,10 +334,14 @@ console.
 
 1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
    of this document), and the commands above on the **existing** USB UART; tested
-   from Python. No XIAO needed.
+   from Python. No XIAO needed. The core is built and verified in simulation
+   (2026-12-05, [eq-iir-design.md](eq-iir-design.md)); the system integration and the
+   commands are next.
 2. **Second UART port** and arbiter; pins in the build; VUnit. Done 2026-12-04 (before
    step 1, together with removing the UART audio stream).
-3. **Filter design in the Python model**, golden vectors.
+3. **Filter design in the Python model**, golden vectors. The design and quantization
+   functions exist (`model/eq_iir.py`, 2026-12-05); the golden vectors for the ESP32
+   don't yet.
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
    design checked against the golden vectors. Install ESP-IDF then.
 5. **Web page**, tested over the network.
@@ -339,9 +351,8 @@ console.
 
 ## 13. Open questions
 
-- Number of biquad stages per channel and the coefficient format: from the EQ design
-  and the room left in the FPGA.
-- Fade on commit: needed, and how long?
+- Fade on commit: needed, and how long? (The stage count and coefficient format are
+  settled: 16 stages, 32-bit Q3.29.)
 - Wi-Fi in the final place good enough, or a W5500 for wired LAN? External antenna if
   the box is metal.
 - Where the XIAO sits in the final box, and one 5 V supply for both boards.

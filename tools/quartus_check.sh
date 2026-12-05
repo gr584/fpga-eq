@@ -16,6 +16,8 @@ work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
   echo "set_global_assignment -name DEVICE 10M08SAU169C8G"
   echo "set_global_assignment -name TOP_LEVEL_ENTITY $top"
   echo "set_global_assignment -name VHDL_INPUT_VERSION VHDL_2008"
+  # as in the board project: initialized block RAM needs this flash mode (error 276003)
+  echo "set_global_assignment -name INTERNAL_FLASH_UPDATE_MODE \"SINGLE IMAGE WITH ERAM\""
   echo "set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL"
   for f in "$@"; do echo "set_global_assignment -name VHDL_FILE {$(cygpath -m "$(realpath "$f")")}"; done
   echo "project_close"
