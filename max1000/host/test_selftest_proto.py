@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the MAX1000 UART link (status v2, audio flags, helpers).
+"""Tests of the host protocol of the MAX1000 UART ports (status v3, helpers).
 
     uv run pytest max1000/host/test_selftest_proto.py
 
@@ -26,10 +26,11 @@ def _packet(kind: int, seq: int, payload: bytes) -> bytes:
 
 
 def _stereo(seq: int, a, b, flags: int = 0b0110) -> bytes:
+    """A format 2 stereo audio packet ('S', len 97), which version 3 hosts skip."""
     p = bytearray()
     for x, y in zip(a, b):
         p += int(x & 0xFFFFFF).to_bytes(3, "little") + int(y & 0xFFFFFF).to_bytes(3, "little")
-    return _packet(pr.T_STEREO, seq, bytes(p) + bytes([flags]))
+    return _packet(0x53, seq, bytes(p) + bytes([flags]))
 
 
 def test_crc16_check_value():
@@ -46,65 +47,38 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN[pr.T_STATUS] == 57 and pr.ST_VERSION == 2
-    a = np.arange(16) * 1000 - 8000
-    b = -a
-    good = _stereo(7, a, b)
-    bad = bytearray(_stereo(8, a, b))
-    bad[20] ^= 1
+    assert pr.LEN_STATUS == 57 and pr.ST_VERSION == 3
     st = _packet(pr.T_STATUS, 3, bytes(57))
+    bad = bytearray(_packet(pr.T_STATUS, 4, bytes(57)))
+    bad[20] ^= 1
     v1 = bytearray(42)
     v1[0], v1[37] = 0b11, 1                         # locked; format version 1
-    old = _packet(pr.T_STATUS, 4, bytes(v1))         # a v1 record (old bitstream)
-    odd = _packet(pr.T_STATUS, 5, bytes(50))         # no such length: skipped
-    stream = b"\x00\xA5\x13" + good + bytes(bad) + st + old + odd + _stereo(9, a, b)
+    old = _packet(pr.T_STATUS, 5, bytes(v1))         # a v1 record (old bitstream)
+    odd = _packet(pr.T_STATUS, 6, bytes(50))         # no such length: skipped
+    aud = _stereo(7, np.arange(16), -np.arange(16))  # a format 2 audio packet: skipped
+    stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + st
     p = pr.Parser()
     out = []
     for i in range(0, len(stream), 37):              # arbitrary chunking
         out += p.feed(stream[i:i + 37])
-    kinds = [type(x).__name__ for x in out]
-    assert kinds == ["Audio", "Status", "Status", "Audio"]
+    assert [x.seq for x in out] == [3, 5, 3]
     assert p.crc_errors == 1
-    assert out[1].version == 0 and out[2].version == 1     # the caller reports v1
-    assert out[2].rx_locked and out[2].track_locked and out[2].input_sel == 0
-    out = [out[0], None, out[3]]
-    np.testing.assert_array_equal(out[0].a, a)
-    np.testing.assert_array_equal(out[0].b, b)
-    assert out[0].rx_locked and out[0].track_locked and not out[0].muted
-    tr = pr.AudioTrack()
-    tr.add(out[0])
-    tr.add(out[2])
-    assert tr.lost_packets == 1                      # seq 8 was lost
-    assert len(tr.runs) == 2
-
-
-def test_audio_flags():
-    a = np.zeros(16, dtype=int)
-    # b6..5 input 3, b4 sweep start, b3 source on, b2/b1 locked
-    pk = pr.Parser().feed(_stereo(1, a, a, flags=0b0111_1110))[0]
-    assert pk.input_sel == 3 and pk.sweep_start and pk.src_on and not pk.muted
-    pk = pr.Parser().feed(_stereo(1, a, a, flags=0b0010_0110))[0]
-    assert pk.input_sel == 1 and not pk.sweep_start and not pk.src_on
-    # a run ends where the selected input changes
-    tr = pr.AudioTrack()
-    for seq, fl in ((1, 0b0010_0110), (2, 0b0010_0110), (3, 0b0100_0110), (4, 0b0100_0110),
-                    (5, 0b0100_0110)):
-        tr.add(pr.Parser().feed(_stereo(seq, a + seq, a, flags=fl))[0])
-    assert [(r[3], len(r[0])) for r in tr.runs] == [(1, 2), (2, 3)]
-    assert len(tr.longest(pr.T_STEREO, input_sel=1)[0]) == 32
-    assert len(tr.longest(pr.T_STEREO)[0]) == 48
+    assert p.skipped >= len(aud) + len(odd)
+    assert out[0].version == 0 and out[1].version == 1     # the caller reports v1
+    assert out[1].rx_locked and out[1].track_locked and out[1].input_sel == 0
 
 
 def test_status_fields():
     p = bytearray(57)
-    p[0] = 0b0000_1011            # rx locked, tracker locked, source on
+    p[0] = 0b0001_1011            # rx locked, tracker locked, source on, requested
     p[1] = (5 << 4) | 5
     p[2:6] = (2048 << 16).to_bytes(4, "little")
     p[16:21] = (0b1010 << 24 | 4).to_bytes(5, "little")
     p[21:25] = (1 << 30).to_bytes(4, "little")
     p[25:27] = (43).to_bytes(2, "little")
     p[27:29] = (65).to_bytes(2, "little")
-    p[37] = 2
+    p[14], p[15] = 17, 250         # frames from port 1 / port 2
+    p[37] = 3
     p[38:42] = (98_307_692).to_bytes(4, "little")
     p[42] = 0b0010_0011            # input 3, activity on J6-7 only
     p[43] = 0b0001_0100            # pink, channel A only
@@ -115,16 +89,17 @@ def test_status_fields():
     p[54:56] = (60901).to_bytes(2, "little")
     p[56] = 200
     s = pr.Status.parse(0, bytes(p))
-    assert s.rx_locked and s.track_locked and not s.muted and s.src_on
+    assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
+    assert s.frames_p1 == 17 and s.frames_p2 == 250
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
-    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 2
+    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 3
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     assert s.k_a == 43 and s.k_b == 65
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
     assert s.wave == pr.WAVE_PINK and s.route_a and not s.route_b and s.atten == 20
     assert s.f_inc == 0x89ABCDEF and s.sw_step == 0xFEDCBA
     assert s.sw_lo == 40491 and s.sw_hi == 60901 and s.sw_count == 200
-    assert "in 3" in s.line() and "pink" in s.line()
+    assert "in 3" in s.line() and "pink" in s.line() and "requested" in s.line()
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
     assert s.frame_rate() == 98_307_692 / 512
     assert s.tone_cycles_per_output(43) == s.inc_cycles_per_output(43 << 20) == 43 / 2 ** 10

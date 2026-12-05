@@ -1,10 +1,14 @@
 -- Simulation of the MAX1000 board core (max1000/rtl/max1000_core.vhd; the PLL and the
 -- reset of max1000_top replaced by the testbench clock and reset).
 --
--- The core's UART output is received here with ideal bit timing (6 Mbaud, sampled in
+-- The core's UART output is received here with ideal bit timing (1 Mbaud, sampled in
 -- the middle of each bit, stop bit checked) and written to uart.txt, one byte per line
--- (decimal). The VUnit post_check (vunit_cfg.py) parses it with the host's parser
--- (max1000/host/selftest_proto.py) and checks packets, status and audio.
+-- (decimal). The 48 kHz output is read inside the core (VHDL-2008 external names: the
+-- UART carries no audio since status format 3) and written to audio.txt, one output
+-- per line: "A B flags", flags b0 muted, b1 rx locked, b2 tracker locked, b3 internal
+-- source on, b4 the generator started a sweep since the previous output, b6..5 the
+-- selected input. The VUnit post_check (vunit_cfg.py) parses uart.txt with the host's
+-- parser (max1000/host/selftest_proto.py) and checks the status records and the audio.
 --
 -- External sources (G_EXT_ON): two spdif_tx here, on spdif_in1 (J6-1) and spdif_in2
 -- (J6-7), each with its own NCO (128 * fs * (1 + ppm), as the core's internal source) and
@@ -13,13 +17,14 @@
 -- output tone exactly: cycles per output sample = k * ui_inc / 2^40. With G_EXT_ON =
 -- false both lines stay '0'.
 --
+-- Commands go to port 1 (uart_rxd, USB) unless a test says port 2 (ctl_rxd, XIAO).
 -- Tests (the core starts with input G_INPUT; default 1 = J6-1, idle here):
 --   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
 --              G_PPM, no other command
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
---              six commands that must be rejected and change nothing: 'Q' 0 (unknown
+--              seven commands that must be rejected and change nothing: 'Q' 0 (unknown
 --              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4 and
---              'R' 6 (rejected by the core); at G_MONO_US: 'M' 1 (channel A only)
+--              'R' 6 (rejected by the core), 'M' 1 (the stream mode of format 2, gone)
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
 --   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
@@ -27,6 +32,12 @@
 --   generator  'I' 3; at G_T_SINE_US 'W' 1, 'F' G_F_INC, 'L' 6; at G_T_K1_US 'K' 1; at
 --              G_T_SIL_US 'K' 3, 'W' 5; at G_T_SWP_US 'E' G_SW_LO/G_SW_HI, 'S' 2^24 - 1,
 --              'W' 2; at G_T_WHT_US 'W' 3
+--   ports      both command ports: 'I' 3 (port 1); at G_P_T1_US 'L' 6 on port 1 and 'K' 1
+--              on port 2 with identical timing (both frames complete on the same clock,
+--              both go to the generator); at G_P_T2_US 'W' 1 (port 1) and 'F' G_F_INC
+--              (port 2) half a byte later; at G_P_T3_US 'N' 0 (port 1) and a frame with a
+--              bad checksum (port 2) at the same time; 'T' on port 2 at G_P_T4_US and on
+--              port 1 at G_P_T5_US (status records on request)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -48,7 +59,6 @@ entity tb_selftest is
     G_PPM       : integer := 150;
     G_INPUT     : natural := 1;
     G_CMD_RATE  : natural := 5;
-    G_MONO_US   : natural := 9000;
     G_RUN_US    : natural := 11000;
     G_GL_US     : natural := 6000;
     G_NA_ON_US  : natural := 8000;
@@ -74,14 +84,20 @@ entity tb_selftest is
     G_T_WHT_US  : natural := 21000;
     G_F_INC     : natural := 194783098;   -- 2 kHz at 44.1 kHz
     G_SW_LO     : natural := 59392;
-    G_SW_HI     : natural := 59456
+    G_SW_HI     : natural := 59456;
+    -- both command ports ('ports')
+    G_P_T1_US   : natural := 4000;
+    G_P_T2_US   : natural := 5000;
+    G_P_T3_US   : natural := 6000;
+    G_P_T4_US   : natural := 9100;
+    G_P_T5_US   : natural := 11500
   );
 end entity;
 
 architecture tb of tb_selftest is
   constant CLK_HZ  : natural := 98_304_000;
   constant T_CLK   : real := 1.0e15 / real(CLK_HZ);   -- fs
-  constant BAUD    : natural := 6_000_000;
+  constant BAUD    : natural := 1_000_000;
   constant T_BIT   : time := 1 sec / BAUD;
   constant BTN_LOG2 : natural := 4;
   constant SINE_AMP : real := 7476354.0;               -- -1 dBFS, as the generator's
@@ -89,7 +105,9 @@ architecture tb of tb_selftest is
   signal clk       : std_logic := '0';
   signal rst       : std_logic := '1';
   signal uart_rxd  : std_logic := '1';
-  signal uart_txd  : std_logic;
+  signal ctl_rxd   : std_logic := '1';
+  signal txd       : std_logic;
+  signal ports_on  : boolean := false;     -- 'ports': p_ctl drives port 2
   signal btn_n     : std_logic := '1';
   signal in1, in2  : std_logic := '0';
   signal spdif_out : std_logic;
@@ -115,7 +133,7 @@ begin
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6)
     port map (
-      clk => clk, rst => rst, uart_rxd => uart_rxd, uart_txd => uart_txd, btn_n => btn_n,
+      clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led);
 
   -- External S/PDIF sources on J6-1 and J6-7
@@ -172,6 +190,98 @@ begin
     in2 <= ext_o(2);
   end generate;
 
+  -- The core's 48 kHz output -> audio.txt (see the header)
+  p_audio : process
+    alias o_valid is << signal .tb_selftest.dut.out_valid  : std_logic >>;
+    alias o_a     is << signal .tb_selftest.dut.out_a      : sample_t >>;
+    alias o_b     is << signal .tb_selftest.dut.out_b      : sample_t >>;
+    alias o_muted is << signal .tb_selftest.dut.muted      : std_logic >>;
+    alias o_rxl   is << signal .tb_selftest.dut.rx_locked  : std_logic >>;
+    alias o_trk   is << signal .tb_selftest.dut.trk_locked : std_logic >>;
+    alias o_src   is << signal .tb_selftest.dut.src_code   : unsigned(2 downto 0) >>;
+    alias o_sel   is << signal .tb_selftest.dut.sel        : unsigned(1 downto 0) >>;
+    alias o_sync  is << signal .tb_selftest.dut.tg_sync    : std_logic >>;
+    file f      : text;
+    variable l  : line;
+    variable sw : boolean := false;
+    variable fl : natural;
+  begin
+    file_open(f, output_path & "audio.txt", write_mode);
+    loop
+      wait until rising_edge(clk) or done;
+      exit when done;
+      if o_sync = '1' then
+        sw := true;
+      end if;
+      if o_valid = '1' then
+        fl := 0;
+        if o_muted = '1' then fl := fl + 1; end if;
+        if o_rxl = '1' then fl := fl + 2; end if;
+        if o_trk = '1' then fl := fl + 4; end if;
+        if o_src /= 0 then fl := fl + 8; end if;
+        if sw then fl := fl + 16; end if;
+        fl := fl + 32 * to_integer(o_sel);
+        sw := false;
+        write(l, to_integer(o_a));
+        write(l, ' ');
+        write(l, to_integer(o_b));
+        write(l, ' ');
+        write(l, fl);
+        writeline(f, l);
+      end if;
+    end loop;
+    file_close(f);
+    wait;
+  end process;
+
+  -- Port 2 (ctl_rxd) in the 'ports' test
+  p_ctl : process
+    procedure send_byte(v : natural) is
+      variable b : std_logic_vector(7 downto 0) := std_logic_vector(to_unsigned(v, 8));
+    begin
+      ctl_rxd <= '0';
+      wait for T_BIT;
+      for i in 0 to 7 loop
+        ctl_rxd <= b(i);
+        wait for T_BIT;
+      end loop;
+      ctl_rxd <= '1';
+      wait for T_BIT;
+    end procedure;
+    procedure send_cmd(cmd : character; d : natural; bad : boolean := false) is
+      variable dv : std_logic_vector(31 downto 0) := std_logic_vector(to_unsigned(d, 32));
+      variable s  : natural := character'pos(cmd);
+    begin
+      for i in 0 to 3 loop
+        s := s + to_integer(unsigned(dv(8 * i + 7 downto 8 * i)));
+      end loop;
+      s := s mod 256;
+      send_byte(16#5A#);
+      send_byte(character'pos(cmd));
+      for i in 0 to 3 loop
+        send_byte(to_integer(unsigned(dv(8 * i + 7 downto 8 * i))));
+      end loop;
+      if bad then send_byte(s); else send_byte(255 - s); end if;
+    end procedure;
+    procedure wait_until(t : time) is
+    begin
+      if now < t then
+        wait for t - now;
+      end if;
+    end procedure;
+  begin
+    wait until ports_on;
+    wait_until(G_P_T1_US * 1 us);
+    send_cmd('K', 1);
+    wait_until(G_P_T2_US * 1 us + 5 * T_BIT);
+    send_cmd('F', G_F_INC);
+    wait_until(G_P_T3_US * 1 us);
+    send_cmd('C', 0, bad => true);
+    wait_until(G_P_T4_US * 1 us);
+    send_cmd('T', 0);
+    wait;
+  end process;
+
   -- UART receiver (ideal timing) -> uart.txt
   p_urx : process
     file f       : text;
@@ -180,18 +290,18 @@ begin
   begin
     file_open(f, output_path & "uart.txt", write_mode);
     loop
-      wait until uart_txd = '0' or done;
+      wait until txd = '0' or done;
       exit when done;
       wait for T_BIT / 2;
-      if uart_txd /= '0' then
+      if txd /= '0' then
         n_ferr <= n_ferr + 1;              -- glitch
       else
         for i in 0 to 7 loop
           wait for T_BIT;
-          b(i) := uart_txd;
+          b(i) := txd;
         end loop;
         wait for T_BIT;
-        if uart_txd /= '1' then
+        if txd /= '1' then
           n_ferr <= n_ferr + 1;            -- framing error: byte not logged
         else
           write(l, to_integer(unsigned(b)));
@@ -287,7 +397,6 @@ begin
         send_cmd('I', 0);
         send_cmd('I', 4);
         send_cmd('R', 6);
-        wait_until_us(G_MONO_US);
         send_cmd('M', 1);
         wait_until_us(G_RUN_US);
       elsif run("robust") then
@@ -318,6 +427,17 @@ begin
         send_cmd('W', 2);
         wait_until_us(G_T_WHT_US);
         send_cmd('W', 3);
+        wait_until_us(G_RUN_US);
+      elsif run("ports") then
+        ports_on <= true;
+        wait_until_us(G_P_T1_US);
+        send_cmd('L', 6);
+        wait_until_us(G_P_T2_US);
+        send_cmd('W', 1);
+        wait_until_us(G_P_T3_US);
+        send_cmd('N', 0);
+        wait_until_us(G_P_T5_US);
+        send_cmd('T', 0);
         wait_until_us(G_RUN_US);
       end if;
       -- LEDs: rx locked, tracker locked, unmuted, input 3 (LED7 and LED8 steady on)

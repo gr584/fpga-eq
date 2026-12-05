@@ -1,6 +1,6 @@
 -- Helpers for the MAX1000 board design (max1000_core): elaboration-time NCO increments,
--- the internal source's per-rate tables, CRC-16, the stream and command constants.
--- The stream format is documented in max1000/README.md ("Test generator and UART link")
+-- the internal source's per-rate tables, CRC-16, the packet and command constants.
+-- The packet format is documented in max1000/README.md ("Test generator and UART link")
 -- and parsed by max1000/host/selftest_proto.py. (The dual-sine phase steps are in the
 -- generator's tables now: rtl/testgen/testgen_tables_pkg.vhd.)
 library ieee;
@@ -31,24 +31,19 @@ package selftest_pkg is
   function crc16_upd(c : std_logic_vector(15 downto 0); d : std_logic_vector(7 downto 0))
     return std_logic_vector;
 
-  -- Stream packets: A5 5A type seq len payload(len) crc_hi crc_lo
+  -- Packets to the hosts: A5 5A type seq len payload(len) crc_hi crc_lo. Only status
+  -- records since format version 3 (the audio packets 'S' / 'A' / 'B' are gone).
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
-  constant PK_STEREO : std_logic_vector(7 downto 0) := x"53";  -- 'S'
-  constant PK_MONO_A : std_logic_vector(7 downto 0) := x"41";  -- 'A'
-  constant PK_MONO_B : std_logic_vector(7 downto 0) := x"42";  -- 'B'
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant PK_FRAMES : natural := 16;                          -- output frames per audio packet
-  constant LEN_STEREO : natural := PK_FRAMES * 6 + 1;          -- 97
-  constant LEN_MONO   : natural := PK_FRAMES * 3 + 1;          -- 49
   constant LEN_STATUS : natural := 57;                         -- record = 5 + 57 + 2 = 64 bytes
-  constant ST_VERSION : natural := 2;
+  constant ST_VERSION : natural := 3;
 
-  -- Commands (PC -> FPGA): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
+  -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";
-  constant CMD_RATE  : std_logic_vector(7 downto 0) := x"52";  -- 'R' d0 = rate code
+  constant CMD_RATE  : std_logic_vector(7 downto 0) := x"52";  -- 'R' d = rate code 0..5
   constant CMD_UIINC : std_logic_vector(7 downto 0) := x"55";  -- 'U' d0..d3 = NCO increment (LE)
-  constant CMD_MODE  : std_logic_vector(7 downto 0) := x"4D";  -- 'M' d0 = 0 stereo, 1 A, 2 B, 3 status only
+  constant CMD_STATUS : std_logic_vector(7 downto 0) := x"54"; -- 'T' send a status record now (flagged)
   constant CMD_CLEAR : std_logic_vector(7 downto 0) := x"43";  -- 'C' clear the error counters
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line

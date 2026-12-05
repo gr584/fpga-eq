@@ -1,33 +1,33 @@
-"""Stream protocol of the MAX1000 UART link (max1000/rtl/max1000_core.vhd).
+"""Protocol of the MAX1000 UART ports (max1000/rtl/max1000_core.vhd).
 
-FPGA -> PC packets (UART 8N1):
+Two command ports with equal rights: the USB UART (FT2232H, the PC) and the control port
+(MKR J2-3 / J2-4, the XIAO ESP32C6). Both run 8N1 at one baud rate (1 Mbaud) and both
+receive the same bytes: one transmitter drives both TX pins.
+
+FPGA -> hosts packets:
 
     A5 5A type seq len payload[len] crc_hi crc_lo
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-    'S' (0x53) stereo audio, len 97: 16 x (A, B) 24-bit little-endian signed, flags
-    'A' / 'B'  mono audio,  len 49: 16 x 24-bit little-endian signed, flags
-               flags: b0 a sample in the packet was muted, b1 rx locked, b2 tracker
-               locked, b3 internal source on (b1..b3 at the last sample), b4 sweep
-               start (the generator started a sweep since the previous flags byte;
-               it leads the matching output sample by the ASRC delay, ~40 input
-               samples, plus up to one packet), b6..5 selected input
-    'T' (0x54) status, len 57, format version 2 (see Status.parse); a version 1 record
-               (len 42, the old self-test bitstream) is parsed too, so the host can
-               report the version mismatch
+    'T' (0x54) status, len 57, format version 3 (see Status.parse); sent every 4096
+               outputs (85 ms) and after each 'T' command (then flagged `requested`).
+               Version 1 (len 42) and 2 records are parsed too, so the host can report
+               the version mismatch.
 
-Audio packets carry consecutive output samples; seq (8 bit) advances by one per audio
-packet, also for one the FPGA had to drop (FIFO full), so a gap in seq = lost samples.
+Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
+version 3 has none: the audio is checked on a recording of the S/PDIF output
+(juli.py). Their bytes are skipped like any other unknown data.
 
-PC -> FPGA commands: 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 + d3) & 0xFF;
-d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands count in cmd_bad.
+Hosts -> FPGA commands (either port): 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 +
+d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checksum
+errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_p2).
     'I' d = input: 1 J6-1 (row 1), 2 J6-7 (row 2), 3 the internal generator (test mode);
         every switch holds the receiver's line low for 41.7 us, so it re-acquires
     'R' d0 = internal source rate code (0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz);
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
-    'M' d0 = stream mode (0 stereo, 1 A only, 2 B only, 3 status only)
+    'T' send a status record now (flagged `requested`; to both ports)
     'C' clear the error counters
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
@@ -49,15 +49,13 @@ import math
 import struct
 from dataclasses import dataclass, field
 
-import numpy as np
-
 SYNC = b"\xA5\x5A"
-T_STEREO, T_MONO_A, T_MONO_B, T_STATUS = 0x53, 0x41, 0x42, 0x54
-LEN = {T_STEREO: 97, T_MONO_A: 49, T_MONO_B: 49, T_STATUS: 57}
+T_STATUS = 0x54
+LEN_STATUS = 57
 LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
-LEN_OK = {**{k: (v,) for k, v in LEN.items()}, T_STATUS: (LEN[T_STATUS], LEN_STATUS_V1)}
-ST_VERSION = 2
-FRAMES = 16
+LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V1)}
+ST_VERSION = 3
+BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
 # IEC 60958-3 consumer fs code (channel-status bits 24..27, bit 24 = LSB here)
@@ -114,7 +112,7 @@ class Status:
     track_locked: bool
     muted: bool
     src_on: bool
-    mode: int
+    requested: bool        # this record answers a 'T' command
     rx_rate: int
     src_rate: int
     period: int            # tracker input period, clocks * 2^16
@@ -122,7 +120,8 @@ class Status:
     frame_err: int
     rx_unlocks: int
     track_unlocks: int
-    audio_drops: int
+    frames_p1: int         # command frames taken from port 1 (USB), mod 256
+    frames_p2: int         # from port 2 (control port, XIAO), mod 256
     cs: int                # received channel status bits 0..39
     ui_inc: int
     k_a: int
@@ -149,23 +148,23 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse a status payload. A version 1 record (42 bytes: bytes 0..41 as in
-        version 2) is accepted too; its version 2 fields (input selection, generator
-        state) are then 0, and `version` tells the caller."""
+        """Parse a status payload. Version 1 (42 bytes: bytes 0..41 as in version 3)
+        and version 2 records (byte 0 b5..4 the stream mode, bytes 14..15 audio drops)
+        are parsed with the version 3 layout; `version` tells the caller."""
         f, r = p[0], p[1]
-        if len(p) < LEN[T_STATUS]:
-            p = bytes(p) + bytes(LEN[T_STATUS] - len(p))
+        if len(p) < LEN_STATUS:
+            p = bytes(p) + bytes(LEN_STATUS - len(p))
         return cls(
             seq=seq,
             rx_locked=bool(f & 1), track_locked=bool(f & 2), muted=bool(f & 4),
-            src_on=bool(f & 8), mode=(f >> 4) & 3,
+            src_on=bool(f & 8), requested=bool(f & 0x10),
             rx_rate=r & 7, src_rate=(r >> 4) & 7,
             period=struct.unpack_from("<I", p, 2)[0],
             parity_err=struct.unpack_from("<H", p, 6)[0],
             frame_err=struct.unpack_from("<H", p, 8)[0],
             rx_unlocks=struct.unpack_from("<H", p, 10)[0],
             track_unlocks=struct.unpack_from("<H", p, 12)[0],
-            audio_drops=struct.unpack_from("<H", p, 14)[0],
+            frames_p1=p[14], frames_p2=p[15],
             cs=int.from_bytes(p[16:21], "little"),
             ui_inc=struct.unpack_from("<I", p, 21)[0],
             k_a=struct.unpack_from("<H", p, 25)[0],
@@ -222,38 +221,9 @@ class Status:
                 f"period {per:9.3f} clk ({ppm:+7.2f} ppm vs NCO) "
                 f"cs {self.cs:010x} par {self.parity_err} frm {self.frame_err} "
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "
-                f"drop {self.audio_drops}/{self.status_drops} ovf {self.fifo_ovf} "
-                f"cmd {self.cmd_ok}/{self.cmd_bad} out {self.out_count}")
-
-
-@dataclass
-class Audio:
-    seq: int
-    kind: int
-    a: np.ndarray          # channel A samples (empty for mono B)
-    b: np.ndarray
-    muted: bool
-    rx_locked: bool
-    track_locked: bool
-    src_on: bool
-    sweep_start: bool      # the generator started a sweep since the previous audio packet
-    input_sel: int         # selected input at the last sample
-
-    @classmethod
-    def parse(cls, kind: int, seq: int, p: bytes) -> "Audio":
-        fl = p[-1]
-        raw = np.frombuffer(p[:-1], dtype=np.uint8).reshape(-1, 3).astype(np.int32)
-        v = raw[:, 0] | (raw[:, 1] << 8) | (raw[:, 2] << 16)
-        v = np.where(v & 0x800000, v - (1 << 24), v)
-        empty = np.zeros(0, dtype=np.int32)
-        if kind == T_STEREO:
-            a, b = v[0::2], v[1::2]
-        elif kind == T_MONO_A:
-            a, b = v, empty
-        else:
-            a, b = empty, v
-        return cls(seq, kind, a, b, bool(fl & 1), bool(fl & 2), bool(fl & 4), bool(fl & 8),
-                   bool(fl & 0x10), (fl >> 5) & 3)
+                f"drop {self.status_drops} ovf {self.fifo_ovf} "
+                f"cmd {self.cmd_ok}/{self.cmd_bad} frames {self.frames_p1}/{self.frames_p2} "
+                f"out {self.out_count}" + (" (requested)" if self.requested else ""))
 
 
 @dataclass
@@ -300,51 +270,9 @@ class Parser:
                 i += 1
                 self.skipped += 1
                 continue
-            payload = body[3:]
-            out.append(Status.parse(seq, payload) if kind == T_STATUS
-                       else Audio.parse(kind, seq, payload))
+            out.append(Status.parse(seq, body[3:]))
             self.synced = True
             self.n_packets += 1
             i = end
         del b[:i]
         return out
-
-
-@dataclass
-class AudioTrack:
-    """Joins audio packets into runs of consecutive, unmuted samples (of one packet kind
-    and one selected input)."""
-    last_seq: int | None = None
-    lost_packets: int = 0
-    muted_packets: int = 0
-    packets: int = 0
-    runs: list = field(default_factory=list)     # list of [a_list, b_list, kind, input]
-    _cur: list | None = None
-
-    def add(self, p: Audio) -> None:
-        self.packets += 1
-        if self.last_seq is not None:
-            gap = (p.seq - self.last_seq - 1) & 0xFF
-            if gap:
-                self.lost_packets += gap
-                self._cur = None
-        self.last_seq = p.seq
-        if p.muted or not (p.rx_locked and p.track_locked):
-            self.muted_packets += 1
-            self._cur = None
-            return
-        if self._cur is None or self._cur[2] != p.kind or self._cur[3] != p.input_sel:
-            self._cur = [[], [], p.kind, p.input_sel]
-            self.runs.append(self._cur)
-        self._cur[0].append(p.a)
-        self._cur[1].append(p.b)
-
-    def longest(self, kind: int | None = None,
-                input_sel: int | None = None) -> tuple[np.ndarray, np.ndarray]:
-        """(a, b) of the longest run (of packets of `kind` and with `input_sel`, if given)."""
-        runs = [r for r in self.runs if (kind is None or r[2] == kind)
-                and (input_sel is None or r[3] == input_sel)]
-        if not runs:
-            return np.zeros(0), np.zeros(0)
-        r = max(runs, key=lambda r: len(r[0]))
-        return np.concatenate(r[0]), np.concatenate(r[1])

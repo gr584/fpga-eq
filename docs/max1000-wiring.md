@@ -108,8 +108,8 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
   - **Optical from the Juli@:** Juli@ optical out → input 1 (48 kHz while it also
     records).
   - **Optical loopback:** U202 → U201, input 1, no PC audio needed.
-  - **Test generator:** input 3; the signals are checked over the UART stream and,
-    through J304, by the Juli@ recording.
+  - **Test generator:** input 3; the signals are checked on the Juli@ recording through
+    J304 (`selftest.py`; since 2026-12-04 the UART carries only commands and status).
 - **Juli@ clock (untested):** the MAX1000 sends 48 kHz from its own crystal (the 12 MHz
   through the PLL, 48.0018 kHz now). On its internal clock the Juli@ records that
   asynchronous stream with no resampler: it probably drops or repeats samples (about
@@ -132,7 +132,8 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
   "File descriptor in bad state"). On `IEC958 In` it reads 48 kHz and records cleanly.
   Set `IEC958 In` only for the recording and set 48000 again afterwards.
 - The MAX1000's USB goes to the Windows PC for JTAG programming and the UART
-  (commands, status and audio stream). The two PCs talk over the LAN (ssh).
+  (commands and status records). The two PCs talk over the LAN (ssh); `selftest.py`
+  streams the Juli@ recording from the test bed over it.
 - **Grounds:** the MAX1000's ground is tied to the Windows PC through USB. The Juli@
   sits in the other PC (the test bed). The optical links carry no ground; on the coax
   board T301 and T302 (2000 Vrms isolation) keep both coax grounds off the board, so our
@@ -201,16 +202,17 @@ One build (`max1000_top`, [eq_max1000.qsf](../max1000/quartus/eq_max1000.qsf)):
 | `spdif_out1` | PIN_M2, Pmod J6-3 (PIO_03) | out | 3.3-V LVTTL | 8 mA, fast output register | W201 position 3 → J201-3 → R201 220 Ω → U202 PLT133/T10W Vin (optical board, default), or J301-3 → R301 → C301 → R302 ‖ T301 (coax board) |
 | `spdif_out2` | PIN_K2, Pmod J6-9 (PIO_07) | out | 3.3-V LVTTL | 8 mA, fast output register | W301 position 3 → J301-3 → R301 220 Ω → C301 100 nF → R302 110 Ω ‖ T301 → J302 → J304 (coax board, default), or J201-3 → R201 → U202 (optical board) |
 | `led[0..7]` | A8, A9, A11, A10, B10, C9, C10, D8 | out | 3.3-V LVTTL | 8 mA | on-board LED1..8, status (README; LED1 = receiver locked, as in the old self-test image) |
-| `ctl_txd` (planned) | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL, lowest drive (**unverified**: test fit pending) | – | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) ([section 11](#11-planned-control-module-xiao-esp32c6)) |
-| `ctl_rxd` (planned) | PIN_K11, MKR J2-4 (D9) | in | 3.3-V LVTTL, weak pull-up | – | W401 ← R401 1 kΩ ← U401 XIAO D4 (GPIO22, UART1 TX) |
+| `ctl_txd` | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL | 4 mA, fast output register | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) (cable and XIAO planned; [section 11](#11-planned-control-module-xiao-esp32c6)); the same bytes as `uart_txd` |
+| `ctl_rxd` | PIN_K11, MKR J2-4 (D9) | in | 3.3 V Schmitt Trigger, weak pull-up | – | W401 ← R401 1 kΩ ← U401 XIAO D4 (GPIO22, UART1 TX) (planned) |
 | GND | J6-5 (row 1), J6-11 (row 2); J2-11 | – | – | – | one board per row; X101 and U401 (planned) |
 | 3.3 V | J6-6 (row 1), J6-12 (row 2); J2-12 | – | – | – | one board per row; X101 (planned) |
 
 Both outputs always carry the same stream. Reserved, no port yet: MKR J1-12 (D3,
-PIN_H4, CLK1p) for X101, and J2-3 / J2-4 for the control port (`ctl_txd`, `ctl_rxd`,
-rows marked planned above). All other pins are tri-stated inputs
+PIN_H4, CLK1p) for X101. J2-3 / J2-4 carry the control port (`ctl_txd`, `ctl_rxd`) since
+2026-12-04, with nothing wired to them yet: `ctl_txd` idles high, `ctl_rxd` sits on its
+pull-up. All other pins are tri-stated inputs
 (`RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED"`): J6-2, J6-4, J6-8, J6-10
-and every MKR pin. Inputs not selected stay inputs, so a board on an unselected row may
+and every other MKR pin. Inputs not selected stay inputs, so a board on an unselected row may
 drive its input pin harmlessly. The weak pull-ups on `spdif_in1` and `spdif_in2` keep an
 input with no cable from floating; they are tens of kilohms (**unverified**) against
 the boards' 47 Ω drive, so they change neither the signal nor the
@@ -270,8 +272,8 @@ J2:
 |---|---|---|---|---|
 | J2-1 | D6 | PIN_L12 | – | unused |
 | J2-2 | D7 | PIN_J12 | – | unused |
-| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (planned) | control UART, FPGA → XIAO ([section 11](#11-planned-control-module-xiao-esp32c6)) |
-| J2-4 | D9 | PIN_K11 | `ctl_rxd` ← U401 (planned) | control UART, XIAO → FPGA |
+| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (U401 planned) | control UART, FPGA → XIAO ([section 11](#11-planned-control-module-xiao-esp32c6)) |
+| J2-4 | D9 | PIN_K11 | `ctl_rxd` ← U401 (U401 planned) | control UART, XIAO → FPGA |
 | J2-5 | D10 | PIN_K12 | – | unused |
 | J2-6 | D11 | PIN_J10 | **do not connect** | 4.7 kΩ link to PIN_B11 (R25) |
 | J2-7 | D12 | PIN_H10 | **do not connect** | 4.7 kΩ link to PIN_G13 (R24) |
@@ -1612,10 +1614,11 @@ but does not show the value at the J6 pin itself.
    ([strain relief](#the-cables-w201-and-w301)). Plug in USB. Measure 3.3 V at
    U201 Vcc (after L201) and at U202 Vcc; LED status as in the
    [README](../max1000/README.md#test-generator-and-uart-link).
-9. Run `uv run python max1000/host/selftest.py` (it selects input 3 first; see
-   [max1000/README.md](../max1000/README.md#test-generator-and-uart-link)). All checks
-   must pass with the carrier and the optical board in place. U202 carries the
-   system's 48 kHz output.
+9. Run `uv run python max1000/host/selftest.py --no-audio` (it selects input 3 first;
+   see [max1000/README.md](../max1000/README.md#test-generator-and-uart-link)). All
+   checks must pass with the carrier and the optical board in place. U202 carries the
+   system's 48 kHz output. (The audio checks need the coax board's output on the Juli@,
+   step 13; without `--no-audio` `selftest.py` records it there.)
 10. Scope **U202 Vin** (after R201), ground spring on J201-5 or C202, and **J6-3** (its
     underside joint, with the probing sub-procedure at the top of this section): expect about 3.3 V peak at Vin (our model, 100 mm twisted pair;
     ≤ 3.7 V at 150 mm; [Signal integrity and crosstalk](#signal-integrity-and-crosstalk)).
@@ -1757,10 +1760,12 @@ antenna are placed roughly from the same drawing.
 - **Why not the XIAO's D6/D7 (labelled TX/RX):** they are the ESP32-C6's UART0, which
   carries the boot ROM's log after every reset (**unverified**; see
   [control-design.md](control-design.md#2-the-xiao-esp32c6)). UART1 is routed to D4/D5.
-- **FPGA pin settings:** `ctl_rxd` with the weak pull-up, so the line idles high while
-  U401 is missing, unpowered or resetting (the parser also needs the `5A` header and the
-  checksum, so noise is rejected and counted). `ctl_txd` 3.3-V LVTTL at the lowest drive
-  Quartus offers: the UART needs no fast edges.
+- **FPGA pin settings (in the build since 2026-12-04):** `ctl_rxd` 3.3 V Schmitt
+  Trigger (hysteresis on a cable input, as the J6 inputs) with the weak pull-up, so the
+  line idles high while U401 is missing, unpowered or resetting (the parser also needs
+  the `5A` header and the checksum, so noise is rejected and counted). `ctl_txd` 3.3-V
+  LVTTL at 4 mA, from a register in the I/O cell: the UART needs no fast edges. Both at
+  1 Mbaud, the same rate as the USB port (one transmitter drives both TX pins).
 - **R401 / R402** (our estimate): with one board powered and the other not, the powered
   side's output feeds the other side's input clamp; 1 kΩ limits that to about
   (3.3 − 0.6) V / 1 kΩ ≈ 3 mA. They also limit a fight if a pin is ever misassigned, and

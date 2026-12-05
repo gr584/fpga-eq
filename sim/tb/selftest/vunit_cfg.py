@@ -1,23 +1,26 @@
 """VUnit configuration for tb_selftest (MAX1000 board core: input selector, test
-generator, receiver + ASRC, UART link).
+generator, receiver + ASRC, both UART command ports, status records).
 
 The board RTL lives in max1000/rtl/ (board-specific), so it is added here; the parts it
 depends on (common, spdif, asrc, track, system, testgen) are added too when EQ_PARTS
 left them out. The post_check decodes uart.txt with the host's own parser
-(max1000/host/selftest_proto.py) and checks:
+(max1000/host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, one
+line per output sample, written by the testbench from inside the core), and checks:
 
-  * every byte belongs to a packet with a good CRC (the stream starts at reset), no
-    audio sequence gaps, no FIFO drops/overflows, at least two status records, status
-    format version 2;
+  * every byte belongs to a status record with a good CRC (the stream starts at reset),
+    no record drops or FIFO overflows, at least two records, format version 3;
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
     received channel-status fs code = the source's, no parity/coding errors, tracker
-    period within 100 ppm of the NCO's exact period, command counters, selected input;
-  * audio: the longest unmuted stereo run (and the mono-A run in `commands`) is the
-    source sine: frequency = 48000 * k * ui_inc / 2^40 (+/-50 ppm), level within
-    0.2 dB, sine-fit residual below -80 dBFS;
+    period within 100 ppm of the NCO's exact period, command and per-port frame
+    counters, selected input;
+  * audio: the longest unmuted stereo run is the source sine: frequency = 48000 * k *
+    ui_inc / 2^40 (+/-50 ppm), level within 0.2 dB, sine-fit residual below -80 dBFS;
   * `inputs`: status records per input window, activity bits, unlocks, each input's tone;
   * `generator`: commanded sine (frequency, level), routing, silence, sweep-start flags
-    and the sweep counter, white noise level, final generator settings.
+    and the sweep counter, white noise level, final generator settings;
+  * `ports`: commands from both ports (simultaneous, interleaved, a bad checksum on
+    port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
+    after the command, and no other record flagged).
 """
 
 import sys
@@ -49,20 +52,54 @@ def _nco_inc(fs: int, ppm: int) -> int:
     return ((128 * fs * (1_000_000 + ppm)) << 32) // (CLK_HZ * 1_000_000)
 
 
+class Out:
+    """The core's output samples from audio.txt: "A B flags" per output (output n since
+    reset = line n); flags b0 muted, b1 rx locked, b2 tracker locked, b3 source on, b4
+    sweep started since the previous output, b6..5 selected input."""
+
+    def __init__(self, path: Path):
+        d = np.loadtxt(path, dtype=np.int64, ndmin=2) if path.stat().st_size else \
+            np.zeros((0, 3), dtype=np.int64)
+        self.a, self.b, fl = d[:, 0], d[:, 1], d[:, 2]
+        self.muted = (fl & 1) != 0
+        self.locked = ((fl & 2) != 0) & ((fl & 4) != 0)
+        self.sweep = (fl & 16) != 0
+        self.sel = (fl >> 5) & 3
+        self.good = ~self.muted & self.locked        # unmuted and both locked
+
+    def runs(self, sel: int | None = None) -> list[tuple[int, int]]:
+        """(start, end) of the runs of good outputs (with input `sel`, if given)."""
+        m = self.good if sel is None else self.good & (self.sel == sel)
+        e = np.diff(np.concatenate([[0], m.astype(np.int8), [0]]))
+        return list(zip(np.nonzero(e == 1)[0], np.nonzero(e == -1)[0]))
+
+    def longest(self, sel: int | None = None) -> tuple[np.ndarray, np.ndarray]:
+        r = self.runs(sel)
+        if not r:
+            return np.zeros(0), np.zeros(0)
+        i0, i1 = max(r, key=lambda x: x[1] - x[0])
+        return self.a[i0:i1], self.b[i0:i1]
+
+    def summary(self) -> str:
+        r = [(int(self.sel[i0]), int(i1 - i0)) for i0, i1 in self.runs()]
+        return (f"audio: {len(self.a)} outputs, {int(np.count_nonzero(~self.good))} muted or "
+                f"unlocked, good runs (input, length) {r}")
+
+
 def _load(root: Path, output_path: str):
     pr = _proto(root)
     data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
     p = pr.Parser()
-    pk = p.feed(data)
-    st = [x for x in pk if isinstance(x, pr.Status)]
-    au = [x for x in pk if isinstance(x, pr.Audio)]
-    print(f"{len(data)} bytes, {len(pk)} packets ({len(st)} status, {len(au)} audio), "
-          f"crc errors {p.crc_errors}, bytes skipped {p.skipped}, left over {len(p.buf)}")
-    ok = (p.crc_errors == 0 and p.skipped == 0 and len(p.buf) < 110 and len(st) >= 2
-          and all(s.version == 2 and s.clk_hz == CLK_HZ for s in st))
+    st = p.feed(data)
+    print(f"{len(data)} bytes, {len(st)} status records, crc errors {p.crc_errors}, "
+          f"bytes skipped {p.skipped}, left over {len(p.buf)}")
+    ok = (p.crc_errors == 0 and p.skipped == 0 and len(p.buf) < 64 and len(st) >= 2
+          and all(s.version == 3 and s.clk_hz == CLK_HZ for s in st))
     for s in st:
         print("  " + s.line())
-    return pr, st, au, ok
+    out = Out(Path(output_path) / "audio.txt")
+    print(out.summary())
+    return pr, st, out, ok
 
 
 def _tone_ok(pr, x: np.ndarray, cyc: float, ch: str, gain_db: float = 0.0,
@@ -92,16 +129,15 @@ def _report(checks: dict) -> bool:
     return ok
 
 
-def _check(root: Path, test: str, code: int, n_cmd_ok: int, n_cmd_bad: int):
+def _no_drops(s) -> bool:
+    return s.status_drops == 0 and s.fifo_ovf == 0
+
+
+def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int):
+    """'default' and 'commands': the final status and the dual sine."""
     def post(output_path: str) -> bool:
         from model import testgen_tables as tt  # noqa: PLC0415
-        pr, st, au, ok = _load(root, output_path)
-        tr = pr.AudioTrack()
-        for a in au:
-            tr.add(a)
-        print(f"audio: {tr.packets} packets, lost {tr.lost_packets}, muted {tr.muted_packets}, "
-              f"runs {[(r[2], r[3], 16 * len(r[0])) for r in tr.runs]}")
-        ok &= tr.lost_packets == 0
+        pr, st, out, ok = _load(root, output_path)
         s = st[-1]
         exp_per = s.expected_period()
         per_ppm = (s.period / 65536.0 / exp_per - 1) * 1e6
@@ -112,42 +148,41 @@ def _check(root: Path, test: str, code: int, n_cmd_ok: int, n_cmd_bad: int):
             "source rate": s.src_rate == code, "rx rate": s.rx_rate == code,
             "cs fs code": s.cs_fs_code == pr.CS_FS[fs],
             "no parity/coding errors": s.parity_err == 0 and s.frame_err == 0,
-            "no drops/overflow": s.audio_drops == 0 and s.status_drops == 0 and s.fifo_ovf == 0,
+            "no drops/overflow": _no_drops(s),
             "period within 100 ppm": abs(per_ppm) <= 100,
             f"commands {n_cmd_ok} ok / {n_cmd_bad} bad": s.cmd_ok == n_cmd_ok and s.cmd_bad == n_cmd_bad,
+            f"frames {n_frames} on port 1, 0 on port 2": s.frames_p1 == n_frames and s.frames_p2 == 0,
+            "no record flagged as requested": not any(x.requested for x in st),
             "input 3, no activity on J6-1/J6-7": s.input_sel == 3 and not s.act1 and not s.act2,
             "generator: dual sine, 0 dB, both channels": s.wave == 0 and s.atten == 0
             and s.route_a and s.route_b,
             "generator k_a/k_b = the rate's": s.k_a == d["k_a"] and s.k_b == d["k_b"],
         })
         print(f"  period {s.period / 65536:.4f} clocks, NCO {exp_per:.4f} ({per_ppm:+.1f} ppm)")
-        a, b = tr.longest(pr.T_STEREO)
+        a, b = out.longest()
         ok &= _tone_ok(pr, a, s.tone_cycles_per_output(s.k_a), "stereo A")
         ok &= _tone_ok(pr, b, s.tone_cycles_per_output(s.k_b), "stereo B")
-        if test == "commands":
-            am, _ = tr.longest(pr.T_MONO_A)
-            ok &= len(am) > 0 and _tone_ok(pr, am, s.tone_cycles_per_output(s.k_a), "mono A")
         return bool(ok)
     return post
 
 
 def _check_robust(root: Path):
-    """'robust': glitches concealed (coding errors, no unlock, no muted packet);
+    """'robust': glitches concealed (coding errors, no unlock, no muted output);
     non-audio channel status mutes (rx and tracker stay locked), PCM again unmutes."""
     def post(output_path: str) -> bool:
-        pr, st, au, ok = _load(root, output_path)
+        pr, st, out, ok = _load(root, output_path)
         ok &= len(st) >= 4
-        # audio packets in order: unmuted (glitches included), then one muted stretch
+        # outputs in order: unmuted (glitches included), then one muted stretch
         # (non-audio), then unmuted again
-        flags = "".join("m" if (a.muted or not (a.rx_locked and a.track_locked)) else "u"
-                        for a in au)
-        first_u = flags.find("u")
+        g = out.good
+        first_u = int(np.argmax(g)) if g.any() else -1
         runs = []
-        for c in flags[first_u:]:
+        for c in g[first_u:] if first_u >= 0 else []:
+            c = "u" if c else "m"
             if not runs or runs[-1][0] != c:
                 runs.append([c, 0])
             runs[-1][1] += 1
-        print(f"audio packets after the first unmuted one: {[(c, n) for c, n in runs]}")
+        print(f"outputs after the first unmuted one: {[(c, n) for c, n in runs]}")
         ok &= first_u >= 0 and [c for c, _ in runs] == ["u", "m", "u"]
         na = [s for s in st if s.muted and (s.cs >> 1) & 1]
         print(f"status records muted with CS bit 1 set: {len(na)}, of them with rx and "
@@ -168,7 +203,7 @@ def _check_robust(root: Path):
 def _check_inputs(root: Path, g: dict):
     """'inputs': input 1 (J6-1) from reset, 'I' 2, 'I' 3, button back to input 1."""
     def post(output_path: str) -> bool:
-        pr, st, au, ok = _load(root, output_path)
+        pr, st, out, ok = _load(root, output_path)
         ms = lambda s: s.out_count / FS_OUT * 1e3   # noqa: E731  (time since reset, ms)
         t2, t3, tb = g["G_SW2_US"] / 1e3, g["G_SW3_US"] / 1e3, g["G_BTN_US"] / 1e3
 
@@ -189,26 +224,28 @@ def _check_inputs(root: Path, g: dict):
             "activity on J6-1 and J6-7": s.act1 and s.act2,
             "rx unlocks >= 2": s.rx_unlocks >= 2,
             "commands 2 ok / 0 bad": s.cmd_ok == 2 and s.cmd_bad == 0,
-            "no parity errors, no drops": s.parity_err == 0 and s.audio_drops == 0
-            and s.status_drops == 0 and s.fifo_ovf == 0,
+            "no parity errors, no drops": s.parity_err == 0 and _no_drops(s),
         })
-        tr = pr.AudioTrack()
-        for a in au:
-            tr.add(a)
-        print(f"audio: {tr.packets} packets, lost {tr.lost_packets}, muted {tr.muted_packets}, "
-              f"runs {[(r[2], r[3], 16 * len(r[0])) for r in tr.runs]}")
-        ok &= tr.lost_packets == 0
         gen = [x for x in st if x.input_sel == 3 and x.rx_locked][-1:]
         for n, cyc_a, cyc_b in (
                 (1, *[g["G_IN1_K"] * _nco_inc(RATE_FS[g["G_IN1_CODE"]], g["G_IN1_PPM"]) / 2 ** 40] * 2),
                 (2, *[g["G_IN2_K"] * _nco_inc(RATE_FS[g["G_IN2_CODE"]], g["G_IN2_PPM"]) / 2 ** 40] * 2),
                 (3, gen[0].tone_cycles_per_output(gen[0].k_a) if gen else 0.0,
                  gen[0].tone_cycles_per_output(gen[0].k_b) if gen else 0.0)):
-            a, b = tr.longest(pr.T_STEREO, input_sel=n)
+            a, b = out.longest(sel=n)
             ok &= _tone_ok(pr, a, cyc_a, f"input {n} A")
             ok &= _tone_ok(pr, b, cyc_b, f"input {n} B")
         return bool(ok)
     return post
+
+
+def _idx(us: float) -> int:
+    """Output sample index at `us` microseconds after reset."""
+    return int(us * 1e-6 * FS_OUT)
+
+
+def _window(t_cmd: float, t_next: float) -> slice:
+    return slice(_idx(t_cmd + DELAY_US), _idx(t_next))
 
 
 def _check_generator(root: Path, g: dict):
@@ -217,30 +254,17 @@ def _check_generator(root: Path, g: dict):
     command shows at the output after about 0.4 ms and the ASRC's transient, its FIR
     length, lasts until about 1.9 ms after the command at 44.1 kHz.)"""
     def post(output_path: str) -> bool:
-        pr, st, au, ok = _load(root, output_path)
-        seqs = [a.seq for a in au]
-        gaps = sum(((b - a - 1) & 0xFF) for a, b in zip(seqs, seqs[1:]))
-        ok &= gaps == 0 and all(a.kind == pr.T_STEREO for a in au)
-        # audio packet i (in order) holds outputs 16 i .. 16 i + 15
-        a_all = np.concatenate([a.a for a in au]).astype(float)
-        b_all = np.concatenate([a.b for a in au]).astype(float)
-        mut = np.repeat([a.muted or not (a.rx_locked and a.track_locked) for a in au], 16)
-
-        def idx(us):
-            return int(us * 1e-6 * FS_OUT)
-
-        def window(t_cmd, t_next):
-            i0, i1 = idx(t_cmd + DELAY_US), idx(t_next)
-            return slice(i0, i1)
-
+        pr, st, out, ok = _load(root, output_path)
+        a_all, b_all = out.a.astype(float), out.b.astype(float)
+        mut = ~out.good
         s = st[-1]
         cyc = s.inc_cycles_per_output(g["G_F_INC"])
         att = -6.0      # 'L' 6: -6 dB re SINE_AMP = -7 dBFS (white noise: -10.8 - 6 dBFS)
-        w_sine = window(g["G_T_SINE_US"], g["G_T_SIL_US"])        # A: sine until K 3 / W 5
-        w_sine_b = window(g["G_T_SINE_US"], g["G_T_K1_US"])       # B: until K 1
-        w_k1 = window(g["G_T_K1_US"], g["G_T_SIL_US"])
-        w_sil = window(g["G_T_SIL_US"], g["G_T_SWP_US"])
-        w_wht = window(g["G_T_WHT_US"], g["G_RUN_US"] - 300)
+        w_sine = _window(g["G_T_SINE_US"], g["G_T_SIL_US"])       # A: sine until K 3 / W 5
+        w_sine_b = _window(g["G_T_SINE_US"], g["G_T_K1_US"])      # B: until K 1
+        w_k1 = _window(g["G_T_K1_US"], g["G_T_SIL_US"])
+        w_sil = _window(g["G_T_SIL_US"], g["G_T_SWP_US"])
+        w_wht = _window(g["G_T_WHT_US"], g["G_RUN_US"] - 300)
         print(f"windows (outputs): sine A {w_sine}, sine B {w_sine_b}, K 1 {w_k1}, "
               f"silence {w_sil}, white {w_wht}")
         ok &= not mut[w_sine].any() and not mut[w_sil].any() and not mut[w_wht].any()
@@ -248,14 +272,14 @@ def _check_generator(root: Path, g: dict):
         ok &= _tone_ok(pr, b_all[w_sine_b], cyc, "sine B", att, settle=0, min_n=40)
         same = np.array_equal(a_all[w_sine_b], b_all[w_sine_b])
         # sweep: flags between the sweep command and the white-noise command
-        p0, p1 = idx(g["G_T_SWP_US"]) // 16, idx(g["G_T_WHT_US"]) // 16
-        starts = [16 * i for i in range(p0, min(p1, len(au))) if au[i].sweep_start]
+        i0, i1 = _idx(g["G_T_SWP_US"]), _idx(g["G_T_WHT_US"])
+        starts = [int(i) for i in np.nonzero(out.sweep[i0:i1])[0] + i0]
         n_frames = -(-((g["G_SW_HI"] - g["G_SW_LO"]) << 24) // (2 ** 24 - 1))
         spacing = n_frames * 2.0 ** 28 / s.ui_inc
         dist = list(np.diff(starts))
-        before = [x for x in st if x.out_count <= idx(g["G_T_SWP_US"])]
+        before = [x for x in st if x.out_count <= i0]
         n0 = before[-1].sw_count if before else 0
-        n_all = sum(1 for a in au if a.sweep_start)
+        n_all = int(np.count_nonzero(out.sweep))
         ok &= _report({
             "sine: B = A exactly while both on": same,
             "K 1: every B sample 0": len(b_all[w_k1]) > 20 and not np.any(b_all[w_k1]),
@@ -283,6 +307,42 @@ def _check_generator(root: Path, g: dict):
     return post
 
 
+def _check_ports(root: Path, g: dict):
+    """'ports': every command from both ports applied, per-port counters, 'T' records."""
+    def post(output_path: str) -> bool:
+        pr, st, out, ok = _load(root, output_path)
+        s = st[-1]
+        ms = lambda x: x.out_count / FS_OUT * 1e3   # noqa: E731
+        req = [x for x in st if x.requested]
+        t4, t5 = g["G_P_T4_US"] / 1e3, g["G_P_T5_US"] / 1e3
+        print("requested records at " + ", ".join(f"{ms(x):.3f} ms" for x in req)
+              + f" ('T' sent at {t4} and {t5} ms, 0.07 ms per frame)")
+        ok &= _report({
+            # port 1: I 3, L 6, W 1, N 0, T; port 2: K 1, F, (bad checksum), T
+            "commands 8 ok / 1 bad (checksum on port 2)": s.cmd_ok == 8 and s.cmd_bad == 1,
+            "frames 5 on port 1, 3 on port 2": s.frames_p1 == 5 and s.frames_p2 == 3,
+            "generator: sine, L 6, channel A only, F as sent": s.wave == pr.WAVE_SINE
+            and s.atten == 6 and s.route_a and not s.route_b and s.f_inc == g["G_F_INC"],
+            "final: input 3, locked, unmuted, not non-audio": s.input_sel == 3
+            and s.rx_locked and s.track_locked and not s.muted and not (s.cs >> 1) & 1,
+            "no drops/overflow": _no_drops(s),
+            "two records flagged as requested": len(req) == 2,
+            # the frame ends 0.07 ms after its start; out_count is whole outputs (0.02 ms)
+            "each within 0.2 ms of its 'T' frame's end": len(req) == 2
+            and all(t + 0.04 <= ms(x) <= t + 0.27 for x, t in zip(req, (t4, t5))),
+        })
+        cyc = s.inc_cycles_per_output(g["G_F_INC"])
+        w_a = _window(g["G_P_T2_US"], g["G_RUN_US"])
+        w_b = _window(g["G_P_T1_US"], g["G_RUN_US"])
+        ok &= not (~out.good[w_b]).any()
+        ok &= _tone_ok(pr, out.a[w_a], cyc, "port 2 'F' on A", -6.0, settle=0)
+        zb = len(out.b[w_b]) > 100 and not np.any(out.b[w_b])
+        print(f"  {'ok' if zb else 'FAILED'}: B all 0 after port 2's 'K' 1 "
+              f"({len(out.b[w_b])} samples)")
+        return bool(ok and zb)
+    return post
+
+
 def configure(vu, lib, root):
     root = Path(root)
     # dependencies (when EQ_PARTS left them out) and the board-specific RTL
@@ -298,11 +358,12 @@ def configure(vu, lib, root):
     tb.test("default").add_config(
         name="44100Hz_+150ppm",
         generics=dict(G_FS_CODE=2, G_PPM=150, G_RUN_US=11000),
-        post_check=_check(root, "default", 2, 1, 0))
+        post_check=_check(root, 2, 1, 0, 1))
     tb.test("commands").add_config(
-        name="44100Hz_to_96000Hz_mono",
-        generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_MONO_US=8000, G_RUN_US=12000),
-        post_check=_check(root, "commands", 5, 3, 7))   # bad: checksum, Q, L, W, I 0, I 4, R 6
+        name="44100Hz_to_96000Hz",
+        generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),
+        # ok: I, R; bad: checksum, Q, L, W, I 0, I 4, R 6, M; frames: all but the checksum
+        post_check=_check(root, 5, 2, 8, 9))
     tb.test("robust").add_config(
         name="48000Hz_+100ppm_glitch_nonaudio",
         generics=dict(G_FS_CODE=3, G_PPM=100, G_GL_US=6000, G_NA_ON_US=8000,
@@ -321,3 +382,8 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
+    g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
+               G_P_T4_US=9100, G_P_T5_US=11500, G_RUN_US=14000, G_F_INC=194783098)
+    tb.test("ports").add_config(
+        name="44100Hz_both_ports", generics=g_p,
+        post_check=_check_ports(root, g_p))
