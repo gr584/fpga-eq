@@ -1,10 +1,19 @@
 """VUnit configurations for the end-to-end system testbench tb_eq_system.
 
 S/PDIF source (testbench spdif_tx, own clock) -> eq_rx_asrc (98.304 MHz) -> logged
-output stream and spdif_o. The post_check analyses the logs (out.txt, spdif_o.txt):
+output stream and spdif_o. The EQ in eq_rx_asrc runs with its start contents (identity,
+unity gain) except in the `eq` configuration, which loads one stage (a -6 dB peak at
+1 kHz, Q 0.7) and a gain of 0.5 into both channels: there the expected level is the
+quantized filter's response at the tone frequency (from model/eq_iir.py) instead of the
+source's, and the analysis starts EQ_SETTLE outputs after the unmute: the unmute is a
+hard step (the source's sine starts mid-wave), and the filter rings on it for a few
+dozen outputs, as any filter would. The post_check analyses the logs (out.txt,
+spdif_o.txt):
 
-  * muting: every output produced while muted is zero; output is muted before the
-    first lock and after the line dies (unplug) or the rate changes;
+  * muting: every output produced while muted is zero (muted at this output and the
+    previous one: the EQ outputs a sample 397 clocks after the ASRC computed it, so a
+    mute that starts in between is logged with the last unmuted sample); output is
+    muted before the first lock and after the line dies (unplug) or the rate changes;
   * after lock (+ SETTLE outputs): THD+N <= -90 dB per channel over 1024 outputs
     (384 after a replug / rate change), measured as the band-limited (20 Hz..20 kHz)
     residual of a sine fit (model.analysis.thdn_fit_db: nothing near the tone is
@@ -26,6 +35,7 @@ from pathlib import Path
 import numpy as np
 
 from model import analysis as an
+from model import eq_iir
 from model import spdif
 
 FS_OUT = 48000.0                     # clk / 2048 with clk = 98.304 MHz exactly
@@ -53,8 +63,23 @@ def _load(out: Path):
                 trk=d[:, 5], phase=d[:, 6], nonaudio=d[:, 7])
 
 
-def _check_tone(y: np.ndarray, ch: str, f_exp: float, n_click: int) -> bool:
-    """Tone checks on one channel; y = unmuted outputs from the first one after lock."""
+# The `eq` configuration: stage 0 of both channels and the gain word.
+EQ_STAGE = eq_iir.stage_words(eq_iir.peak(1000.0, 0.7, -6.0))
+EQ_GAIN = eq_iir.gain_word(0.5)
+EQ_SETTLE = 200      # outputs skipped after the unmute (pole radius 0.876: 0.876^200 ~ 3e-12)
+
+
+def _eq_gain(f: float) -> float:
+    """Linear gain of the `eq` configuration's EQ at f (quantized words, exact)."""
+    from scipy.signal import freqz
+    bq = eq_iir.words_biquad(EQ_STAGE)
+    _, h = freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)
+    return float(abs(h[0])) * EQ_GAIN / eq_iir.UNITY_GAIN
+
+
+def _check_tone(y: np.ndarray, ch: str, f_exp: float, n_click: int, g: float = 1.0) -> bool:
+    """Tone checks on one channel; y = unmuted outputs from the first one after lock;
+    g = the EQ's linear gain at f_exp (the expected level is the source's times g)."""
     ok = True
     seg = y[SETTLE:SETTLE + N_ANALYSE].astype(float)
     if len(seg) < N_SHORT:
@@ -65,12 +90,12 @@ def _check_tone(y: np.ndarray, ch: str, f_exp: float, n_click: int) -> bool:
     thdn = an.thdn_fit_db(seg, FS_OUT, f0=f_exp)
     r = an.analyze_tone(seg, FS_OUT) if len(seg) >= N_ANALYSE else None
     f, amp, _, dc, _ = an.sine_fit(seg, FS_OUT, f0=f_exp)
-    gain_db = 20 * np.log10(amp / AMP)
+    gain_db = 20 * np.log10(amp / (AMP * g))
     ferr_ppm = (f / f_exp - 1) * 1e6
     # clicks: from the 2nd unmuted output on (the first one steps up from the mute)
     yc = y[1:n_click].astype(float)
     step = np.max(np.abs(np.diff(yc))) if len(yc) > 1 else 0.0
-    slope = AMP * 2 * np.pi * f_exp / FS_OUT
+    slope = AMP * g * 2 * np.pi * f_exp / FS_OUT
     # residual of a sine fit over everything after the first SETTLE outputs
     yr = y[SETTLE:n_click].astype(float)
     _, _, _, _, res_all = an.sine_fit(yr, FS_OUT, f0=f_exp)
@@ -78,7 +103,8 @@ def _check_tone(y: np.ndarray, ch: str, f_exp: float, n_click: int) -> bool:
     thd = (f"THD+N {thdn:.1f} dB over {len(seg)} outputs (limit {THDN_LIMIT})"
            + (f" [windowed {r.thdn_db:.1f} dB, SNR {r.snr_db:.1f} dB]" if r else ""))
     print(f"  {ch}: {thd}, "
-          f"freq {f:.4f} Hz (expected {f_exp:.4f}, {ferr_ppm:+.1f} ppm), gain {gain_db:+.4f} dB, "
+          f"freq {f:.4f} Hz (expected {f_exp:.4f}, {ferr_ppm:+.1f} ppm), gain {gain_db:+.4f} dB"
+          + (f" re the EQ's {20 * np.log10(g):+.3f} dB" if g != 1.0 else "") + ", "
           f"dc {dc:.1f}, max step {step:.0f} (sine max slope {slope:.0f}), "
           f"max fit residual {resid:.0f} LSB over {len(yr)} outputs")
     ok &= thdn <= THDN_LIMIT
@@ -156,7 +182,7 @@ def _check_spdif_out(out: Path, d: dict) -> bool:
     return ok
 
 
-def _check(test: str, ppm_last: float):
+def _check(test: str, ppm_last: float, eq: bool = False):
     def post(output_path: str) -> bool:
         out = Path(output_path)
         d = _load(out)
@@ -164,7 +190,11 @@ def _check(test: str, ppm_last: float):
         ok = True
         live = (d["rxl"] == 1) & (d["trk"] == 1) & (d["mute"] == 0)
         # 1) muted outputs are zero
-        m = (d["mute"] == 1) & (d["mute_prev"] == 1)
+        # mute at this output's clock and at the previous output: the output comes from
+        # the EQ, 397 clocks after the ASRC computed it, so a mute that starts in
+        # between is logged with a sample computed before it (one output of grace)
+        mp = np.concatenate([[1], d["mute"][:-1]])
+        m = (d["mute"] == 1) & (d["mute_prev"] == 1) & (mp == 1)
         bad = np.flatnonzero(m & ((d["a"] != 0) | (d["b"] != 0)))
         print(f"{n} outputs logged, {int(m.sum())} muted, {len(bad)} muted but non-zero")
         ok &= len(bad) == 0
@@ -210,9 +240,13 @@ def _check(test: str, ppm_last: float):
             print(f"unlocked or muted again after the lock at output {k0} "
                   f"(first at {k0 + int(np.argmin(live[tail]))})")
             ok = False
+        if eq:
+            k0 += EQ_SETTLE
+            print(f"EQ: analysis from output {k0}, {EQ_SETTLE} outputs after the unmute")
         print(f"analysed lock at output {k0}; {n - k0} outputs after it")
         for ch, key, f0 in (("A", "a", TONES[0]), ("B", "b", TONES[1])):
-            ok &= _check_tone(d[key][k0:], ch, f0 * (1 + ppm_last * 1e-6), n - k0)
+            f_exp = f0 * (1 + ppm_last * 1e-6)
+            ok &= _check_tone(d[key][k0:], ch, f_exp, n - k0, _eq_gain(f_exp) if eq else 1.0)
         ok &= _check_spdif_out(out, d)
         return bool(ok)
     return post
@@ -317,6 +351,12 @@ def configure(vu, lib, root):
         name="44100Hz_+200ppm_hw_gears",
         generics=dict(G_FS_HZ=44100, G_PPM=200, G_N_OUT=n_out, G_KP_LAST=13, G_DWELL_OFS=2),
         post_check=_check("tone", 200))
+    # The EQ in the path: one stage and the gain word loaded (see the module docstring).
+    tb.test("tone").add_config(
+        name="48000Hz_+200ppm_eq",
+        generics=dict(G_FS_HZ=48000, G_PPM=200, G_N_OUT=n_out + EQ_SETTLE, **FAST,
+                      **{f"G_EQ_W{k}": w for k, w in enumerate(EQ_STAGE)}, G_EQ_GAIN=EQ_GAIN),
+        post_check=_check("tone", 200, eq=True))
     tb.test("unplug").add_config(
         name="48000Hz_+100ppm",
         generics=dict(G_FS_HZ=48000, G_PPM=100, G_N_OUT=n_short, **FAST),

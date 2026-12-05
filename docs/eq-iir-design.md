@@ -1,11 +1,12 @@
 # IIR EQ — biquad engine
 
-Status 2026-12-05: **the core is built and verified in simulation**, not yet in the
-system. [rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) matches the Python model
-[model/eq_iir.py](../model/eq_iir.py) bit for bit (VUnit `tb_eq_iir`), and fits and
-meets timing on the 10M08 on its own. It is not wired into `eq_rx_asrc` yet, and no
-commands load coefficients (next steps, [below](#next-steps)). Where this page and the
-model differ, the model wins.
+Status 2026-12-05: **the core is built, verified in simulation and in the build.**
+[rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) matches the Python model
+[model/eq_iir.py](../model/eq_iir.py) bit for bit (VUnit `tb_eq_iir`). It sits in
+`eq_rx_asrc` between the ASRC and `spdif_tx`, and the MAX1000 build with it meets timing
+and passed the hardware self-test at every rate (with its start contents, i.e. passing
+the signal unchanged). No commands load coefficients yet (next steps,
+[below](#next-steps)). Where this page and the model differ, the model wins.
 
 ## What it does
 
@@ -133,10 +134,14 @@ Standalone fit on the 10M08 (Quartus Lite 25.1, I/O virtual, 98.3 MHz), 2026-12-
 | Multipliers | 8 nine-bit elements (4 × 18 × 18) |
 | Timing | setup +2.06 ns, hold +0.28 ns (slow 85 °C model) |
 
-The full build uses 7,320 of 8,064 LEs, leaving 744. With the core (about 350) and the
-command layer (planned; estimate 100–200), the build would be about 96–97 % full. The
-largest single item left in the core is the input path into the accumulator (64 LEs).
-Alternatives measured or estimated cost about the same.
+**In the MAX1000 build** (2026-12-05): 7,671 of 8,064 LEs (95 %; 7,320 before, so +351),
+`eq_iir` itself 391; 18 M9K (+3), 18 multiplier elements (+8); setup slack +0.788 ns
+(slow 85 °C; +0.714 ns before). Nothing writes the coefficient memory yet, so Quartus
+builds it as a ROM; with the command port writing it, the figures will move a little.
+That leaves **393 LEs** for the command layer (planned; estimate 100–200).
+
+The largest single item left in the core is the input path into the accumulator
+(64 LEs). Alternatives measured or estimated cost about the same.
 
 Measured and rejected:
 - a plain `opc * opn` with Quartus left to pipeline it (444 LEs, timing fails);
@@ -195,9 +200,14 @@ After the input stops, the output decays to exactly 0; no limit cycles were foun
 
 ## Next steps
 
-1. **Into the system:** `eq_iir` between the ASRC output and `spdif_tx` in
-   `eq_rx_asrc` (its output registers replace the hold registers). Then a full build to
-   see the real LE count and timing.
+1. **Into the system:** done 2026-12-05. `eq_iir` sits between the ASRC output and
+   `spdif_tx` in `eq_rx_asrc` (its output registers replaced the hold registers; its
+   control ports are `eq_rx_asrc`'s `eq_*` ports, which default to bank 0 and no
+   writes). `tb_eq_system`'s `48000Hz_+200ppm_eq` configuration loads a −6 dB peak at
+   1 kHz and a gain of 0.5 and checks the level at the tone against the quantized
+   filter (within 0.007 dB). The system output now comes 397 clocks later in each
+   period, and with real filters it decays to zero after a mute instead of stopping at
+   once; the unmute is a hard step, and the filters ring on it like any filter would.
 2. **Commands** on the existing USB UART ([control-design.md section 4](control-design.md#4-fpga-side)).
    The plan: write pointer and data words into the shadow bank, a checksummed commit
    that switches `bank` (with or without clear), and bypass. Status record format 4

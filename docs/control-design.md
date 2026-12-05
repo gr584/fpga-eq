@@ -198,9 +198,9 @@ USB port, equal rights, usable at the same time
   channel, one gain word per channel; 512 word addresses (`bank & ch & stage & k`). One
   `D` per word.
 
-**Room in the 10M08:** the build uses 7,320 of 8,064 LEs (91 %, README, Results). The
-IIR core needs about 350 net (standalone fit, 2026-12-05) and the command layer an
-estimated 100–200, which leaves the device about 96–97 % full. If that does not fit or
+**Room in the 10M08:** with the IIR core in the system the build uses 7,671 of 8,064 LEs
+(95 %, 2026-12-05, README, Results), leaving 393 for the command layer (estimate
+100–200). If that does not fit or
 meet timing: dropping the test generator from a product build frees about 1,100 LEs;
 otherwise the upgrade boards in CLAUDE.md.
 
@@ -334,9 +334,8 @@ console.
 
 1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
    of this document), and the commands above on the **existing** USB UART; tested
-   from Python. No XIAO needed. The core is built and verified in simulation
-   (2026-12-05, [eq-iir-design.md](eq-iir-design.md)); the system integration and the
-   commands are next.
+   from Python. No XIAO needed. The core is built, verified and in the build
+   (2026-12-05, [eq-iir-design.md](eq-iir-design.md)); the commands are next.
 2. **Second UART port** and arbiter; pins in the build; VUnit. Done 2026-12-04 (before
    step 1, together with removing the UART audio stream).
 3. **Filter design in the Python model**, golden vectors. The design and quantization

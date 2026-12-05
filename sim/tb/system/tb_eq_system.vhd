@@ -1,4 +1,8 @@
--- End-to-end test of eq_rx_asrc: S/PDIF in -> rx -> ASRC -> tx -> S/PDIF out.
+-- End-to-end test of eq_rx_asrc: S/PDIF in -> rx -> ASRC -> EQ -> tx -> S/PDIF out.
+--
+-- EQ: during reset the testbench writes G_EQ_W0..4 into stage 0 and G_EQ_GAIN into
+-- the gain word of both channels in bank 0 (defaults: identity, unity gain, i.e. the
+-- EQ's start contents, so the output equals the ASRC's); bank 0, no bypass, no clear.
 --
 -- A testbench spdif_tx on its own clock (128 * fs * (1 + ppm), ui_tick = '1') sends
 -- a -1 dBFS sine on each channel (A: 1000 Hz, B: 997 Hz, different phases; the
@@ -60,7 +64,14 @@ entity tb_eq_system is
     G_SEED      : positive := 7;
     -- asrc_track gear schedule (simulation: fast)
     G_KP_LAST   : natural := 10;
-    G_DWELL_OFS : natural := 1
+    G_DWELL_OFS : natural := 1;
+    -- EQ stage 0 words (b0, b1, b2, -a1, -a2, Q3.29) and gain word (unity 2^20)
+    G_EQ_W0     : integer := 2**29;
+    G_EQ_W1     : integer := 0;
+    G_EQ_W2     : integer := 0;
+    G_EQ_W3     : integer := 0;
+    G_EQ_W4     : integer := 0;
+    G_EQ_GAIN   : integer := 2**20
   );
 end entity;
 
@@ -93,6 +104,9 @@ architecture tb of tb_eq_system is
   signal spdif_o       : std_logic;
   signal out_valid     : std_logic;
   signal out_a, out_b  : sample_t;
+  signal eq_cw_en      : std_logic := '0';
+  signal eq_cw_addr    : unsigned(8 downto 0) := (others => '0');
+  signal eq_cw_data    : std_logic_vector(31 downto 0) := (others => '0');
   signal out_tick      : std_logic;
   signal ui_tick       : std_logic;
   signal rx_locked     : std_logic;
@@ -237,7 +251,29 @@ begin
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => out_tick, ui_tick => ui_tick,
       rx_locked => rx_locked, rate => rate, track_locked => track_locked, muted => muted,
-      nonaudio => nonaudio);
+      nonaudio => nonaudio,
+      eq_cw_en => eq_cw_en, eq_cw_addr => eq_cw_addr, eq_cw_data => eq_cw_data);
+
+  ---------------------------------------------------------------------------
+  -- EQ load (during reset): stage 0 and the gain word of both channels, bank 0.
+  -- Address = bank & ch & stage(4) & k(3).
+  ---------------------------------------------------------------------------
+  p_eq : process
+    type words_t is array (0 to 5) of integer;
+    constant W : words_t := (G_EQ_W0, G_EQ_W1, G_EQ_W2, G_EQ_W3, G_EQ_W4, G_EQ_GAIN);
+  begin
+    wait until rising_edge(clk);
+    for ch in 0 to 1 loop
+      for k in 0 to 5 loop
+        eq_cw_en   <= '1';
+        eq_cw_addr <= to_unsigned(ch * 128 + k, 9);
+        eq_cw_data <= std_logic_vector(to_signed(W(k), 32));
+        wait until rising_edge(clk);
+      end loop;
+    end loop;
+    eq_cw_en <= '0';
+    wait;
+  end process;
 
   ---------------------------------------------------------------------------
   -- Loggers

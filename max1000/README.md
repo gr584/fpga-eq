@@ -1,4 +1,4 @@
-# MAX1000 build: S/PDIF in (two J6 rows or the test generator) → ASRC → S/PDIF out
+# MAX1000 build: S/PDIF in (two J6 rows or the test generator) → ASRC → EQ → S/PDIF out
 
 Board: Arrow MAX1000, Intel MAX 10 **10M08SAU169C8G**, Quartus Prime Lite.
 One bitstream: the portable `eq_rx_asrc` (`rtl/system/`, spec in
@@ -9,7 +9,10 @@ ports, the USB one to the PC and a control port for the planned XIAO ESP32C6, se
 input and drive the generator; both receive the status records (see
 [Test generator and UART link](#test-generator-and-uart-link)). The 48 kHz output itself
 is checked on a recording made by the test bed's Juli@.
-The room-correction EQ will later go between the ASRC and the transmitter.
+The IIR EQ (`rtl/eq/eq_iir.vhd`, [docs/eq-iir-design.md](../docs/eq-iir-design.md))
+sits inside `eq_rx_asrc` between the ASRC and the transmitter. It starts with identity
+filters and unity gain, and no command loads coefficients yet (2026-12-05), so for now
+it passes the signal unchanged.
 
 ## Files
 
@@ -153,28 +156,30 @@ Expected Quartus messages:
 
 ## Results
 
-2026-12-04, Quartus Prime Lite 25.1std, status format 3 (no audio over the UART, two
-command ports), default settings (`OPTIMIZATION_MODE BALANCED`, no seed search):
+2026-12-05, Quartus Prime Lite 25.1std, status format 3 (no audio over the UART, two
+command ports), with the IIR EQ in `eq_rx_asrc` but nothing yet writing its coefficient
+memory (Quartus builds that memory as a ROM until the commands exist); default settings
+(`OPTIMIZATION_MODE BALANCED`, no seed search):
 
 | Resource | Used | 10M08 | Of which |
 |---|---|---|---|
-| Logic elements | 7,320 | 8,064 (91 %) | `eq_rx_asrc` 4,899 (unchanged code: placement varies); `testgen` 1,109; internal `spdif_tx` 152; UART 230 (tick 15, transmitter 29, two command ports 92 + 94); core logic (selector, arbiter, decoder, status, packetizer, FIFO) 921; top 15 |
-| Registers | 4,401 | – | – |
-| M9K blocks | 15 | 42 (36 %) | receiver + ASRC 8, generator tables and pink states 6, byte FIFO 1 |
-| 9-bit multiplier elements | 10 | 48 (21 %) | ASRC 6, generator 4 |
+| Logic elements | 7,671 | 8,064 (95 %) | `eq_rx_asrc` 5,246, of which the EQ `eq_iir` 391 (the rest is unchanged code: placement varies); `testgen` 1,105; internal `spdif_tx` 152; UART 228 (tick 15, transmitter 29, two command ports 91 + 93); core logic (selector, arbiter, decoder, status, packetizer, FIFO) 927; top 15 |
+| Registers | 4,557 | – | – |
+| M9K blocks | 18 | 42 (43 %) | receiver + ASRC 8, EQ 3, generator tables and pink states 6, byte FIFO 1 |
+| 9-bit multiplier elements | 18 | 48 (38 %) | ASRC 6, EQ 8, generator 4 |
 | Pins | 18 | 130 | – |
 | PLL | 1 | 1 | – |
 
-Timing (98.3077 MHz, all corners met): slow 1200 mV 85 °C setup slack +0.714 ns (an ASRC
-datapath path, as in earlier builds; 1.435 ns in another build of nearly the same
-design), hold +0.268 ns; slow 0 °C setup +1.290 ns, hold +0.244 ns; fast 0 °C setup
-+6.459 ns, hold +0.090 ns; minimum pulse width +3.922 ns. Fit report: `spdif_in1` on M3
+Timing (98.3077 MHz, all corners met): slow 1200 mV 85 °C setup slack +0.788 ns (+0.714 ns
+without the EQ, an ASRC datapath path), hold +0.273 ns; slow 0 °C setup +1.156 ns, hold
++0.244 ns; fast 0 °C setup +6.356 ns, hold +0.095 ns; minimum pulse width +3.922 ns. Fit report: `spdif_in1` on M3
 and `spdif_in2` on N3 (bank 2, 3.3 V Schmitt Trigger, weak pull-up on); `spdif_out1` on
 M2 and `spdif_out2` on K2 (bank 2, 3.3-V LVTTL, 8 mA); `ctl_rxd` on K11 (bank 5, 3.3 V
 Schmitt Trigger, weak pull-up), `ctl_txd` on J13 (bank 5, 3.3-V LVTTL, 4 mA); every
-output with its register packed into the I/O cell. The LE use is high (91 %): a larger
-addition (the EQ) will need the room from somewhere, or a bigger device (CLAUDE.md,
-upgrade paths). Fitter placement varies from build to build; the I/O ports are false
+output with its register packed into the I/O cell. The LE use is high (95 %, 393 LEs
+free): the EQ's commands (coefficient load, commit, bypass) have to fit in that; beyond
+it, dropping the test generator from a product build frees about 1,100 LEs, or a bigger
+device (CLAUDE.md, upgrade paths). Fitter placement varies from build to build; the I/O ports are false
 paths.
 
 Against the 2026-12-03 build with the audio stream (7,485 LEs, 4,443 registers): the
@@ -474,6 +479,13 @@ samples 0, relock afterwards. Every capture got the expected number of samples, 
 error and no record drop on the 1 Mbaud link, and the record for a `T` arrived within
 50 ms. The control port (J2-3/J2-4) is not wired yet, so port 2 is tested only in
 simulation.
+
+**With the IIR EQ in `eq_rx_asrc` (2026-12-05),** the build of [Results](#results), its
+start contents (identity filters, unity gain): the same `selftest.py --rates
+32k,44.1k,48k,88.2k,96k,off,44.1k` run passed every check, with the same figures (dual
+sine THD+N about −107.7 dB, levels and tones exact, non-audio and source off all
+zeros, generator checks as above). So the EQ in the path changes nothing until
+coefficients are loaded.
 
 (Old self-test build, dual sine; still the reference for input 3 with `W` 0.) MAX1000
 with only the USB cable, `selftest.py`, 2–20 s captures, hardware gear schedule, 1 s

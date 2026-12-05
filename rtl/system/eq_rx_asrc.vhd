@@ -1,8 +1,12 @@
--- S/PDIF receiver + ASRC + S/PDIF transmitter: the system glue of docs/rx-asrc-design.md.
+-- S/PDIF receiver + ASRC + IIR EQ + S/PDIF transmitter: the system glue of
+-- docs/rx-asrc-design.md and docs/eq-iir-design.md.
 --
---   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> out_valid/out_a/out_b (48 kHz)
---                                                       -> spdif_tx -> spdif_o
--- (the room-correction EQ will later sit between the ASRC output and spdif_tx).
+--   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> eq_iir -> out_valid/out_a/out_b
+--                                                                 -> spdif_tx -> spdif_o
+-- The EQ's coefficient banks are loaded through the eq_* ports; after configuration
+-- they hold identity filters and unity gain, so the EQ passes the signal unchanged
+-- until something is loaded (the eq_* inputs default to that: bank 0, no bypass,
+-- no clear, no writes).
 --
 -- Everything runs on clk (~98.304 MHz). Generated here:
 --   * timebase: free-running 32-bit clock counter for spdif_rx and asrc_track.
@@ -30,12 +34,15 @@
 --     rd_valid every tick). The V (validity) bits are not used: sources set them for
 --     concealed or paused PCM too, and muting per sample would click.
 --
--- Output stream: out_valid/out_a/out_b = the datapath's output (one strobe per
--- out_tick, ~150..330 clocks after it). spdif_tx takes the newest value at its next
--- frame start (sample_req = the out_tick clock), i.e. one output period of latency.
--- The tracker issues rd_valid on every out_tick, locked or not, so the datapath
--- delivers a (zero while muted) sample every period and the hold register never keeps
--- a stale value. Channel status: consumer, PCM, copying permitted, 48 kHz, 24 bits.
+-- Output stream: out_valid/out_a/out_b = the EQ's output: one strobe per out_tick,
+-- 397 clocks after the datapath's (which comes ~150..330 clocks after out_tick), so at
+-- most ~730 clocks after out_tick. spdif_tx takes the EQ's output registers at its
+-- next frame start (sample_req = the out_tick clock), i.e. one output period of
+-- latency; they never change near an out_tick. The tracker issues rd_valid on every
+-- out_tick, locked or not, so the datapath delivers a (zero while muted) sample every
+-- period. While muted the EQ's input is zero; its output decays from the last audio to
+-- exactly zero (filter tails; at once with the default identity filters).
+-- Channel status: consumer, PCM, copying permitted, 48 kHz, 24 bits.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -49,13 +56,21 @@ entity eq_rx_asrc is
     -- asrc_track gear schedule (defaults = hardware; simulations may use a faster one)
     G_KP_LAST   : natural := 13;
     G_DWELL_OFS : natural := 2;
-    G_LOCK_KP   : natural := 6
+    G_LOCK_KP   : natural := 6;
+    G_EQ_STAGE_LOG2 : positive := 4     -- 2^G biquads per channel
   );
   port (
     clk, rst     : in  std_logic;
     spdif_i      : in  std_logic;     -- asynchronous S/PDIF input pin
     spdif_o      : out std_logic;     -- S/PDIF output, 48 kHz (registered)
-    -- resampled output stream (48 kHz, zeros while muted)
+    -- EQ (eq_iir): coefficient writes and per-sample controls
+    eq_bank      : in  std_logic := '0';          -- coefficient bank in use
+    eq_bypass    : in  std_logic := '0';          -- output = input * gain word
+    eq_clear     : in  std_logic := '0';          -- restart the filters (one sample)
+    eq_cw_en     : in  std_logic := '0';
+    eq_cw_addr   : in  unsigned(G_EQ_STAGE_LOG2 + 4 downto 0) := (others => '0');
+    eq_cw_data   : in  std_logic_vector(31 downto 0) := (others => '0');
+    -- output stream after the EQ (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;
     out_b        : out sample_t;
@@ -124,9 +139,10 @@ architecture rtl of eq_rx_asrc is
   signal cs_v      : std_logic;
   signal cs_b      : std_logic_vector(39 downto 0);
 
-  -- transmitter
-  signal hold_a    : sample_t := (others => '0');
-  signal hold_b    : sample_t := (others => '0');
+  -- EQ output (registers in eq_iir, held between samples: the transmitter's input)
+  signal eq_valid  : std_logic;
+  signal eq_a      : sample_t;
+  signal eq_b      : sample_t;
 
   function supported(r : rate_t) return boolean is
   begin
@@ -247,33 +263,32 @@ begin
       locked => trk_lock, period => track_period);
 
   ---------------------------------------------------------------------------
+  -- EQ
+  ---------------------------------------------------------------------------
+  u_eq : entity work.eq_iir
+    generic map (G_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+    port map (
+      clk => clk, rst => rst,
+      in_valid => dp_valid, in_a => dp_a, in_b => dp_b,   -- held until the next dp_valid
+      bank => eq_bank, bypass => eq_bypass, clear => eq_clear,
+      cw_en => eq_cw_en, cw_addr => eq_cw_addr, cw_data => eq_cw_data,
+      busy => open, out_valid => eq_valid, out_a => eq_a, out_b => eq_b);
+
+  ---------------------------------------------------------------------------
   -- Transmitter (48 kHz, clocked by the same divider)
   ---------------------------------------------------------------------------
-  p_hold : process (clk)
-  begin
-    if rising_edge(clk) then
-      if rst = '1' then
-        hold_a <= (others => '0');
-        hold_b <= (others => '0');
-      elsif dp_valid = '1' then
-        hold_a <= dp_a;
-        hold_b <= dp_b;
-      end if;
-    end if;
-  end process;
-
   u_tx : entity work.spdif_tx
     port map (
       clk => clk, rst => rst, ui_tick => ui_tk,
-      sample_a => hold_a, sample_b => hold_b, sample_req => open,
+      sample_a => eq_a, sample_b => eq_b, sample_req => open,
       cs_bits => CS_48K_24, spdif_o => spdif_o);
 
   ---------------------------------------------------------------------------
   -- Outputs
   ---------------------------------------------------------------------------
-  out_valid    <= dp_valid;
-  out_a        <= dp_a;
-  out_b        <= dp_b;
+  out_valid    <= eq_valid;
+  out_a        <= eq_a;
+  out_b        <= eq_b;
   out_tick     <= out_tk;
   ui_tick      <= ui_tk;
   rx_locked    <= rx_lock;

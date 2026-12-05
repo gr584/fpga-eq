@@ -46,7 +46,7 @@ The full design discussion so far (board choice, wiring, clock recovery, toolcha
 
 First code: S/PDIF receiver/transmitter and resampler (ASRC) per [docs/rx-asrc-design.md](docs/rx-asrc-design.md), verified in simulation.
 
-IIR EQ (2026-12-05): the engine `rtl/eq/eq_iir.vhd` (16 biquads per channel, two coefficient banks) and its model `model/eq_iir.py` are built and verified in simulation, not yet wired into the system and with no commands to load coefficients; next steps in [docs/eq-iir-design.md](docs/eq-iir-design.md#next-steps). The build has 744 LEs free; the core needs about 350 net.
+IIR EQ (2026-12-05): the engine `rtl/eq/eq_iir.vhd` (16 biquads per channel, two coefficient banks) and its model `model/eq_iir.py` are built, verified in simulation, and wired into `eq_rx_asrc` (between ASRC and transmitter); the MAX1000 build with it passed the hardware self-test. No commands load coefficients yet (it starts as identity); next steps in [docs/eq-iir-design.md](docs/eq-iir-design.md#next-steps). Build: 7,671 of 8,064 LEs (95 %), 393 free.
 
 - **First board:** Arrow MAX1000 (Intel MAX 10, already owned). JTAG reads the chip as **10M08SA**; part number 10M08SAU169C8G is assumed from the MAX1000 docs. Toolchain: Quartus Prime Lite.
 - **Upgrade paths if it runs out:** Digilent Cmod A7-35T (Vivado) or Colorlight i9 + ext board (open toolchain).

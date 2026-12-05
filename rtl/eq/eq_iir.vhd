@@ -56,8 +56,9 @@
 --   node RAM 2^(G_STAGE_LOG2 + 4) x 47, address ch & node & slot; slot = (sample count
 --     - age) mod 4 (a ring of the last four values of each node). Zero after
 --     configuration.
--- rst clears the control and the sample counter and makes the next sample a clearing
--- one (the ring slots no longer line up); both RAMs keep their contents.
+-- rst clears the control, the sample counter and out_a / out_b, and makes the next
+-- sample a clearing one (the ring slots no longer line up); both RAMs keep their
+-- contents.
 --
 -- Interface:
 --   * in_valid starts a sample while the engine is idle (busy = '0'); in_valid while
@@ -337,6 +338,10 @@ begin
         else
           ob <= y(SAMPLE_W - 1 downto 0);
         end if;
+      end if;
+      if rst = '1' then                 -- a transmitter fed from out_a / out_b sends 0
+        oa <= (others => '0');
+        ob <= (others => '0');
       end if;
     end if;
   end process;
