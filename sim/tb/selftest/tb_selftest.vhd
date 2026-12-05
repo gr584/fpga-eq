@@ -38,6 +38,10 @@
 --              (port 2) half a byte later; at G_P_T3_US 'N' 0 (port 1) and a frame with a
 --              bad checksum (port 2) at the same time; 'T' on port 2 at G_P_T4_US and on
 --              port 1 at G_P_T5_US (status records on request)
+--   eq         'I' 3; at G_EQ_T1_US 'Y' 0 (bypass off) and an EQ upload with clear from
+--              G_EQ_FILE (written by the pre_config: 256 words, then the CRC): 'A' 1,
+--              256 'D', 'X'; then 'T'; then a short upload whose commit must be rejected
+--              ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -90,7 +94,11 @@ entity tb_selftest is
     G_P_T2_US   : natural := 5000;
     G_P_T3_US   : natural := 6000;
     G_P_T4_US   : natural := 9100;
-    G_P_T5_US   : natural := 11500
+    G_P_T5_US   : natural := 11500;
+    -- EQ commands ('eq')
+    G_EQ_FILE   : string := "eq_upload.txt";
+    G_EQ_T1_US  : natural := 3000;
+    G_EQ_T2_US  : natural := 30000
   );
 end entity;
 
@@ -359,6 +367,9 @@ begin
       end if;
     end procedure;
     variable t0 : time;
+    file fe     : text;
+    variable le : line;
+    variable w  : integer;
   begin
     test_runner_setup(runner, runner_cfg);
     rst <= '1';
@@ -427,6 +438,27 @@ begin
         send_cmd('W', 2);
         wait_until_us(G_T_WHT_US);
         send_cmd('W', 3);
+        wait_until_us(G_RUN_US);
+      elsif run("eq") then
+        wait_until_us(G_EQ_T1_US);
+        send_cmd('Y', 0);
+        send_cmd('A', 1);
+        file_open(fe, output_path & G_EQ_FILE, read_mode);
+        for i in 0 to 255 loop
+          readline(fe, le);
+          read(le, w);
+          send_cmd('D', std_logic_vector(to_signed(w, 32)));
+        end loop;
+        readline(fe, le);
+        read(le, w);
+        file_close(fe);
+        send_cmd('X', std_logic_vector(to_signed(w, 32)));
+        send_cmd('T', 0);
+        send_cmd('A', 0);
+        send_cmd('D', 0);
+        send_cmd('X', std_logic_vector(to_signed(w, 32)));   -- incomplete: rejected
+        wait_until_us(G_EQ_T2_US);
+        send_cmd('Y', 1);
         wait_until_us(G_RUN_US);
       elsif run("ports") then
         ports_on <= true;

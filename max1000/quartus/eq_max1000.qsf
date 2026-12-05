@@ -36,6 +36,7 @@ set_global_assignment -name VHDL_FILE ../../rtl/spdif/spdif_rx.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/spdif/spdif_tx.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/track/asrc_track.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/eq/eq_iir.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/eq/eq_ctl.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/system/eq_rx_asrc.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_tables_pkg.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_pkg.vhd

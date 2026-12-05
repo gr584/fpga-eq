@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import math
 import random
+import zlib
 
 import numpy as np
 import pytest
@@ -118,6 +119,58 @@ def test_layout():
 
 
 # --- engine ----------------------------------------------------------------------------
+
+def test_bank_image_and_crc():
+    """The upload image: address order ch & stage & k, unused words 0, the words as
+    unsigned 32-bit values; its CRC is zlib's over the little-endian bytes."""
+    st = eq.stage_words(eq.peak(1000, 1, -6))
+    a = eq.ChannelEq([st], eq.gain_word_db(-6))
+    b = eq.ChannelEq([eq.IDENTITY, st])
+    img = eq.bank_image(a, b)
+    assert len(img) == 256
+    assert img[0:5] == [w & 0xFFFFFFFF for w in st]
+    assert img[5] == eq.gain_word_db(-6) and img[6] == img[7] == 0
+    assert img[8:13] == list(eq.IDENTITY) and img[13] == 0       # stage 1: no gain word
+    assert img[128:133] == list(eq.IDENTITY) and img[133] == eq.UNITY_GAIN
+    assert img[136:141] == [w & 0xFFFFFFFF for w in st]
+    # the image is the bank half of the RAM: bank_writes at bank 1 hits the same words
+    mem = eq.coef_ram_init()
+    for ad, w in eq.bank_writes(1, a, b):
+        mem[ad] = w & 0xFFFFFFFF
+    assert [x & 0xFFFFFFFF for x in mem[256:]] == img
+    assert eq.bank_crc([0x34333231, 0x38373635]) == zlib.crc32(b"12345678")
+    assert eq.bank_crc(img) != eq.bank_crc(img[::-1])
+    small = eq.bank_image(eq.ChannelEq(), eq.ChannelEq(), stage_log2=1)
+    assert len(small) == 32 and small[5] == small[21] == eq.UNITY_GAIN
+
+
+def test_eq_ctl_model():
+    """The command layer's rules (rtl/eq/eq_ctl.vhd)."""
+    m = eq.EqCtl(stage_log2=1)
+    assert (m.bank, m.bypass, m.open, m.crc, m.commits) == (0, True, False, 0, 0)
+    assert m.word(1) == (False, None) and not m.commit(eq.bank_crc([]))
+    w = list(range(100, 132))
+    m.start(clear=True)
+    assert [m.word(x)[1] for x in w] == list(range(32, 64))     # into bank 1 (shadow)
+    assert not m.commit(eq.bank_crc(w) ^ 1) and not m.open and m.bank == 0
+    m.start()
+    for x in w:
+        m.word(x)
+    assert m.word(5) == (False, None) and not m.open            # one too many: closed
+    assert not m.commit(eq.bank_crc(w))
+    m.start()
+    for x in w[:-1]:
+        m.word(x)
+    assert not m.commit(eq.bank_crc(w[:-1]))                    # one short
+    m.start()
+    for x in w:
+        m.word(x)
+    assert m.commit(eq.bank_crc(w)) and m.bank == 1 and m.crc == eq.bank_crc(w)
+    assert m.commits == 1 and not m.open
+    m.start()
+    assert m.word(7) == (True, 0)                               # now into bank 0
+    assert m.set_bypass(False) and not m.bypass
+
 
 def test_identity_and_bypass_are_exact():
     rng = random.Random(1)

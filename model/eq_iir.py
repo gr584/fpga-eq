@@ -45,6 +45,7 @@ clears (the ring index restarts, so the slots no longer line up).
 from __future__ import annotations
 
 import math
+import zlib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Sequence
@@ -261,6 +262,63 @@ def bank_writes(bank: int, a: ChannelEq, b: ChannelEq,
                 out.append((coef_addr(bank, ch, s, k, stage_log2), w[k]))
         out.append((coef_addr(bank, ch, 0, K_GAIN, stage_log2), eq.gain))
     return out
+
+
+def bank_image(a: ChannelEq, b: ChannelEq, stage_log2: int = STAGE_LOG2) -> list[int]:
+    """A whole bank as the command layer (rtl/eq/eq_ctl.vhd) uploads it: 2^(stage_log2 +
+    4) words in address order (ch & stage & k), unused words (k = 5..7, except the gain
+    word) 0, each word as an unsigned 32-bit value."""
+    img = [0] * (1 << (stage_log2 + 4))
+    for addr, w in bank_writes(0, a, b, stage_log2):
+        img[addr] = w & 0xFFFFFFFF
+    return img
+
+
+def bank_crc(words: Sequence[int]) -> int:
+    """The commit checksum of an upload: zlib's CRC-32 over the words as little-endian
+    bytes, in order."""
+    return zlib.crc32(b"".join((w & 0xFFFFFFFF).to_bytes(4, "little") for w in words))
+
+
+class EqCtl:
+    """The command layer of rtl/eq/eq_ctl.vhd (uploads into the shadow bank, checked
+    commit, bypass): verdicts and status, and the write each accepted word makes."""
+
+    def __init__(self, stage_log2: int = STAGE_LOG2):
+        self.nw = 1 << (stage_log2 + 4)
+        self.bank = 0
+        self.bypass = True
+        self.open = False
+        self.clr_up = False
+        self.words: list[int] = []
+        self.crc = 0                # CRC of the active bank's upload (0: none since reset)
+        self.commits = 0            # mod 256
+
+    def start(self, clear: bool = False) -> bool:
+        self.open, self.clr_up, self.words = True, bool(clear), []
+        return True
+
+    def word(self, w: int) -> tuple[bool, int | None]:
+        """(ok, the bank word address it was written to, with the bank bit)."""
+        if not self.open or len(self.words) == self.nw:
+            self.open = False
+            return False, None
+        addr = (1 - self.bank) * self.nw + len(self.words)
+        self.words.append(w & 0xFFFFFFFF)
+        return True, addr
+
+    def commit(self, crc: int) -> bool:
+        good = self.open and len(self.words) == self.nw and crc == bank_crc(self.words)
+        self.open = False
+        if good:
+            self.bank ^= 1
+            self.crc = crc
+            self.commits = (self.commits + 1) & 0xFF
+        return good
+
+    def set_bypass(self, on: bool) -> bool:
+        self.bypass = bool(on)
+        return True
 
 
 def coef_ram_init(stage_log2: int = STAGE_LOG2) -> list[int]:

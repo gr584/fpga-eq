@@ -20,6 +20,15 @@ rtl/eq/eq_iir.vhd and checks every output sample, the latency and the busy flag.
                inputs; writes during computation, bank, bypass and clear changes, resets
     small      G_STAGE_LOG2 = 1 (2 stages per channel): the address fields at another
                generic value, random words
+
+tb_eq_ctl (the command layer rtl/eq/eq_ctl.vhd) replays a command script from
+ctl_scenario(): uploads with and without clear (a real EQ's bank image with
+G_STAGE_LOG2 = 4), rejected commits (wrong CRC, one word short or too many, another
+order, no start), a restarted upload, commits at every phase of an engine sample and
+while the engine is stopped. Verdicts and status come from model.eq_iir.EqCtl.
+
+    small      G_STAGE_LOG2 = 1 (32 words per bank), many random uploads
+    full       G_STAGE_LOG2 = 4 (256 words, as on the board)
 """
 
 from __future__ import annotations
@@ -161,9 +170,157 @@ def _pre(scen: str, sl: int, seed: int):
     return pre
 
 
+# --- tb_eq_ctl: the command layer ----------------------------------------------------
+
+CTL_FILE = "ctl_vectors.txt"
+
+
+def _s32(v: int) -> int:
+    v &= 0xFFFFFFFF
+    return v - (1 << 32) if v & 0x80000000 else v
+
+
+class _CtlScript:
+    """Builds tb_eq_ctl's vector file, with the verdicts and status from the model."""
+
+    def __init__(self, sl: int, seed: int):
+        self.m = eq.EqCtl(sl)
+        self.nw = self.m.nw
+        self.rng = random.Random(seed)
+        self.lines: list[str] = []
+        self.n_ok_commits = 0
+        self.n_bad_commits = 0
+
+    def start(self, clear: bool = False):
+        self.m.start(clear)
+        self.lines.append(f"1 {int(clear)}")
+
+    def word(self, w: int):
+        ok, _ = self.m.word(w)
+        self.lines.append(f"2 {_s32(w)} {int(ok)}")
+
+    def commit(self, crc: int, phase: int | None = None, resume: bool = False):
+        if resume:
+            self.lines.append("6 2")              # the engine runs again from now
+        if phase is not None:
+            self.lines.append(f"7 {phase}")
+        ok = self.m.commit(crc)
+        self.n_ok_commits += ok
+        self.n_bad_commits += not ok
+        self.lines.append(f"3 {_s32(crc)} {int(ok)}")
+        return ok
+
+    def bypass(self, on: bool):
+        self.m.set_bypass(on)
+        self.lines.append(f"4 {int(on)}")
+
+    def status(self):
+        m = self.m
+        self.lines.append(f"5 {m.bank} {int(m.bypass)} {int(m.open)} {_s32(m.crc)} {m.commits}")
+
+    def pause(self, on: bool):
+        self.lines.append(f"6 {int(on)}")
+
+    def rnd_words(self, n: int) -> list[int]:
+        r = self.rng
+        return [r.getrandbits(32) if r.random() < 0.8 else r.choice([0, 0xFFFFFFFF, 1, 1 << 31])
+                for _ in range(n)]
+
+    def upload(self, words: list[int], clear: bool = False, crc: int | None = None,
+               phase: int | None = None, resume: bool = False) -> bool:
+        self.start(clear)
+        for w in words:
+            self.word(w)
+        ok = self.commit(eq.bank_crc(words) if crc is None else crc, phase, resume)
+        self.status()
+        return ok
+
+
+def ctl_scenario(sl: int, seed: int) -> list[str]:
+    s = _CtlScript(sl, seed)
+    nw, rng = s.nw, s.rng
+    s.status()                                        # after reset: bank 0, bypass on
+    s.bypass(False)
+    s.status()
+    s.word(123)                                       # no upload open: rejected
+    s.commit(eq.bank_crc([]))                         # rejected
+    s.status()
+    if sl == eq.STAGE_LOG2:                           # real EQ settings
+        a = eq.ChannelEq([eq.stage_words(eq.peak(63, 4, -5)),
+                          eq.stage_words(eq.low_shelf(120, 0.7, 3))], eq.gain_word_db(-6))
+        b = eq.ChannelEq([eq.stage_words(eq.notch(50, 20))], eq.UNITY_GAIN)
+        assert s.upload(eq.bank_image(a, b, sl), clear=True, phase=5)
+        assert s.upload(eq.bank_image(b, a, sl), clear=False, phase=0)
+    w = s.rnd_words(nw)
+    assert s.upload(w, clear=False, phase=40)
+    assert s.upload(s.rnd_words(nw), clear=True, phase=96)
+    # rejected: a wrong CRC, one word short, one word too many, the CRC of another order
+    w = s.rnd_words(nw)
+    assert not s.upload(w, crc=eq.bank_crc(w) ^ 1)
+    assert not s.upload(w[:-1])
+    s.start(True)
+    for x in w + [5]:
+        s.word(x)                                     # the extra word is rejected, closes
+    s.status()
+    assert not s.commit(eq.bank_crc(w))
+    assert not s.upload(w, crc=eq.bank_crc(w[::-1]))
+    s.status()
+    # a restarted upload: only the words after the second start count
+    s.start(False)
+    for x in s.rnd_words(nw // 2):
+        s.word(x)
+    s.status()
+    assert s.upload(s.rnd_words(nw), clear=True, phase=1)
+    # engine paused across a commit with clear: the clear waits for the next sample;
+    # then across two commits (the last one's flag counts, the bank is back)
+    s.pause(True)
+    assert s.upload(s.rnd_words(nw), clear=True)
+    s.pause(False)
+    s.pause(True)
+    assert s.upload(s.rnd_words(nw), clear=True)
+    assert s.upload(s.rnd_words(nw), clear=False)
+    s.pause(False)
+    # a commit with clear on the clock of the first sample after a pause, while the
+    # previous commit's clear is still pending (that sample takes the old one, the next
+    # sample must still clear)
+    for ph in (95, 96, 0, 1, 2):
+        s.pause(True)
+        assert s.upload(s.rnd_words(nw), clear=True)
+        assert s.upload(s.rnd_words(nw), clear=True, phase=ph, resume=True)
+        s.pause(False)
+    s.bypass(True)
+    # commits at the phases around the engine's in_valid and while it is busy
+    phases = [95, 96, 0, 1, 2, 3, 15, 29, 30, 31, 60]
+    n_rnd = 24 if sl < eq.STAGE_LOG2 else 4
+    for i in range(n_rnd):
+        ph = phases[i] if i < len(phases) else rng.randrange(97)
+        words = s.rnd_words(nw)
+        bad = rng.random() < 0.2
+        s.upload(words, clear=rng.random() < 0.5, phase=ph,
+                 crc=eq.bank_crc(words) ^ (1 << rng.randrange(32)) if bad else None)
+        if rng.random() < 0.3:
+            s.bypass(rng.random() < 0.5)
+            s.status()
+    assert s.n_ok_commits >= 6 and s.n_bad_commits >= 4
+    return s.lines
+
+
+def _ctl_pre(sl: int, seed: int):
+    def pre(output_path: str) -> bool:
+        lines = ctl_scenario(sl, seed)
+        (Path(output_path) / CTL_FILE).write_text("\n".join(lines) + "\n")
+        print(f"tb_eq_ctl: {len(lines)} vector lines, G_STAGE_LOG2 = {sl}")
+        return True
+    return pre
+
+
 def configure(vu, lib, root):
     tb = lib.test_bench("tb_eq_iir")
     for name, (scen, sl, gap, seed) in CONFIGS.items():
         tb.add_config(name=name,
                       generics=dict(G_FILE=G_FILE, G_STAGE_LOG2=sl, G_GAP=gap, G_SEED=seed),
                       pre_config=_pre(scen, sl, seed))
+    tb = lib.test_bench("tb_eq_ctl")
+    for name, sl, seed in (("small", 1, 11), ("full", 4, 12)):
+        tb.add_config(name=name, generics=dict(G_FILE=CTL_FILE, G_STAGE_LOG2=sl, G_SEED=seed),
+                      pre_config=_ctl_pre(sl, seed))

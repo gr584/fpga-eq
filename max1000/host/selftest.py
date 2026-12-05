@@ -5,6 +5,7 @@
     uv run python max1000/host/selftest.py --rates 48k --ppm -300 --seconds 5
     uv run python max1000/host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
     uv run python max1000/host/selftest.py --no-gen            # skip the generator waveform checks
+    uv run python max1000/host/selftest.py --no-eq             # skip the EQ command checks
     uv run python max1000/host/selftest.py --no-audio          # status checks only (no test bed)
     uv run python max1000/host/selftest.py --input 1           # external source on J6-1 (row 1)
     uv run python max1000/host/selftest.py --input 2 --seconds 5   # external source on J6-7 (row 2)
@@ -48,7 +49,15 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
   * the generator (--gen, default; needs the audio): commanded sine (level, exact
     frequency, THD+N), channel routing, silence, white noise, pink noise and the log
     sweep (see gen_checks); afterwards the generator is set back to the dual sine and its
-    F/S/E values.
+    F/S/E values;
+  * the EQ commands (--eq, default; see eq_checks): an incomplete upload is rejected and
+    changes nothing; an EQ designed at the two tones (a peak on A, a shelf and a peak on
+    B, output gains) goes live with clear (status: CRC, bank, commit counter, bypass off),
+    and each tone's level equals the quantized EQ's response times the gain word; with
+    bypass the gain word alone; a small edit committed without clear; then flat again.
+    The status checks also run with --no-audio.
+Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass on, so
+an EQ left loaded by an earlier run doesn't change the levels.
 
 --input 1 / 2 (an external S/PDIF source on that J6 row): selects it, waits for lock,
 captures --seconds and checks the link, lock (never muted, no unlocks) and receiver errors;
@@ -83,6 +92,7 @@ sys.path.insert(0, str(HERE.parents[1]))
 import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
+from model import eq_iir  # noqa: E402
 
 SERIAL_NO = "AR1PA6Y0B"
 FS_OUT = 48000.0
@@ -115,7 +125,10 @@ class Link:
         self._last_print = 0.0
 
     def send(self, cmd: str, value: int = 0) -> None:
-        self.ser.write(pr.command(cmd, value))
+        self.send_raw(pr.command(cmd, value))
+
+    def send_raw(self, frames: bytes) -> None:
+        self.ser.write(frames)
         self.ser.flush()
 
     def pump(self, seconds: float) -> None:
@@ -324,6 +337,8 @@ def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
                      k_a=st.k_a, k_b=st.k_b, clk_hz=st.clk_hz)
     if args.robust:
         ok &= robustness(link, rec, args, check)
+    if args.eq:
+        ok &= eq_checks(link, rec, args, check)
     if args.gen and rec is not None:
         ok &= gen_checks(link, rec, args, check)
     return ok
@@ -385,6 +400,117 @@ def robustness(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     chk(st is not None, "PCM again: output " +
         (f"unmuted after <= {time.monotonic() - t0:.2f} s" if st else "NOT unmuted"))
     link.pump(CMD_SETTLE)
+    return ok0
+
+
+FLAT = (eq_iir.ChannelEq(), eq_iir.ChannelEq())      # identity filters, unity gain
+
+
+def eq_upload(link: Link, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq,
+              clear: bool) -> tuple[int, pr.Status | None]:
+    """Load (a, b) into the bank not in use and commit it ('A', 256 'D', 'X'): about
+    18 ms at 1 Mbaud. Returns the upload's CRC and a status record requested after it."""
+    img = eq_iir.bank_image(a, b)
+    link.send_raw(pr.eq_upload(img, clear))
+    link.pump(0.03)
+    return eq_iir.bank_crc(img), link.request()
+
+
+def eq_reset(link: Link) -> bool:
+    """A flat EQ (identity, unity gain) live, with clear, and bypass on."""
+    crc, st = eq_upload(link, *FLAT, clear=True)
+    link.send("Y", 1)
+    link.pump(0.02)
+    st = link.request()
+    ok = st is not None and st.eq_crc == crc and st.eq_bypass and not st.eq_open
+    print(f"  EQ flat, bypass on: {'ok' if ok else 'FAIL'}" + (f" ({st.line()})" if st else ""))
+    return ok
+
+
+def _eq_db(ch: eq_iir.ChannelEq, f: float, bypass: bool = False) -> float:
+    """The EQ's gain at f, dB: the quantized stages (none with bypass) times the gain word."""
+    g = ch.gain / eq_iir.UNITY_GAIN
+    for w in [] if bypass else ch.stages:
+        bq = eq_iir.words_biquad(w)
+        g *= abs(signal.freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
+    return 20 * np.log10(g)
+
+
+def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
+    """The EQ commands, on the dual sine: status after each upload; with the audio, each
+    tone's level against the model's response (see the module doc)."""
+    ok0 = True
+
+    def chk(cond: bool, what: str) -> None:
+        nonlocal ok0
+        check(cond, what)
+        ok0 &= bool(cond)
+
+    st0 = link.request() or link.status
+    f_a, f_b = (FS_OUT * st0.tone_cycles_per_output(k) for k in (st0.k_a, st0.k_b))
+    eq_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -6.0))],
+                            eq_iir.gain_word_db(-2.0))
+    eq_b = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.low_shelf(300.0, 0.7, 4.0)),
+                             eq_iir.stage_words(eq_iir.peak(f_b, 1.0, 3.0))],
+                            eq_iir.gain_word_db(-4.0))
+
+    def levels(what: str, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq, bypass: bool) -> None:
+        """Capture 1 s and check both tones against the EQ (a, b)."""
+        link.pump(CMD_SETTLE)
+        cap = capture(link, rec, 1.0)
+        link_ok(chk, cap, rec)
+        st = cap.st
+        zr = juli.max_zero_run(cap.a, cap.b)
+        chk(st.rx_locked and st.track_locked and not st.muted and cap.muted_records() == 0
+            and zr <= MAX_ZERO_RUN, f"{what}: locked, never muted, longest zero run {zr}")
+        for ch, x, f_exp, e in (("A", cap.a, f_a, a), ("B", cap.b, f_b, b)):
+            x = x.astype(float)
+            if len(x) < 4096:
+                chk(False, f"{what}: {ch}: only {len(x)} recorded samples")
+                continue
+            exp = _eq_db(e, f_exp, bypass)
+            f, amp, _, _, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
+            lvl = 20 * np.log10(amp / pr.SINE_AMP)
+            thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
+            chk(abs(lvl - exp) <= args.level_tol and abs(f / f_exp - 1) * 1e6 <= args.freq_tol
+                and thdn <= args.thdn_limit,
+                f"{what}: {ch} {f_exp:.2f} Hz: level {lvl:+.4f} dB re -1 dBFS (expected "
+                f"{exp:+.4f}), THD+N {thdn:.1f} dB")
+
+    # 1) an incomplete upload: rejected, nothing changes
+    link.send_raw(pr.command("A", 1) + b"".join(pr.command("D", i) for i in range(3))
+                  + pr.command("X", pr.eq_crc([0, 1, 2])))
+    link.pump(0.02)
+    st = link.request()
+    chk(st is not None and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1 and st.eq_crc == st0.eq_crc
+        and st.eq_bank == st0.eq_bank and st.eq_commits == st0.eq_commits and not st.eq_open,
+        "EQ: an incomplete upload (3 words) rejected, nothing changed"
+        + (f" (rejected commands +{(st.cmd_bad - st0.cmd_bad) & 0xFF})" if st else ""))
+
+    # 2) the EQ, live with clear, bypass off
+    link.send("Y", 0)
+    crc, st = eq_upload(link, eq_a, eq_b, clear=True)
+    chk(st is not None and st.eq_crc == crc and st.eq_bank != st0.eq_bank
+        and st.eq_commits == (st0.eq_commits + 1) & 0xFF and not st.eq_bypass
+        and not st.eq_open and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1,
+        f"EQ: upload committed: CRC {crc:08x}, bank {st0.eq_bank} -> "
+        f"{st.eq_bank if st else '?'}, bypass off" if st else "EQ: no status after the upload")
+    if rec is not None:
+        levels("EQ on", eq_a, eq_b, False)
+        # 3) bypass: the gain words only
+        link.send("Y", 1)
+        levels("EQ bypass", eq_a, eq_b, True)
+        # 4) a small edit (A's peak 1 dB less deep) without clear
+        link.send("Y", 0)
+        edit_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -5.0))], eq_a.gain)
+        crc, st = eq_upload(link, edit_a, eq_b, clear=False)
+        chk(st is not None and st.eq_crc == crc and not st.eq_bypass,
+            "EQ: small edit committed without clear")
+        levels("EQ edited", edit_a, eq_b, False)
+    else:
+        print("  (--no-audio: no EQ level checks)")
+    # 5) flat again, bypass on
+    chk(eq_reset(link), "EQ: flat again, bypass on")
     return ok0
 
 
@@ -689,6 +815,8 @@ def main() -> int:
     ap.add_argument("--gen", action=argparse.BooleanOptionalAction, default=True,
                     help="after each rate: generator waveform checks (default on; input 3; "
                          "needs the audio)")
+    ap.add_argument("--eq", action=argparse.BooleanOptionalAction, default=True,
+                    help="after each rate: EQ command checks (default on; input 3)")
     ap.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True,
                     help="record the output on the test bed's Juli@ (default on; --no-audio: "
                          "status checks only)")
@@ -740,7 +868,7 @@ def main() -> int:
                      if v]
             if given:
                 print(f"note: {', '.join(given)} apply to input 3 only; ignored")
-            print("note: --robust and --gen apply to input 3 only")
+            print("note: --robust, --gen and --eq apply to input 3 only")
             ok = run_external(link, rec, args.input, args)
             print(f"== summary: input {args.input} {'PASS' if ok else 'FAIL'}")
             return 0 if ok else 1
@@ -752,6 +880,8 @@ def main() -> int:
         st = link.request()
         if st is None or st.input_sel != pr.INPUT_GEN:
             print("FAIL: input 3 not selected (no requested status record with input 3)")
+            return 1
+        if not eq_reset(link):
             return 1
 
         results = {}

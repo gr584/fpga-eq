@@ -1,12 +1,13 @@
 # IIR EQ — biquad engine
 
-Status 2026-12-05: **the core is built, verified in simulation and in the build.**
-[rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) matches the Python model
+Status 2026-12-05: **the core and its commands are built, verified in simulation and on
+the board.** [rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) matches the Python model
 [model/eq_iir.py](../model/eq_iir.py) bit for bit (VUnit `tb_eq_iir`). It sits in
-`eq_rx_asrc` between the ASRC and `spdif_tx`, and the MAX1000 build with it meets timing
-and passed the hardware self-test at every rate (with its start contents, i.e. passing
-the signal unchanged). No commands load coefficients yet (next steps,
-[below](#next-steps)). Where this page and the model differ, the model wins.
+`eq_rx_asrc` between the ASRC and `spdif_tx`. [rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd)
+loads it from the UART commands `A`, `D`, `X`, `Y` ([commands](#commands)). On the
+MAX1000, an EQ uploaded over USB gives the tone levels the model predicts, measured on
+the Juli@ recording. Next steps [below](#next-steps). Where this page and the model
+differ, the model wins.
 
 ## What it does
 
@@ -86,6 +87,48 @@ other band types) and **without it for small edits** (a slider). A clear still s
 filters with a step. A fade (ramp down, switch with clear, ramp up) would hide that and
 is still open ([control-design.md section 13](control-design.md#13-open-questions)).
 
+## Commands
+
+[rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd) sits between the board's command decoder and
+the engine. It is portable: it takes one-clock strobes and a data word, not letters.
+On the MAX1000 the letters are `A`, `D`, `X`, `Y`
+([max1000/README.md, Commands](../max1000/README.md#commands)).
+
+| Command | Data | Effect |
+|---|---|---|
+| `A` start | d0 bit 0 = clear | opens an upload into the shadow bank (the one not in use): word pointer 0, CRC restarted |
+| `D` word | one 32-bit word | writes it at the pointer, pointer + 1, adds it to the CRC; rejected (and the upload closed) if none is open or all 256 words are in |
+| `X` commit | CRC-32 | if the upload is open, complete and the CRC matches: the shadow becomes the active bank from the engine's next sample, with a clear if `A` asked for one. Otherwise rejected, nothing changes. Closes the upload either way |
+| `Y` bypass | d0 bit 0 | the engine's `bypass` (on after configuration and reset) |
+
+- **Always a whole bank** (256 words: 2 channels × 16 stages × 8 word slots; 5 used per
+  stage, plus the gain word as slot 5 of stage 0; the others are sent as 0). Then the
+  shadow never has to be a copy of the active bank, so no copy engine is needed. The
+  CRC of the last accepted upload identifies the whole active bank: status bytes 57..60,
+  which tell a host (the XIAO after a restart) whether the FPGA holds the settings it
+  expects. An upload is 258 frames, 18 ms at 1 Mbaud.
+  [model/eq_iir.py](../model/eq_iir.py) `bank_image()` makes the 256 words, `bank_crc()`
+  the CRC, and `max1000/host/selftest_proto.py` `eq_upload()` the frames.
+- **CRC-32** as zlib's (reflected polynomial 0xEDB88320, init and final xor
+  0xFFFFFFFF), over the words as little-endian bytes. It is computed one bit per clock,
+  32 clocks per word; ESP-IDF has the same CRC in ROM (`esp_rom_crc32_le`; to check when
+  the firmware exists). A lost, repeated or foreign frame, an interrupted upload, or
+  uploads from both ports at once all end in a rejected commit, and the sender starts
+  again.
+- **When the switch happens:** `bank` and `clear` take effect at the engine's next
+  sample. `clear` is held from the commit until a sample has started with it, so the
+  first sample with the new bank is the clearing one, also if a sample starts on the
+  commit's own clock (that sample still uses the old bank).
+- **No write reaches a bank in use:** a sample that started before a commit still reads
+  the old bank, which is the shadow afterwards. Writes therefore wait while the engine is
+  busy (at most one sample, 397 clocks), so the next upload can follow a commit at once.
+  The board's arbiter takes no new frame while a word is in work.
+- **Status** (format 4): bypass, active bank and "upload open" in byte 0; the CRC; a
+  commit counter. Rejected commands count with the others.
+- **Cost** in the MAX1000 build: `eq_ctl` 162 LEs (106 registers: CRC 32, the
+  active CRC 32, the pointer and write address, counters); the decoder and status
+  fields about 50 more.
+
 ## Engine
 
 One multiply-accumulate per clock does everything, one "op" (11 clocks) at a time:
@@ -134,11 +177,10 @@ Standalone fit on the 10M08 (Quartus Lite 25.1, I/O virtual, 98.3 MHz), 2026-12-
 | Multipliers | 8 nine-bit elements (4 × 18 × 18) |
 | Timing | setup +2.06 ns, hold +0.28 ns (slow 85 °C model) |
 
-**In the MAX1000 build** (2026-12-05): 7,671 of 8,064 LEs (95 %; 7,320 before, so +351),
-`eq_iir` itself 391; 18 M9K (+3), 18 multiplier elements (+8); setup slack +0.788 ns
-(slow 85 °C; +0.714 ns before). Nothing writes the coefficient memory yet, so Quartus
-builds it as a ROM; with the command port writing it, the figures will move a little.
-That leaves **393 LEs** for the command layer (planned; estimate 100–200).
+**In the MAX1000 build** (2026-12-05, with the commands): 7,809 of 8,064 LEs (97 %),
+`eq_iir` 396, `eq_ctl` 162; 19 M9K, 18 multiplier elements; setup slack +1.166 ns (slow
+85 °C). **255 LEs are left.** Without the commands (coefficient memory built as a ROM)
+it was 7,671 LEs and 18 M9K; before the EQ, 7,320 LEs.
 
 The largest single item left in the core is the input path into the accumulator
 (64 LEs). Alternatives measured or estimated cost about the same.
@@ -197,6 +239,26 @@ After the input stops, the output decays to exactly 0; no limit cycles were foun
 - **Fault check (2026-12-05):** three planted RTL faults were each caught by at least
   one configuration: clear not reaching the second sample, the remainder not cleared,
   and the saturation detection one bit off.
+- **VUnit, `tb_eq_ctl` (2 configurations: `small` with `G_STAGE_LOG2` = 1, `full` with
+  4):** the command sequence and every verdict and status come from the model
+  (`EqCtl`). Covered:
+  - uploads with and without clear, including a real EQ's `bank_image()`;
+  - rejected commits: a wrong CRC, one word short, one too many, the words in another
+    order, a word or commit without `A`, a restarted upload;
+  - commits at every phase around an engine sample (the in_valid clock, while busy);
+  - commits while the engine is stopped, one and two in a row;
+  - a commit on the clock of the first sample after a stop, with a clear still pending.
+
+  An engine stand-in checks, to the clock, that the first sample after a commit carries
+  that commit's clear and every other sample none. Every write must come while the
+  engine is idle, into the shadow, at the right address. Fault check: dropping the
+  "no commit on that clock" guard, and letting writes through while the engine is busy,
+  each fail both configurations.
+- **VUnit, `tb_selftest` `eq`:** the whole board core with a real upload over the
+  1 Mbaud UART ([max1000/README.md](../max1000/README.md#simulation)).
+- **Hardware (`selftest.py`, `--eq`):** an incomplete upload rejected; a real EQ live
+  with clear; bypass; a small edit without clear; flat again. Tone levels on the Juli@
+  recording within 0.007 dB of the model.
 
 ## Next steps
 
@@ -208,12 +270,11 @@ After the input stops, the output decays to exactly 0; no limit cycles were foun
    filter (within 0.007 dB). The system output now comes 397 clocks later in each
    period, and with real filters it decays to zero after a mute instead of stopping at
    once; the unmute is a hard step, and the filters ring on it like any filter would.
-2. **Commands** on the existing USB UART ([control-design.md section 4](control-design.md#4-fpga-side)).
-   The plan: write pointer and data words into the shadow bank, a checksummed commit
-   that switches `bank` (with or without clear), and bypass. Status record format 4
-   (bypass, bank checksum, commit counter).
-3. **Hardware test:** the generator's sweep or noise through a known EQ, recorded on the
-   Juli@ (`max1000/host/juli.py`), compared with the model's response.
+2. **Commands:** done 2026-12-05 ([above](#commands)), on both command ports, status
+   format 4.
+3. **Hardware test of the response:** done at two frequencies (the dual sine's tones,
+   within 0.007 dB). Still open: a whole response, e.g. pink noise or the sweep through
+   a known EQ, recorded on the Juli@ and compared with the model's curve.
 
 Open: whether to fade on commit, and how long (it needs a gain ramp, i.e. a second
 gain multiply or ramped gain words).

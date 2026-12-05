@@ -70,6 +70,7 @@ entity eq_rx_asrc is
     eq_cw_en     : in  std_logic := '0';
     eq_cw_addr   : in  unsigned(G_EQ_STAGE_LOG2 + 4 downto 0) := (others => '0');
     eq_cw_data   : in  std_logic_vector(31 downto 0) := (others => '0');
+    eq_busy      : out std_logic;                 -- the EQ is computing a sample (eq_ctl)
     -- output stream after the EQ (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;
@@ -272,7 +273,7 @@ begin
       in_valid => dp_valid, in_a => dp_a, in_b => dp_b,   -- held until the next dp_valid
       bank => eq_bank, bypass => eq_bypass, clear => eq_clear,
       cw_en => eq_cw_en, cw_addr => eq_cw_addr, cw_data => eq_cw_data,
-      busy => open, out_valid => eq_valid, out_a => eq_a, out_b => eq_b);
+      busy => eq_busy, out_valid => eq_valid, out_a => eq_a, out_b => eq_b);
 
   ---------------------------------------------------------------------------
   -- Transmitter (48 kHz, clocked by the same divider)

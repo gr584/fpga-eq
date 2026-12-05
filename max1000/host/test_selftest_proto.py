@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the MAX1000 UART ports (status v3, helpers).
+"""Tests of the host protocol of the MAX1000 UART ports (status v4, helpers).
 
     uv run pytest max1000/host/test_selftest_proto.py
 
@@ -6,6 +6,7 @@ The generator's sine table and arithmetic are tested in model/tests/test_testgen
 """
 
 import sys
+import zlib
 from pathlib import Path
 
 import numpy as np
@@ -15,6 +16,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 
 import selftest_proto as pr  # noqa: E402
+from model import eq_iir  # noqa: E402
 from model import testgen_model as tm  # noqa: E402
 from model import testgen_tables as tt  # noqa: E402
 
@@ -47,29 +49,33 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN_STATUS == 57 and pr.ST_VERSION == 3
-    st = _packet(pr.T_STATUS, 3, bytes(57))
-    bad = bytearray(_packet(pr.T_STATUS, 4, bytes(57)))
+    assert pr.LEN_STATUS == 62 and pr.ST_VERSION == 4
+    st = _packet(pr.T_STATUS, 3, bytes(62))
+    bad = bytearray(_packet(pr.T_STATUS, 4, bytes(62)))
     bad[20] ^= 1
     v1 = bytearray(42)
     v1[0], v1[37] = 0b11, 1                         # locked; format version 1
     old = _packet(pr.T_STATUS, 5, bytes(v1))         # a v1 record (old bitstream)
     odd = _packet(pr.T_STATUS, 6, bytes(50))         # no such length: skipped
     aud = _stereo(7, np.arange(16), -np.arange(16))  # a format 2 audio packet: skipped
-    stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + st
+    v3 = bytearray(57)
+    v3[0], v3[37] = 0b1, 3                           # rx locked; format version 3
+    old3 = _packet(pr.T_STATUS, 8, bytes(v3))
+    stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + old3 + st
     p = pr.Parser()
     out = []
     for i in range(0, len(stream), 37):              # arbitrary chunking
         out += p.feed(stream[i:i + 37])
-    assert [x.seq for x in out] == [3, 5, 3]
+    assert [x.seq for x in out] == [3, 5, 8, 3]
     assert p.crc_errors == 1
     assert p.skipped >= len(aud) + len(odd)
     assert out[0].version == 0 and out[1].version == 1     # the caller reports v1
     assert out[1].rx_locked and out[1].track_locked and out[1].input_sel == 0
+    assert out[2].version == 3 and out[2].eq_crc == 0 and out[2].eq_commits == 0
 
 
 def test_status_fields():
-    p = bytearray(57)
+    p = bytearray(62)
     p[0] = 0b0001_1011            # rx locked, tracker locked, source on, requested
     p[1] = (5 << 4) | 5
     p[2:6] = (2048 << 16).to_bytes(4, "little")
@@ -78,7 +84,7 @@ def test_status_fields():
     p[25:27] = (43).to_bytes(2, "little")
     p[27:29] = (65).to_bytes(2, "little")
     p[14], p[15] = 17, 250         # frames from port 1 / port 2
-    p[37] = 3
+    p[37] = 4
     p[38:42] = (98_307_692).to_bytes(4, "little")
     p[42] = 0b0010_0011            # input 3, activity on J6-7 only
     p[43] = 0b0001_0100            # pink, channel A only
@@ -88,11 +94,21 @@ def test_status_fields():
     p[52:54] = (40491).to_bytes(2, "little")
     p[54:56] = (60901).to_bytes(2, "little")
     p[56] = 200
+    p[57:61] = (0xCBF43926).to_bytes(4, "little")
+    p[61] = 7
     s = pr.Status.parse(0, bytes(p))
+    assert not s.eq_bypass and s.eq_bank == 0 and not s.eq_open
+    assert s.eq_crc == 0xCBF43926 and s.eq_commits == 7
+    for b0, byp, bank, opn in ((0x20, True, 0, False), (0x40, False, 1, False),
+                               (0x80, False, 0, True)):
+        p[0] = 0b0001_1011 | b0
+        x = pr.Status.parse(0, bytes(p))
+        assert (x.eq_bypass, x.eq_bank, x.eq_open) == (byp, bank, opn) and x.requested
+    p[0] = 0b0001_1011
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert s.frames_p1 == 17 and s.frames_p2 == 250
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
-    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 3
+    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 4
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     assert s.k_a == 43 and s.k_b == 65
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
@@ -100,9 +116,32 @@ def test_status_fields():
     assert s.f_inc == 0x89ABCDEF and s.sw_step == 0xFEDCBA
     assert s.sw_lo == 40491 and s.sw_hi == 60901 and s.sw_count == 200
     assert "in 3" in s.line() and "pink" in s.line() and "requested" in s.line()
+    assert "crc cbf43926" in s.line() and "commits 7" in s.line()
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
     assert s.frame_rate() == 98_307_692 / 512
     assert s.tone_cycles_per_output(43) == s.inc_cycles_per_output(43 << 20) == 43 / 2 ** 10
+
+
+def test_eq_upload_frames():
+    assert pr.eq_crc([]) == 0
+    # each word goes in as its little-endian bytes
+    assert pr.eq_crc([0x34333231]) == zlib.crc32(b"1234")
+    a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(63, 4, -5))], eq_iir.gain_word_db(-3))
+    img = eq_iir.bank_image(a, eq_iir.ChannelEq())
+    assert len(img) == pr.EQ_BANK_WORDS
+    assert pr.eq_crc(img) == eq_iir.bank_crc(img)
+    fr = pr.eq_upload(img, clear=True)
+    assert len(fr) == 7 * (pr.EQ_BANK_WORDS + 2)
+    assert fr[:7] == pr.command("A", 1)
+    assert fr[7:14] == pr.command("D", img[0])
+    assert fr[-7:] == pr.command("X", eq_iir.bank_crc(img))
+    assert pr.eq_upload(img)[:7] == pr.command("A", 0)
+    try:
+        pr.eq_upload(img[:-1])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a short upload must be refused")
 
 
 def test_helpers_match_model():

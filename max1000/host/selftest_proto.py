@@ -10,10 +10,10 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-    'T' (0x54) status, len 57, format version 3 (see Status.parse); sent every 4096
+    'T' (0x54) status, len 62, format version 4 (see Status.parse); sent every 4096
                outputs (85 ms) and after each 'T' command (then flagged `requested`).
-               Version 1 (len 42) and 2 records are parsed too, so the host can report
-               the version mismatch.
+               Version 1 (len 42), 2 and 3 (len 57) records are parsed too, so the host
+               can report the version mismatch.
 
 Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
 version 3 has none: the audio is checked on a recording of the S/PDIF output
@@ -41,20 +41,32 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'E' d = lo | hi << 16 (edges()): sweep edges, Q5.11 log2 of the phase increment,
         28672 <= lo < hi <= 63487 (sweep_q11())
     'K' d <= 3: channels on (bit 0 A, bit 1 B; an off channel sends 0)
+  EQ (rtl/eq/eq_ctl.vhd; eq_upload() builds the frames):
+    'A' start an upload into the bank not in use; d0 bit 0 = restart the filters (clear)
+        when it goes live
+    'D' d = the next coefficient word; a whole bank is EQ_BANK_WORDS words in address
+        order (model.eq_iir.bank_image); rejected (and the upload closed) without an
+        open upload or beyond the bank
+    'X' d = CRC-32 (zlib) of the words: the upload goes live if it is complete and the
+        CRC matches, otherwise it is rejected and nothing changes
+    'Y' d0 bit 0 = EQ bypass (the output is the input times the gain word; on after reset)
 """
 
 from __future__ import annotations
 
 import math
 import struct
+import zlib
 from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-LEN_STATUS = 57
+LEN_STATUS = 62
+LEN_STATUS_V3 = 57      # format versions 2 and 3
 LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
-LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V1)}
-ST_VERSION = 3
+LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V3, LEN_STATUS_V1)}
+ST_VERSION = 4
+EQ_BANK_WORDS = 256     # words in one EQ coefficient bank (16 stages per channel)
 BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
@@ -105,6 +117,19 @@ def command(cmd: str, value: int = 0) -> bytes:
     return b"\x5A" + body + bytes([(~sum(body)) & 0xFF])
 
 
+def eq_crc(words) -> int:
+    """The 'X' value for an upload: zlib's CRC-32 over the words as little-endian bytes."""
+    return zlib.crc32(b"".join((w & 0xFFFFFFFF).to_bytes(4, "little") for w in words))
+
+
+def eq_upload(words, clear: bool = False) -> bytes:
+    """The frames that load a whole EQ bank and commit it: 'A', one 'D' per word, 'X'."""
+    if len(words) != EQ_BANK_WORDS:
+        raise ValueError(f"an upload is {EQ_BANK_WORDS} words, got {len(words)}")
+    return (command("A", int(clear)) + b"".join(command("D", w) for w in words)
+            + command("X", eq_crc(words)))
+
+
 @dataclass
 class Status:
     seq: int
@@ -145,12 +170,18 @@ class Status:
     sw_lo: int             # sweep edges, Q5.11
     sw_hi: int
     sw_count: int          # sweeps started, mod 256
+    eq_bypass: bool        # EQ bypass (format 4)
+    eq_bank: int           # EQ active coefficient bank
+    eq_open: bool          # an EQ upload is open
+    eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
+    eq_commits: int        # EQ commits accepted, mod 256
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse a status payload. Version 1 (42 bytes: bytes 0..41 as in version 3)
-        and version 2 records (byte 0 b5..4 the stream mode, bytes 14..15 audio drops)
-        are parsed with the version 3 layout; `version` tells the caller."""
+        """Parse a status payload. Older records are parsed with the version 4 layout
+        (missing bytes read as 0): version 1 (42 bytes: bytes 0..41 as in version 4),
+        version 2 (byte 0 b5..4 the stream mode, bytes 14..15 audio drops) and version 3
+        (57 bytes, no EQ fields); `version` tells the caller."""
         f, r = p[0], p[1]
         if len(p) < LEN_STATUS:
             p = bytes(p) + bytes(LEN_STATUS - len(p))
@@ -180,6 +211,9 @@ class Status:
             sw_lo=struct.unpack_from("<H", p, 52)[0],
             sw_hi=struct.unpack_from("<H", p, 54)[0],
             sw_count=p[56],
+            eq_bypass=bool(f & 0x20), eq_bank=(f >> 6) & 1, eq_open=bool(f & 0x80),
+            eq_crc=struct.unpack_from("<I", p, 57)[0],
+            eq_commits=p[61],
         )
 
     @property
@@ -223,7 +257,10 @@ class Status:
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "
                 f"drop {self.status_drops} ovf {self.fifo_ovf} "
                 f"cmd {self.cmd_ok}/{self.cmd_bad} frames {self.frames_p1}/{self.frames_p2} "
-                f"out {self.out_count}" + (" (requested)" if self.requested else ""))
+                f"out {self.out_count} eq {'BYPASS' if self.eq_bypass else 'on'} "
+                f"bank {self.eq_bank} crc {self.eq_crc:08x} commits {self.eq_commits}"
+                + (" open" if self.eq_open else "")
+                + (" (requested)" if self.requested else ""))
 
 
 @dataclass
