@@ -3,9 +3,12 @@
 How the EQ settings get into the FPGA: a web page on the local network, served by a
 Seeed Studio XIAO ESP32C6 that talks to the FPGA over a UART.
 
-Status 2026-12-03: **planned, nothing built.** No firmware, RTL or wiring exists yet,
-and no ESP32 toolchain is installed. The board is in hand but not connected. The wiring
-is in [max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
+Status 2026-12-05: the FPGA side is **built**: the second command port (2026-12-04,
+tested in simulation) and the EQ commands (2026-12-05, tested in simulation and from the
+PC over USB on the board; [section 4](#4-fpga-side)). Everything else is **planned**: no
+firmware, no wiring, and no ESP32 toolchain is installed. The board is in hand but not
+connected. The wiring is in
+[max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own
 design), **our estimate**, **planned**.
@@ -110,16 +113,24 @@ supports. Not planned for now.
 
 ## 3. Link to the FPGA
 
-- **UART, 8N1, 1 Mbaud** to start (our choice). Traffic is small: a status record is
-  64 bytes every 85 ms (about 750 B/s), a full biquad set for both channels a few
-  hundred bytes, a 4096-tap stereo FIR about 24 KB (about 0.25 s at 1 Mbaud). The
-  FPGA's UART has fractional bit timing, so any rate works; the ESP32-C6 UART goes to
-  5 Mbaud (**unverified**). Raise it only if FIR uploads become slow.
+- **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
+  record is 69 bytes every 85 ms (about 810 B/s), a full biquad bank for both channels
+  1 KB as data (258 frames: 18 ms), a 4096-tap stereo FIR about 24 KB as data, about
+  42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
+  transmitter drives both TX pins. The FPGA's 16 × baud tick allows up to about
+  3 Mbaud at 98.3 MHz; the FT2232H makes 1, 2 and 3 Mbaud exactly. Raise it only if FIR
+  uploads become slow.
 - **Same framing as the USB link**
   ([max1000/README.md](../max1000/README.md#commands)): commands are 7 bytes,
-  `5A cmd d0 d1 d2 d3 chk`; the FPGA answers with the same `A5 5A type seq len payload
-  crc` packets, status records only (stream mode 3), no audio. One parser, one test
-  suite, and `host/selftest_proto.py` can talk to either port.
+  `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
+  status records only (format 4; since format 3 the audio stream is gone from the UART),
+  the same bytes to both ports. One parser, one test suite, and
+  `host/selftest_proto.py` can talk to either port.
+- **Status on request:** the FPGA sends a record every 85 ms anyway (so the XIAO sees
+  changes made over USB or with the button), and one right away for a `T` command,
+  flagged as requested (byte 0 b4). After a command the XIAO sends `T` and waits for the
+  next flagged record: about 1 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
+  `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
   at the XIAO. Pins, cable and the reasons are in
   [max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
@@ -128,47 +139,69 @@ supports. Not planned for now.
 
 ## 4. FPGA side
 
-All **planned**; the command letters are placeholders. Today's letters are `I R U M C N
-G W F L S E K`; the test suite uses `Q` as its example of a rejected letter, so `Q` stays
-unused.
+The second command port (2026-12-04) and the EQ commands (2026-12-05) are **built**.
+The letters in use are `I R U T C N G W F L S E K` and `A D X Y` for the EQ (`M`, the
+stream mode, went with the audio stream and is now rejected); the test suite uses `Q` as
+its example of a rejected letter, so `Q` stays unused.
 
-**Second command port.** A second UART instance (`ctl_rxd`, `ctl_txd`) beside the USB
-one. Each port has its own receiver and frame checker; a small arbiter hands complete,
-checked 7-byte frames to the one command decoder, one frame at a time. Status records
-go to both ports. Today's UART is 141 LEs (README, Results); the second port with its
-frame checker and the arbiter should be a few hundred LEs (our estimate).
+**Second command port (built).** `ctl_rxd` (MKR J2-4) and `ctl_txd` (J2-3) beside the
+USB port, equal rights, usable at the same time
+([max1000/README.md, Link](../max1000/README.md#link)):
 
-**Coefficient banks.** Two banks in block RAM: **active** (the EQ reads it) and
-**shadow** (commands write it).
+- Each port (`st_cmd_port` in `max1000/rtl/selftest_uart.vhd`) has its own receiver and
+  7-byte frame assembler with checksum check; a frame with a good checksum waits in its
+  port until the decoder is free (no frame being decoded, no command waiting for the
+  generator), port 1 first. A port's next frame is at least 20 µs away, so nothing is
+  lost when both send at once. Checksum errors count in the rejected counter; good
+  frames count per port (status bytes 14, 15), so the PC can see the XIAO's traffic.
+- To save logic, all UART parts share one 16 × baud tick, and **one transmitter feeds
+  both TX pins** (each through its own output register): both hosts get every status
+  record. Cost: two ports 92 + 94 LEs, tick 15, transmitter 29 (fit report,
+  2026-12-04); with the audio stream gone the whole design shrank by 165 LEs to 7,320.
+- Tested in `tb_selftest`'s `ports` test (frames on both ports on the same clock,
+  interleaved, a bad checksum on one against a good frame on the other, `T` on each).
+  Not yet on hardware: nothing is wired to J2-3/J2-4.
 
-| Command (placeholder) | Data | Effect |
+**Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
+**shadow** (commands write it). The commands and their rules are in
+[eq-iir-design.md, Commands](eq-iir-design.md#commands), the frame formats in
+[max1000/README.md](../max1000/README.md#commands):
+
+| Command | Data | Effect |
 |---|---|---|
-| `A` address | word address in the shadow bank (channel, stage, coefficient) | sets the write pointer |
-| `D` data | one 32-bit word | writes at the pointer, pointer + 1; adds the word to a running checksum |
-| `X` commit | checksum of the words written since the last commit, + flags (fade) | if the checksum matches, swaps banks between two output samples and copies the new active bank into the shadow; otherwise rejects and changes nothing |
-| `Y` bypass | 0 / 1 | EQ bypass (the default after configuration and reset is 1) |
-| `P` preamp | gain in 0.5 dB steps, ≤ 0 dB | digital gain before the EQ, so boosts have headroom |
+| `A` start | d0 bit 0 = clear | opens an upload into the shadow bank |
+| `D` word | one 32-bit word | the next word of the bank (256 in address order) |
+| `X` commit | CRC-32 (zlib) of the 256 words | if complete and the CRC matches: the shadow goes live (with clear if `A` asked for it); otherwise rejected, nothing changes |
+| `Y` bypass | 0 / 1 | EQ bypass (on after configuration and reset) |
 
-- The checksum in `X` means an interrupted upload, a lost frame or writes from both
-  ports at once can never go live half-done: the commit is rejected and the sender
-  starts again.
+- **Whole banks only** (decided 2026-12-05): the sender always writes all 256 words
+  (18 ms at 1 Mbaud), so no copy engine is needed, and the CRC of the live upload
+  identifies the whole active bank.
+- The CRC in `X` means an interrupted upload, a lost frame or writes from both ports at
+  once can never go live half-done: the commit is rejected and the sender starts again.
 - **Clicks:** a bank swap between two samples changes the filters at once. Small
-  changes are inaudible; for large ones `X` can ask for a fade (ramp the output down
-  over a few ms, swap, ramp up). Whether the biquad state is kept or cleared at the swap
-  is decided with the EQ design.
-- **Status record** (format version 3): bypass, preamp, the active bank's checksum, a
-  commit counter, and the existing counters for accepted and rejected commands. From
-  the checksum the XIAO knows whether the FPGA holds the preset it expects, including
-  after an FPGA reset or a new bitstream (then it reloads).
+  changes are inaudible and keep the filters' history (commit without clear). Large
+  ones need the clear (decided 2026-12-05,
+  [eq-iir-design.md](eq-iir-design.md#bank-switches-bypass-clear)): with the old
+  history, a low-frequency resonator can ring at full scale. A clear still starts the
+  filters with a step; a fade (ramp the output down over a few ms, swap with clear,
+  ramp up) would hide it, and is not built.
+- **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
+  per channel, unity 2^20), applied after the cascade, whose nodes have +12 dB headroom.
+- **Status record** (format version 4): bypass, active bank, "upload open", the active
+  bank's CRC, a commit counter, and the existing counters for accepted and rejected
+  commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
+  including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
+  reloads).
 - **Precedence:** none. Both ports have equal rights, last command wins. The XIAO
   follows changes made over USB or with the button (the input select, for example)
   through the status record, and the web page shows them.
-- **Word formats** (coefficient widths, number of stages per channel, FIR taps) come
-  with the EQ core. CLAUDE.md's rules of thumb apply: at least 32-bit biquad
-  coefficients, 48-bit accumulators. Values wider than 32 bits take two `D` words.
+- **Word formats:** settled by the EQ core ([eq-iir-design.md](eq-iir-design.md)):
+  32-bit Q3.29 coefficient words, 5 per stage (`b0, b1, b2, −a1, −a2`), 16 stages per
+  channel, one gain word per channel.
 
-**Room in the 10M08:** the merged build already uses 93 % of the logic elements
-(README, Results). The control port is small, but the EQ itself will need room:
+**Room in the 10M08:** with the EQ and its commands the build uses 7,809 of 8,064 LEs
+(97 %, 2026-12-05, README, Results); 255 are left. If something else does not fit:
 dropping the test generator from a product build frees about 1,100 LEs; otherwise the
 upgrade boards in CLAUDE.md.
 
@@ -187,7 +220,7 @@ upgrade boards in CLAUDE.md.
   status); preset store; filter design.
 - **Storage** (4 MB flash): two OTA app slots, NVS for settings and Wi-Fi credentials,
   a file system for the web page and the presets (JSON, plus FIR taps later).
-- **Start-up:** connect Wi-Fi; read a status record; if the FPGA's active checksum is not
+- **Start-up:** connect Wi-Fi; read a status record (`T`); if the FPGA's active checksum is not
   that of the active preset, upload the preset, commit, then clear bypass. The same
   check runs whenever a status record shows a checksum change the XIAO did not make
   (FPGA reset or reprogrammed).
@@ -284,10 +317,10 @@ against the same model's sample-by-sample output, as the other cores are.
 | Level | How | Needs |
 |---|---|---|
 | Filter design and quantization | pytest: Python model against golden vectors; the ESP32's C code built on the PC against the same vectors | nothing |
-| FPGA control port | VUnit: two UART ports, arbiter, shadow / commit, checksum reject, fade, status record v3; GHDL and NVC as for every test | nothing |
-| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record | MAX1000 on USB |
+| FPGA control port | VUnit: two UART ports and the arbiter (done: `tb_selftest` `ports`), shadow / commit, CRC reject, status record v4 (done: `tb_eq_ctl`, `tb_selftest` `eq`); NVC as for every test | nothing |
+| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record and the levels on the Juli@ (done: `selftest.py --eq`) | MAX1000 on USB |
 | Firmware + web page | mock-FPGA build; Claude runs HTTP requests (curl or Python) and a headless browser against the page | XIAO on USB-C and on Wi-Fi; a network path from the PC running the tests |
-| End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the USB stream captures the output; compare the measured response to the model's | everything wired |
+| End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the test bed's Juli@ records the output (`max1000/host/juli.py`); compare the measured response to the model's | everything wired |
 
 **Network for the tests:** the XIAO joins the user's 2.4 GHz Wi-Fi. The computer that
 runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridges
@@ -302,9 +335,12 @@ console.
 
 1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
    of this document), and the commands above on the **existing** USB UART; tested
-   from Python. No XIAO needed.
-2. **Second UART port** and arbiter; pins in the build; VUnit.
-3. **Filter design in the Python model**, golden vectors.
+   from Python. No XIAO needed. Done 2026-12-05 ([eq-iir-design.md](eq-iir-design.md)).
+2. **Second UART port** and arbiter; pins in the build; VUnit. Done 2026-12-04 (before
+   step 1, together with removing the UART audio stream).
+3. **Filter design in the Python model**, golden vectors. The design and quantization
+   functions exist (`model/eq_iir.py`, 2026-12-05); the golden vectors for the ESP32
+   don't yet.
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
    design checked against the golden vectors. Install ESP-IDF then.
 5. **Web page**, tested over the network.
@@ -314,9 +350,8 @@ console.
 
 ## 13. Open questions
 
-- Number of biquad stages per channel and the coefficient format: from the EQ design
-  and the room left in the FPGA.
-- Fade on commit: needed, and how long?
+- Fade on commit: needed, and how long? (The stage count, the coefficient format and
+  the commands are settled.)
 - Wi-Fi in the final place good enough, or a W5500 for wired LAN? External antenna if
   the box is metal.
 - Where the XIAO sits in the final box, and one 5 V supply for both boards.
@@ -334,7 +369,7 @@ console.
   and the pin multiplexing page (both should settle the **unverified** items above).
 - Espressif, ESP32-C6 datasheet and ESP-IDF documentation: not re-read for this
   document; the items taken from them are marked **unverified**.
-- [max1000/README.md](../max1000/README.md): the command and stream format, the
-  resource use of the merged build.
+- [max1000/README.md](../max1000/README.md): the command and record format, the
+  resource use of the build.
 - [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md): REW API, UMIK, FIR
   latency.

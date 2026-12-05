@@ -35,6 +35,8 @@ set_global_assignment -name VHDL_FILE ../../rtl/asrc/asrc_datapath.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/spdif/spdif_rx.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/spdif/spdif_tx.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/track/asrc_track.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/eq/eq_iir.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/eq/eq_ctl.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/system/eq_rx_asrc.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_tables_pkg.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_pkg.vhd
@@ -89,6 +91,12 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_out1
 set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to spdif_out2
 set_instance_assignment -name CURRENT_STRENGTH_NEW 8MA -to spdif_out2
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to spdif_out2
+
+set_instance_assignment -name IO_STANDARD "3.3 V SCHMITT TRIGGER" -to ctl_rxd
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to ctl_rxd
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to ctl_txd
+set_instance_assignment -name CURRENT_STRENGTH_NEW 4MA -to ctl_txd
+set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to ctl_txd
 
 # External pin locations
 set_global_assignment -name SOURCE_TCL_SCRIPT_FILE pins.tcl

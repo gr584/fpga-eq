@@ -15,11 +15,18 @@
 #   spdif_out2  PIN_K2   Pmod J6-9 (PIO_07), bank 2  -> R301 220 ohm -> C301 -> R302 || T301
 #                                                      (isolated coax output)
 #
-# GND J6-5 / J6-11, 3.3 V J6-6 / J6-12 (one pair per row). J6-2, J6-4, J6-8, J6-10 and
-# every MKR J1/J2 pin are unused (tri-stated inputs).
+# GND J6-5 / J6-11, 3.3 V J6-6 / J6-12 (one pair per row). J6-2, J6-4, J6-8, J6-10 are
+# unused (tri-stated inputs).
+#
+#   control port (XIAO ESP32C6, docs/max1000-wiring.md section 11), cable W401:
+#   ctl_txd     PIN_J13  MKR J2-3 (D8), bank 5  -> R402 1 kohm -> XIAO D5 (UART1 RX)
+#   ctl_rxd     PIN_K11  MKR J2-4 (D9), bank 5  <- R401 1 kohm <- XIAO D4 (UART1 TX)
+#   GND on J2-11. Every other MKR J1/J2 pin is unused (tri-stated inputs).
 # Not a port yet: X101 24.576 MHz OUT -> MKR J1-12 (D3, PIN_H4, CLK1p), planned.
 # M3 is also PLL_L_CLKOUTn and N3 is DPCLK1; neither matters for an input.
 set_location_assignment PIN_M3 -to spdif_in1
 set_location_assignment PIN_M2 -to spdif_out1
 set_location_assignment PIN_N3 -to spdif_in2
 set_location_assignment PIN_K2 -to spdif_out2
+set_location_assignment PIN_J13 -to ctl_txd
+set_location_assignment PIN_K11 -to ctl_rxd

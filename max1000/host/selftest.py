@@ -1,10 +1,12 @@
-"""MAX1000 test host: reads the UART stream, selects the input, drives the test generator, checks quality.
+"""MAX1000 test host: status over the USB UART, audio from the test bed's Juli@; selects the input, drives the test generator, checks quality.
 
     uv run python max1000/host/selftest.py                     # input 3 (generator), current rate, 2 s
     uv run python max1000/host/selftest.py --rates 44.1k,96k   # switch the internal source, test each
     uv run python max1000/host/selftest.py --rates 48k --ppm -300 --seconds 5
     uv run python max1000/host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
     uv run python max1000/host/selftest.py --no-gen            # skip the generator waveform checks
+    uv run python max1000/host/selftest.py --no-eq             # skip the EQ command checks
+    uv run python max1000/host/selftest.py --no-audio          # status checks only (no test bed)
     uv run python max1000/host/selftest.py --input 1           # external source on J6-1 (row 1)
     uv run python max1000/host/selftest.py --input 2 --seconds 5   # external source on J6-7 (row 2)
     uv run python max1000/host/selftest.py --monitor 10        # only print status lines
@@ -12,14 +14,25 @@
     uv run python max1000/host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
 
 The board must run the one bitstream, max1000/quartus/output_files/eq_max1000.sof (build:
-max1000/build.sh, load: max1000/program.sh). Stream format and commands:
+max1000/build.sh, load: max1000/program.sh). Record format and commands:
 selftest_proto.py and max1000/README.md ("Test generator and UART link").
+
+Audio: since status format 3 the UART carries only status records. The 48 kHz output is
+recorded by the test bed's Juli@ from the coax output (J6 row 2 -> coax board -> panel
+RCA J304 -> Juli@ coax in), streamed here over SSH while the test runs (juli.py; it sets
+the Juli@ to `IEC958 In` and back). A capture is the stretch of that recording between
+two marks; each mark comes at least 0.3 s after the last command, which covers the
+recording's delay (about 20 ms) and the ASRC's transient. Mutes and gaps show as runs of
+exact zeros (a -1 dBFS sine never gives more than one), and every status record that
+arrives during a capture is checked for mute and lock. With --no-audio no recording is
+made and only the status checks run.
 
 --input 3 (default, test mode): selects the internal generator ('I' 3) and sets it to a
 known state (dual sine 'W' 0, 0 dB 'L' 0, both channels 'K' 3). Per rate: wait for
 receiver + tracker lock (and --settle seconds for the tracker's narrow gears), clear the
 FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
-  * the link: no CRC errors, no lost or dropped packets, no FIFO overflow;
+  * the link: no CRC errors, no dropped status records, no FIFO overflow; the recording
+    complete (no arecord overruns, the expected number of samples);
   * the receiver: locked at the source's rate, channel status = the source's fs code, no
     parity / coding errors, no unlock of the receiver or the tracker, never muted;
   * the tracker: input period within --period-tol ppm of the NCO's exact period;
@@ -30,12 +43,21 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     cycles per output sample = k * ui_inc / 2^40), level within --level-tol dB of
     -1 dBFS;
   * robustness (--robust, default): --glitches single glitches on the source line are
-    concealed (coding errors counted, no unlock, no muted packet); with channel-status
-    bit 1 set (non-audio) the output mutes while rx and tracker stay locked, and unmutes
-    when it is cleared again;
-  * the generator (--gen, default): commanded sine (level, exact frequency, THD+N),
-    channel routing, silence, white noise, pink noise and the log sweep (see gen_checks);
-    afterwards the generator is set back to the dual sine and its F/S/E values.
+    concealed (coding errors counted, no unlock, no muted record, no run of zeros); with
+    channel-status bit 1 set (non-audio) the output mutes (every recorded sample 0)
+    while rx and tracker stay locked, and unmutes when it is cleared again;
+  * the generator (--gen, default; needs the audio): commanded sine (level, exact
+    frequency, THD+N), channel routing, silence, white noise, pink noise and the log
+    sweep (see gen_checks); afterwards the generator is set back to the dual sine and its
+    F/S/E values;
+  * the EQ commands (--eq, default; see eq_checks): an incomplete upload is rejected and
+    changes nothing; an EQ designed at the two tones (a peak on A, a shelf and a peak on
+    B, output gains) goes live with clear (status: CRC, bank, commit counter, bypass off),
+    and each tone's level equals the quantized EQ's response times the gain word; with
+    bypass the gain word alone; a small edit committed without clear; then flat again.
+    The status checks also run with --no-audio.
+Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass on, so
+an EQ left loaded by an earlier run doesn't change the levels.
 
 --input 1 / 2 (an external S/PDIF source on that J6 row): selects it, waits for lock,
 captures --seconds and checks the link, lock (never muted, no unlocks) and receiver errors;
@@ -46,7 +68,7 @@ only). --rates, --ppm, --robust and --gen do not apply.
 needed (for recordings and for the bring-up checklist). With --wave / --level / --route the
 generator is set too, with --rates RATE (one rate) and --ppm the internal source; then it
 exits, or prints status lines for --monitor seconds first. The generator and the source run
-whatever input is selected; they reach the output only with input 3.
+whatever input is selected; they reach the output only with input 3. No recording.
 Exit status 0 only if every check passes.
 """
 
@@ -55,6 +77,7 @@ from __future__ import annotations
 import argparse
 import sys
 import time
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -66,12 +89,16 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 
+import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
+from model import eq_iir  # noqa: E402
 
 SERIAL_NO = "AR1PA6Y0B"
 FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
+CMD_SETTLE = 0.3        # s between the last command and the start of a capture
+MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
 
 
 def find_port() -> str:
@@ -85,20 +112,23 @@ class Link:
     def __init__(self, port: str, baud: int, verbose: bool):
         self.ser = serial.Serial(port, baud, timeout=0.02)
         try:
-            self.ser.set_buffer_size(rx_size=1 << 20, tx_size=4096)
+            self.ser.set_buffer_size(rx_size=1 << 16, tx_size=4096)
         except (AttributeError, serial.SerialException):
             pass
         self.ser.reset_input_buffer()
         self.parser = pr.Parser()
         self.status: pr.Status | None = None
         self.n_status = 0
+        self.recent: list[pr.Status] = []     # the last records, oldest first
         self.verbose = verbose
-        self.audio_sink = None       # callable(Audio) while capturing
         self.status_sink = None      # callable(Status) while capturing
         self._last_print = 0.0
 
     def send(self, cmd: str, value: int = 0) -> None:
-        self.ser.write(pr.command(cmd, value))
+        self.send_raw(pr.command(cmd, value))
+
+    def send_raw(self, frames: bytes) -> None:
+        self.ser.write(frames)
         self.ser.flush()
 
     def pump(self, seconds: float) -> None:
@@ -108,65 +138,106 @@ class Link:
             data = self.ser.read(min(n, 1 << 16) if n else 1)
             if not data:
                 continue
-            for pk in self.parser.feed(data):
-                if isinstance(pk, pr.Status):
-                    self.status = pk
-                    self.n_status += 1
-                    if self.status_sink is not None:
-                        self.status_sink(pk)
-                    now = time.monotonic()
-                    if self.verbose and now - self._last_print >= 0.5:
-                        print("  " + pk.line())
-                        self._last_print = now
-                elif self.audio_sink is not None:
-                    self.audio_sink(pk)
+            for st in self.parser.feed(data):
+                self.status = st
+                self.n_status += 1
+                self.recent.append(st)
+                del self.recent[:-256]
+                if self.status_sink is not None:
+                    self.status_sink(st)
+                now = time.monotonic()
+                if self.verbose and now - self._last_print >= 0.5:
+                    print("  " + st.line())
+                    self._last_print = now
 
     def wait_status(self, pred, timeout: float) -> pr.Status | None:
+        """The first record arriving from now on for which pred is true."""
         end = time.monotonic() + timeout
         seen = self.n_status
         while time.monotonic() < end:
-            self.pump(0.05)
-            if self.status is not None and self.n_status > seen and pred(self.status):
-                return self.status
+            self.pump(0.02)
+            new = self.n_status - seen
+            for st in self.recent[-new:] if new else []:
+                if pred(st):
+                    return st
+            seen = self.n_status
         return None
+
+    def request(self, timeout: float = 1.0) -> pr.Status | None:
+        """A status record taken now: 'T', then the record flagged as its answer."""
+        self.send("T")
+        return self.wait_status(lambda s: s.requested, timeout)
 
 
 def ui_increment(fs: int, ppm: float, clk_hz: int) -> int:
     return int(round(128 * fs * (1 + ppm * 1e-6) / clk_hz * 2 ** 32))
 
 
-def capture(link: Link, seconds: float):
-    """Clear the counters, capture `seconds` of audio. Returns (AudioTrack, packets in
-    order, status records seen during the capture as (number of audio packets received
-    before it, Status), final status, CRC errors)."""
-    link.send("C")
-    link.pump(0.2)
-    track = pr.AudioTrack()
-    packets: list = []
+@dataclass
+class Capture:
+    a: np.ndarray                # recorded output, channel A (empty with --no-audio)
+    b: np.ndarray
+    seconds: float
+    st: pr.Status                # requested right after the capture
+    crc: int                     # CRC errors during the capture
+    stats: list = field(default_factory=list)   # status records during the capture
+
+    def muted_records(self) -> int:
+        """Status records during the capture that show a mute or an unlock."""
+        return sum(1 for s in self.stats + [self.st]
+                   if s.muted or not (s.rx_locked and s.track_locked))
+
+
+def capture(link: Link, rec: juli.JuliRec | None, seconds: float, clear: bool = True) -> Capture:
+    """Clear the counters (unless not clear), record `seconds` of the output; the status
+    records arriving meanwhile and one requested right after come with it."""
+    if clear:
+        link.send("C")
+        link.pump(0.1)
     stats: list = []
     crc0 = link.parser.crc_errors
-
-    def sink(p):
-        track.add(p)
-        packets.append(p)
-
-    link.audio_sink = sink
-    link.status_sink = lambda s: stats.append((len(packets), s))
+    link.status_sink = stats.append
+    f0 = rec.frames() if rec else 0
     link.pump(seconds)
-    link.audio_sink = None
+    f1 = rec.frames() if rec else 0
     link.status_sink = None
-    link.pump(0.2)                       # one more status after the capture
-    return track, packets, stats, link.status, link.parser.crc_errors - crc0
+    st = link.request() or link.status
+    if rec:
+        a, b = rec.get(f0, f1)
+    else:
+        a = b = np.zeros(0, dtype=np.int32)
+    return Capture(a, b, seconds, st, link.parser.crc_errors - crc0, stats)
 
 
-def link_ok(check, track, st, crc) -> None:
-    check(crc == 0 and track.lost_packets == 0 and st.audio_drops == 0 and st.status_drops == 0
-          and st.fifo_ovf == 0,
-          f"link: {track.packets} audio packets, CRC errors {crc}, lost {track.lost_packets}, "
-          f"FPGA drops {st.audio_drops}/{st.status_drops}, FIFO overflows {st.fifo_ovf}")
+def link_ok(check, cap: Capture, rec: juli.JuliRec | None) -> None:
+    st = cap.st
+    n_rec = len(cap.a)
+    rec_ok = rec is None or (n_rec >= 0.95 * cap.seconds * FS_OUT and not rec.problems())
+    check(cap.crc == 0 and st.status_drops == 0 and st.fifo_ovf == 0 and rec_ok,
+          f"link: {len(cap.stats)} status records, CRC errors {cap.crc}, FPGA drops "
+          f"{st.status_drops}, FIFO overflows {st.fifo_ovf}"
+          + ("" if rec is None else
+             f"; Juli@ {n_rec} samples in {cap.seconds:g} s"
+             + (f", arecord: {'; '.join(rec.problems())}" if rec.problems() else "")))
 
 
-def run_rate(link: Link, name: str, args) -> bool:
+def lock_ok(check, cap: Capture, code: int | None, n_in: int, tone: bool) -> None:
+    """Locked (at `code`, if given) on input n_in, never muted or unlocked: no status
+    record during the capture showed it and (for a tone) the recording has no run of
+    zeros."""
+    st = cap.st
+    zr = juli.max_zero_run(cap.a, cap.b) if tone and len(cap.a) else 0
+    check(st.input_sel == n_in and st.rx_locked and st.track_locked and not st.muted
+          and (code is None or st.rx_rate == code) and cap.muted_records() == 0
+          and zr <= MAX_ZERO_RUN and st.rx_unlocks == 0 and st.track_unlocks == 0,
+          f"lock: input {st.input_sel}, rx {pr.RATE_NAME.get(st.rx_rate, '?')}"
+          + (f" (source {pr.RATE_NAME[code]})" if code is not None else "")
+          + f", records muted/unlocked {cap.muted_records()} of {len(cap.stats) + 1}"
+          + (f", longest zero run {zr} samples" if tone and len(cap.a) else "")
+          + f", unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}")
+
+
+def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
     code = RATE_CODE.get(name, -1)          # -1 = keep the current source
     print(f"== source {name}" + (f", {args.ppm:+g} ppm" if args.ppm is not None and code > 0 else ""))
     if name != "keep":
@@ -182,6 +253,14 @@ def run_rate(link: Link, name: str, args) -> bool:
         st = link.wait_status(lambda s: s.input_sel == pr.INPUT_GEN and s.src_rate == 0
                               and not s.rx_locked and s.muted, args.lock_timeout)
         ok = st is not None
+        if ok and rec:
+            link.pump(CMD_SETTLE)
+            f0 = rec.frames()
+            link.pump(0.3)
+            a, b = rec.get(f0, rec.frames())
+            ok = len(a) > 0 and not np.any(a) and not np.any(b)
+            print(f"  source off: {len(a)} recorded samples, {np.count_nonzero(a) + np.count_nonzero(b)}"
+                  " non-zero (expected 0)")
         print(f"  source off: receiver {'unlocked and output muted' if ok else 'did NOT unlock/mute'}")
         if st:
             print("  " + st.line())
@@ -201,7 +280,8 @@ def run_rate(link: Link, name: str, args) -> bool:
     print(f"  locked after <= {time.monotonic() - t0:.2f} s; settling {args.settle} s")
     link.pump(args.settle)
 
-    track, _, _, st, crc = capture(link, args.seconds)
+    cap = capture(link, rec, args.seconds)
+    st = cap.st
 
     ok = True
 
@@ -212,13 +292,8 @@ def run_rate(link: Link, name: str, args) -> bool:
 
     fs = pr.RATE_HZ[code]
     print("  " + st.line())
-    link_ok(check, track, st, crc)
-    check(st.input_sel == pr.INPUT_GEN and st.rx_locked and st.track_locked and not st.muted
-          and st.rx_rate == code and track.muted_packets == 0 and st.rx_unlocks == 0
-          and st.track_unlocks == 0,
-          f"lock: input {st.input_sel}, rx {pr.RATE_NAME[st.rx_rate]} (source "
-          f"{pr.RATE_NAME[code]}), muted packets "
-          f"{track.muted_packets}, unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}")
+    link_ok(check, cap, rec)
+    lock_ok(check, cap, code, pr.INPUT_GEN, tone=True)
     check(st.parity_err == 0 and st.frame_err == 0,
           f"receiver errors: parity {st.parity_err}, coding {st.frame_err}")
     check(st.cs_fs_code == pr.CS_FS[fs], f"channel status {st.cs:010x}: fs code "
@@ -231,41 +306,45 @@ def run_rate(link: Link, name: str, args) -> bool:
           f"tracker period {per:.4f} clocks, NCO {exp:.4f} ({pppm:+.3f} ppm; source offset "
           f"{src_ppm:+.1f} ppm)")
 
-    a, b = track.longest(pr.T_STEREO)
-    n = min(len(a), args.max_samples)
-    check(n >= 4096, f"longest gap-free stereo run: {len(a)} samples ({len(a) / FS_OUT:.2f} s)")
-    if n < 4096:
-        return False
-    a, b = a[:n].astype(float), b[:n].astype(float)
-    for ch, x, k in (("A", a, st.k_a), ("B", b, st.k_b)):
-        cyc = st.tone_cycles_per_output(k)
-        f_exp = FS_OUT * cyc
-        r = an.analyze_tone(x, FS_OUT)
-        thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
-        f, amp, _, dc, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
-        ferr = (f / f_exp - 1) * 1e6
-        lvl = 20 * np.log10(amp / pr.SINE_AMP)
-        hz = cyc * st.clk_hz / 2048
-        check(thdn <= args.thdn_limit,
-              f"{ch}: THD+N {thdn:.1f} dB (windowed {r.thdn_db:.1f} dB, SNR {r.snr_db:.1f} dB, "
-              f"THD {r.thd_db:.1f} dB) over {n} samples")
-        check(abs(ferr) <= args.freq_tol,
-              f"{ch}: tone {f:.5f} Hz in 48k units (expected {f_exp:.5f}, {ferr:+.3f} ppm; "
-              f"{hz:.3f} Hz real with a 12.000 MHz crystal), k = {k}")
-        check(abs(lvl) <= args.level_tol, f"{ch}: level {lvl:+.4f} dB re -1 dBFS, dc {dc:.1f} LSB")
-    if args.save:
-        out = Path(args.save)
-        out.mkdir(parents=True, exist_ok=True)
-        np.savez(out / f"capture_{name}.npz", a=a, b=b, fs=FS_OUT, ui_inc=st.ui_inc,
-                 k_a=st.k_a, k_b=st.k_b, clk_hz=st.clk_hz)
+    if rec is None:
+        print("  (--no-audio: no tone, robustness audio or generator checks)")
+    else:
+        n = min(len(cap.a), args.max_samples)
+        check(n >= 4096, f"recording: {len(cap.a)} samples ({len(cap.a) / FS_OUT:.2f} s)")
+        if n < 4096:
+            return False
+        a, b = cap.a[:n].astype(float), cap.b[:n].astype(float)
+        for ch, x, k in (("A", a, st.k_a), ("B", b, st.k_b)):
+            cyc = st.tone_cycles_per_output(k)
+            f_exp = FS_OUT * cyc
+            r = an.analyze_tone(x, FS_OUT)
+            thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
+            f, amp, _, dc, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
+            ferr = (f / f_exp - 1) * 1e6
+            lvl = 20 * np.log10(amp / pr.SINE_AMP)
+            hz = cyc * st.clk_hz / 2048
+            check(thdn <= args.thdn_limit,
+                  f"{ch}: THD+N {thdn:.1f} dB (windowed {r.thdn_db:.1f} dB, SNR {r.snr_db:.1f} dB, "
+                  f"THD {r.thd_db:.1f} dB) over {n} samples")
+            check(abs(ferr) <= args.freq_tol,
+                  f"{ch}: tone {f:.5f} Hz in 48k units (expected {f_exp:.5f}, {ferr:+.3f} ppm; "
+                  f"{hz:.3f} Hz real with a 12.000 MHz crystal), k = {k}")
+            check(abs(lvl) <= args.level_tol, f"{ch}: level {lvl:+.4f} dB re -1 dBFS, dc {dc:.1f} LSB")
+        if args.save:
+            out = Path(args.save)
+            out.mkdir(parents=True, exist_ok=True)
+            np.savez(out / f"capture_{name}.npz", a=a, b=b, fs=FS_OUT, ui_inc=st.ui_inc,
+                     k_a=st.k_a, k_b=st.k_b, clk_hz=st.clk_hz)
     if args.robust:
-        ok &= robustness(link, args, check)
-    if args.gen:
-        ok &= gen_checks(link, args, check)
+        ok &= robustness(link, rec, args, check)
+    if args.eq:
+        ok &= eq_checks(link, rec, args, check)
+    if args.gen and rec is not None:
+        ok &= gen_checks(link, rec, args, check)
     return ok
 
 
-def robustness(link: Link, args, check) -> bool:
+def robustness(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     """Glitches on the source line are concealed; a non-audio source mutes the output."""
     ok0 = True
 
@@ -274,22 +353,27 @@ def robustness(link: Link, args, check) -> bool:
         check(cond, what)
         ok0 &= bool(cond)
 
-    # 1) single glitches (one coding violation each), ~40 ms apart
+    # 1) single glitches (one coding violation each), ~40 ms apart, inside one capture
     link.send("C")
-    link.pump(0.2)
-    track = pr.AudioTrack()
-    link.audio_sink = track.add
+    link.pump(0.1)
+    stats: list = []
+    link.status_sink = stats.append
+    f0 = rec.frames() if rec else 0
     for _ in range(args.glitches):
         link.send("G")
         link.pump(0.04)
-    link.pump(0.2)
-    link.audio_sink = None
-    st = link.status
-    chk(st.rx_locked and st.track_locked and track.muted_packets == 0 and st.rx_unlocks == 0
-        and st.track_unlocks == 0 and args.glitches <= st.frame_err <= 3 * args.glitches,
+    link.pump(CMD_SETTLE)
+    f1 = rec.frames() if rec else 0
+    link.status_sink = None
+    st = link.request() or link.status
+    n_mut = sum(1 for s in stats + [st] if s.muted or not (s.rx_locked and s.track_locked))
+    zr = juli.max_zero_run(*rec.get(f0, f1)) if rec else 0
+    chk(st.rx_locked and st.track_locked and n_mut == 0 and zr <= MAX_ZERO_RUN
+        and st.rx_unlocks == 0 and st.track_unlocks == 0
+        and args.glitches <= st.frame_err <= 3 * args.glitches,
         f"{args.glitches} glitches: coding errors {st.frame_err}, parity errors {st.parity_err}, "
-        f"unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}, muted packets "
-        f"{track.muted_packets} of {track.packets}")
+        f"unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}, records muted {n_mut} of "
+        f"{len(stats) + 1}" + (f", longest zero run {zr} samples" if rec else ""))
 
     # 2) non-audio channel status: muted within a few blocks, tracker stays locked
     t0 = time.monotonic()
@@ -299,15 +383,134 @@ def robustness(link: Link, args, check) -> bool:
         "non-audio source (CS bit 1): output " +
         (f"muted after <= {time.monotonic() - t0:.2f} s, rx and tracker still locked"
          if st else "NOT muted"))
+    link.pump(CMD_SETTLE)
+    f0 = rec.frames() if rec else 0
     link.pump(0.3)
-    st = link.status
-    chk(st is not None and st.muted, "non-audio source: still muted 0.3 s later")
+    st = link.request() or link.status
+    if rec:
+        a, b = rec.get(f0, rec.frames())
+        nz = int(np.count_nonzero(a) + np.count_nonzero(b))
+        chk(st is not None and st.muted and len(a) > 0.25 * FS_OUT and nz == 0,
+            f"non-audio source: still muted 0.3 s later, {len(a)} recorded samples, {nz} non-zero")
+    else:
+        chk(st is not None and st.muted, "non-audio source: still muted 0.3 s later")
     t0 = time.monotonic()
     link.send("N", 0)
     st = link.wait_status(lambda s: not s.muted and not (s.cs >> 1) & 1, 2.0)
     chk(st is not None, "PCM again: output " +
         (f"unmuted after <= {time.monotonic() - t0:.2f} s" if st else "NOT unmuted"))
-    link.pump(0.3)
+    link.pump(CMD_SETTLE)
+    return ok0
+
+
+FLAT = (eq_iir.ChannelEq(), eq_iir.ChannelEq())      # identity filters, unity gain
+
+
+def eq_upload(link: Link, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq,
+              clear: bool) -> tuple[int, pr.Status | None]:
+    """Load (a, b) into the bank not in use and commit it ('A', 256 'D', 'X'): about
+    18 ms at 1 Mbaud. Returns the upload's CRC and a status record requested after it."""
+    img = eq_iir.bank_image(a, b)
+    link.send_raw(pr.eq_upload(img, clear))
+    link.pump(0.03)
+    return eq_iir.bank_crc(img), link.request()
+
+
+def eq_reset(link: Link) -> bool:
+    """A flat EQ (identity, unity gain) live, with clear, and bypass on."""
+    crc, st = eq_upload(link, *FLAT, clear=True)
+    link.send("Y", 1)
+    link.pump(0.02)
+    st = link.request()
+    ok = st is not None and st.eq_crc == crc and st.eq_bypass and not st.eq_open
+    print(f"  EQ flat, bypass on: {'ok' if ok else 'FAIL'}" + (f" ({st.line()})" if st else ""))
+    return ok
+
+
+def _eq_db(ch: eq_iir.ChannelEq, f: float, bypass: bool = False) -> float:
+    """The EQ's gain at f, dB: the quantized stages (none with bypass) times the gain word."""
+    g = ch.gain / eq_iir.UNITY_GAIN
+    for w in [] if bypass else ch.stages:
+        bq = eq_iir.words_biquad(w)
+        g *= abs(signal.freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
+    return 20 * np.log10(g)
+
+
+def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
+    """The EQ commands, on the dual sine: status after each upload; with the audio, each
+    tone's level against the model's response (see the module doc)."""
+    ok0 = True
+
+    def chk(cond: bool, what: str) -> None:
+        nonlocal ok0
+        check(cond, what)
+        ok0 &= bool(cond)
+
+    st0 = link.request() or link.status
+    f_a, f_b = (FS_OUT * st0.tone_cycles_per_output(k) for k in (st0.k_a, st0.k_b))
+    eq_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -6.0))],
+                            eq_iir.gain_word_db(-2.0))
+    eq_b = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.low_shelf(300.0, 0.7, 4.0)),
+                             eq_iir.stage_words(eq_iir.peak(f_b, 1.0, 3.0))],
+                            eq_iir.gain_word_db(-4.0))
+
+    def levels(what: str, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq, bypass: bool) -> None:
+        """Capture 1 s and check both tones against the EQ (a, b)."""
+        link.pump(CMD_SETTLE)
+        cap = capture(link, rec, 1.0)
+        link_ok(chk, cap, rec)
+        st = cap.st
+        zr = juli.max_zero_run(cap.a, cap.b)
+        chk(st.rx_locked and st.track_locked and not st.muted and cap.muted_records() == 0
+            and zr <= MAX_ZERO_RUN, f"{what}: locked, never muted, longest zero run {zr}")
+        for ch, x, f_exp, e in (("A", cap.a, f_a, a), ("B", cap.b, f_b, b)):
+            x = x.astype(float)
+            if len(x) < 4096:
+                chk(False, f"{what}: {ch}: only {len(x)} recorded samples")
+                continue
+            exp = _eq_db(e, f_exp, bypass)
+            f, amp, _, _, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
+            lvl = 20 * np.log10(amp / pr.SINE_AMP)
+            thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
+            chk(abs(lvl - exp) <= args.level_tol and abs(f / f_exp - 1) * 1e6 <= args.freq_tol
+                and thdn <= args.thdn_limit,
+                f"{what}: {ch} {f_exp:.2f} Hz: level {lvl:+.4f} dB re -1 dBFS (expected "
+                f"{exp:+.4f}), THD+N {thdn:.1f} dB")
+
+    # 1) an incomplete upload: rejected, nothing changes
+    link.send_raw(pr.command("A", 1) + b"".join(pr.command("D", i) for i in range(3))
+                  + pr.command("X", pr.eq_crc([0, 1, 2])))
+    link.pump(0.02)
+    st = link.request()
+    chk(st is not None and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1 and st.eq_crc == st0.eq_crc
+        and st.eq_bank == st0.eq_bank and st.eq_commits == st0.eq_commits and not st.eq_open,
+        "EQ: an incomplete upload (3 words) rejected, nothing changed"
+        + (f" (rejected commands +{(st.cmd_bad - st0.cmd_bad) & 0xFF})" if st else ""))
+
+    # 2) the EQ, live with clear, bypass off
+    link.send("Y", 0)
+    crc, st = eq_upload(link, eq_a, eq_b, clear=True)
+    chk(st is not None and st.eq_crc == crc and st.eq_bank != st0.eq_bank
+        and st.eq_commits == (st0.eq_commits + 1) & 0xFF and not st.eq_bypass
+        and not st.eq_open and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1,
+        f"EQ: upload committed: CRC {crc:08x}, bank {st0.eq_bank} -> "
+        f"{st.eq_bank if st else '?'}, bypass off" if st else "EQ: no status after the upload")
+    if rec is not None:
+        levels("EQ on", eq_a, eq_b, False)
+        # 3) bypass: the gain words only
+        link.send("Y", 1)
+        levels("EQ bypass", eq_a, eq_b, True)
+        # 4) a small edit (A's peak 1 dB less deep) without clear
+        link.send("Y", 0)
+        edit_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -5.0))], eq_a.gain)
+        crc, st = eq_upload(link, edit_a, eq_b, clear=False)
+        chk(st is not None and st.eq_crc == crc and not st.eq_bypass,
+            "EQ: small edit committed without clear")
+        levels("EQ edited", edit_a, eq_b, False)
+    else:
+        print("  (--no-audio: no EQ level checks)")
+    # 5) flat again, bypass on
+    chk(eq_reset(link), "EQ: flat again, bypass on")
     return ok0
 
 
@@ -331,9 +534,10 @@ def _zc_freq(x: np.ndarray, fs: float) -> float:
     return (len(t) - 1) / (2 * (t[-1] - t[0])) * fs
 
 
-def gen_checks(link: Link, args, check) -> bool:
-    """Generator waveforms through the internal source, the receiver and the ASRC. Limits
-    are our estimates; adjust them with a reason if hardware disagrees."""
+def gen_checks(link: Link, rec: juli.JuliRec, args, check) -> bool:
+    """Generator waveforms through the internal source, the receiver and the ASRC, on the
+    recording. Limits are our estimates; adjust them with a reason if hardware
+    disagrees."""
     ok0 = True
 
     def chk(cond: bool, what: str) -> None:
@@ -341,29 +545,32 @@ def gen_checks(link: Link, args, check) -> bool:
         check(cond, what)
         ok0 &= bool(cond)
 
-    st0 = link.status
+    st0 = link.request() or link.status
     f0, s0, e0 = st0.f_inc, st0.sw_step, pr.edges(st0.sw_lo, st0.sw_hi)
     fs = st0.frame_rate()                    # exact source frame rate (nominal clock)
     code = st0.src_rate
 
-    def run(cmds, seconds):
+    def run(cmds, seconds) -> Capture:
         for c, v in cmds:
             link.send(c, v)
-        link.pump(0.1)
-        return capture(link, seconds)
+        link.pump(CMD_SETTLE)
+        return capture(link, rec, seconds)
 
-    def locked_ok(track, st, crc, what):
-        link_ok(check, track, st, crc)
-        chk(st.rx_locked and st.track_locked and not st.muted and track.muted_packets == 0
-            and st.rx_unlocks == 0, f"{what}: locked, never muted ({track.muted_packets} muted "
-            f"packets, {st.rx_unlocks} rx unlocks)")
+    def locked_ok(cap: Capture, what: str, tone: bool = True) -> None:
+        link_ok(check, cap, rec)
+        st = cap.st
+        zr = juli.max_zero_run(cap.a, cap.b) if tone else 0
+        chk(st.rx_locked and st.track_locked and not st.muted and cap.muted_records() == 0
+            and st.rx_unlocks == 0 and zr <= MAX_ZERO_RUN,
+            f"{what}: locked, never muted ({cap.muted_records()} records muted/unlocked, "
+            f"{st.rx_unlocks} rx unlocks" + (f", longest zero run {zr}" if tone else "") + ")")
 
     # 1) sine at a commanded frequency and level
     inc = pr.sine_inc(1000.0, fs)
-    track, _, _, st, crc = run([("W", pr.WAVE_SINE), ("F", inc), ("L", 20)], 1.0)
-    locked_ok(track, st, crc, "sine")
-    a, b = track.longest(pr.T_STEREO)
-    a = a.astype(float)
+    cap = run([("W", pr.WAVE_SINE), ("F", inc), ("L", 20)], 1.0)
+    locked_ok(cap, "sine")
+    a = cap.a.astype(float)
+    st = cap.st
     if len(a) >= 4096:
         f_exp = FS_OUT * st.inc_cycles_per_output(inc)
         f, amp, _, _, _ = an.sine_fit(a, FS_OUT, f0=f_exp)
@@ -375,14 +582,13 @@ def gen_checks(link: Link, args, check) -> bool:
             f"{lvl - 1:+.3f} dB re full scale (expected -21.00), THD+N {thdn:.1f} dB")
         lvl_ref = lvl
     else:
-        chk(False, f"sine: only {len(a)} gap-free samples")
+        chk(False, f"sine: only {len(a)} recorded samples")
         lvl_ref = -20.0
 
     # 2) routing
     for k, zero, live in ((1, "B", "A"), (2, "A", "B")):
-        track, _, _, st, crc = run([("K", k)], 0.3)
-        a, b = track.longest(pr.T_STEREO)
-        z, x = (b, a) if zero == "B" else (a, b)
+        cap = run([("K", k)], 0.3)
+        z, x = (cap.b, cap.a) if zero == "B" else (cap.a, cap.b)
         x = x.astype(float)
         lv = 20 * np.log10(an.sine_fit(x, FS_OUT)[1] / pr.SINE_AMP) if len(x) >= 1024 else -999
         chk(len(z) >= 1024 and not np.any(z) and abs(lv - lvl_ref) <= 0.1,
@@ -391,16 +597,17 @@ def gen_checks(link: Link, args, check) -> bool:
     link.send("K", 3)
 
     # 3) silence
-    track, packets, _, st, crc = run([("W", pr.WAVE_SILENCE)], 0.3)
-    locked_ok(track, st, crc, "silence")
-    nz = sum(int(np.count_nonzero(p.a) + np.count_nonzero(p.b)) for p in packets)
-    chk(len(packets) > 0 and nz == 0, f"W 5: all A and B samples 0 ({nz} non-zero)")
+    cap = run([("W", pr.WAVE_SILENCE)], 0.3)
+    locked_ok(cap, "silence", tone=False)
+    nz = int(np.count_nonzero(cap.a) + np.count_nonzero(cap.b))
+    chk(len(cap.a) > 0 and nz == 0, f"W 5: all A and B samples 0 ({nz} non-zero of "
+        f"{2 * len(cap.a)})")
 
     # 4) white noise
     link.send("L", 0)
-    track, _, _, st, crc = run([("W", pr.WAVE_WHITE)], 2.0)
-    locked_ok(track, st, crc, "white")
-    a, b = (x.astype(float) for x in track.longest(pr.T_STEREO))
+    cap = run([("W", pr.WAVE_WHITE)], 2.0)
+    locked_ok(cap, "white")
+    a, b = cap.a.astype(float), cap.b.astype(float)
     if len(a) >= 32768:
         rms = [20 * np.log10(np.sqrt(np.mean(x ** 2)) / 2 ** 23) for x in (a, b)]
         corr = float(np.corrcoef(a, b)[0, 1])
@@ -414,15 +621,15 @@ def gen_checks(link: Link, args, check) -> bool:
             f"white: RMS {rms[0]:.2f} / {rms[1]:.2f} dBFS, octave densities 125 Hz-8 kHz "
             f"within +-{max(dev):.2f} dB, corr(A, B) {corr:+.4f}")
     else:
-        chk(False, f"white: only {len(a)} gap-free samples")
+        chk(False, f"white: only {len(a)} recorded samples")
 
     # 5) pink noise (rejected if the bitstream was built without it)
-    track, _, _, st, crc = run([("W", pr.WAVE_PINK)], 4.0)
-    if st.wave != pr.WAVE_PINK:
+    cap = run([("W", pr.WAVE_PINK)], 4.0)
+    if cap.st.wave != pr.WAVE_PINK:
         chk(False, "pink: 'W' 4 not accepted (bitstream built with G_PINK = false?)")
     else:
-        locked_ok(track, st, crc, "pink")
-        a, b = (x.astype(float) for x in track.longest(pr.T_STEREO))
+        locked_ok(cap, "pink")
+        a, b = cap.a.astype(float), cap.b.astype(float)
         if len(a) >= 65536:
             centres = [63, 125, 250, 500, 1000, 2000, 4000, 8000]
             dev = []
@@ -433,32 +640,34 @@ def gen_checks(link: Link, args, check) -> bool:
             chk(max(dev) <= 1.0, f"pink: octave-band powers 63 Hz-8 kHz within "
                 f"+-{max(dev):.2f} dB")
         else:
-            chk(False, f"pink: only {len(a)} gap-free samples")
+            chk(False, f"pink: only {len(a)} recorded samples")
 
     # 6) log sweep, 1 s, 20 Hz -> 20 kHz (15 kHz at 32 kHz)
     f_hi = 15000.0 if code == 1 else 20000.0
     lo, hi = pr.sweep_q11(20.0, fs), pr.sweep_q11(f_hi, fs)
     step = pr.sweep_step(lo, hi, 1.0, fs)
-    track, packets, stats, st, crc = run([("E", pr.edges(lo, hi)), ("S", step),
-                                         ("W", pr.WAVE_SWEEP)], 2.6)
-    locked_ok(track, st, crc, "sweep")
+    cap = run([("E", pr.edges(lo, hi)), ("S", step), ("W", pr.WAVE_SWEEP)], 2.6)
+    locked_ok(cap, "sweep")
+    st = cap.st
     n_frames = -(-((hi - lo) << 24) // step)                 # ceil
     spacing = n_frames * 2.0 ** 28 / st.ui_inc               # output samples per sweep
-    starts = [16 * i for i, p in enumerate(packets) if p.sweep_start]
+    x = cap.a.astype(float)
+    starts = juli.sweep_starts(x)
     gaps = np.diff(starts)
     chk(len(starts) >= 2 and np.all(np.abs(gaps - spacing) <= 32),
-        f"sweep: {len(starts)} sweep starts, spacing {list(gaps)} samples (expected "
-        f"{spacing:.1f} +- 32)")
-    # the status records' sweep counter advances with the flags between the first and the
-    # last record of the capture (+-1: a flag can fall on either side of a record)
-    if len(stats) >= 2:
-        (j0, s_a), (j1, s_b) = stats[0], stats[-1]
+        f"sweep: {len(starts)} sweep starts in the recording, spacing {[int(g) for g in gaps]} samples "
+        f"(expected {spacing:.1f} +- 32)")
+    # the status records' sweep counter advances once per sweep: between the first and
+    # the last record of the capture, (output count difference) / spacing, +-1
+    recs = cap.stats + [st]
+    if len(recs) >= 2:
+        s_a, s_b = recs[0], recs[-1]
         d_count = (s_b.sw_count - s_a.sw_count) & 0xFF
-        n_flag = sum(1 for p in packets[j0:j1] if p.sweep_start)
-        chk(n_flag >= 1 and abs(d_count - n_flag) <= 1,
-            f"sweep: status counter advanced {d_count}, {n_flag} sweep-start flags in between")
-    x = np.concatenate([p.a for p in packets]).astype(float) if packets else np.zeros(0)
-    if len(starts) >= 2 and track.lost_packets == 0 and track.muted_packets == 0:
+        n_exp = ((s_b.out_count - s_a.out_count) & 0xFFFFFFFF) / spacing
+        chk(d_count >= 1 and abs(d_count - n_exp) <= 1,
+            f"sweep: status counter advanced {d_count} in {s_b.out_count - s_a.out_count} "
+            f"outputs ({n_exp:.2f} sweeps)")
+    if len(starts) >= 2:
         i0, i1 = starts[0], starts[1]
         errs = []
         for t in (0.25, 0.5, 0.75):
@@ -473,11 +682,11 @@ def gen_checks(link: Link, args, check) -> bool:
     # restore the known state (not 'R': it would also undo a --ppm NCO setting)
     for c, v in (("W", pr.WAVE_DUAL), ("L", 0), ("K", 3), ("F", f0), ("S", s0), ("E", e0)):
         link.send(c, v)
-    link.pump(0.2)
+    link.pump(CMD_SETTLE)
     return ok0
 
 
-def run_external(link: Link, n: int, args) -> bool:
+def run_external(link: Link, rec: juli.JuliRec | None, n: int, args) -> bool:
     """An external S/PDIF source on J6 row n: lock, errors, tone figures (information)."""
     print(f"== input {n} ({pr.INPUT_NAME[n]})")
     link.send("I", n)
@@ -491,7 +700,8 @@ def run_external(link: Link, n: int, args) -> bool:
         return False
     print(f"  locked after <= {time.monotonic() - t0:.2f} s; settling {args.settle} s")
     link.pump(args.settle)
-    track, _, _, st, crc = capture(link, args.seconds)
+    cap = capture(link, rec, args.seconds)
+    st = cap.st
 
     ok = True
 
@@ -501,11 +711,8 @@ def run_external(link: Link, n: int, args) -> bool:
         ok &= bool(cond)
 
     print("  " + st.line())
-    link_ok(check, track, st, crc)
-    check(st.input_sel == n and st.rx_locked and st.track_locked and not st.muted
-          and track.muted_packets == 0 and st.rx_unlocks == 0 and st.track_unlocks == 0,
-          f"lock: rx {pr.RATE_NAME.get(st.rx_rate, '?')}, muted packets {track.muted_packets}, "
-          f"unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}")
+    link_ok(check, cap, rec)
+    lock_ok(check, cap, None, n, tone=False)       # the source may send silence
     check(st.parity_err == 0 and st.frame_err == 0,
           f"receiver errors: parity {st.parity_err}, coding {st.frame_err}")
     per = st.period / 65536.0
@@ -513,7 +720,7 @@ def run_external(link: Link, n: int, args) -> bool:
     print(f"  info: rate {pr.RATE_NAME.get(st.rx_rate, '?')}, channel status {st.cs:010x} "
           f"(fs code {st.cs_fs_code:04b}), tracker period {per:.4f} clocks = "
           f"{st.clk_hz / per * div:.2f} Hz input rate at the nominal clock")
-    a, b = track.longest(pr.T_STEREO, input_sel=n)
+    a, b = cap.a, cap.b
     if len(a) >= 4096:
         for ch, x in (("A", a), ("B", b)):
             x = x[:args.max_samples].astype(float)
@@ -524,9 +731,10 @@ def run_external(link: Link, n: int, args) -> bool:
             lvl = 20 * np.log10(r.amp / 2 ** 23) if r.amp > 0 else float("-inf")
             print(f"  info: {ch}: {r.freq:.3f} Hz, {lvl:+.2f} dBFS peak, THD+N {r.thdn_db:.1f} dB "
                   f"(windowed, {len(x)} samples)")
-    else:
-        print(f"  info: only {len(a)} gap-free samples, no tone analysis")
-    if args.save:
+        print(f"  info: longest run of A = B = 0: {juli.max_zero_run(a, b)} samples")
+    elif rec is not None:
+        print(f"  info: only {len(a)} recorded samples, no tone analysis")
+    if args.save and rec is not None:
         out = Path(args.save)
         out.mkdir(parents=True, exist_ok=True)
         np.savez(out / f"capture_input{n}.npz", a=a, b=b, fs=FS_OUT, clk_hz=st.clk_hz)
@@ -559,9 +767,10 @@ def select_only(link: Link, args) -> int:
         if v is not None:
             link.send(c, v)
     link.send("I", n)
-    st = link.wait_status(lambda s: s.input_sel == n, 2.0)
-    if st is None:
-        print(f"FAIL: input {n} not selected (no status record with input {n} within 2 s)")
+    link.pump(0.05)
+    st = link.request()
+    if st is None or st.input_sel != n:
+        print(f"FAIL: input {n} not selected (no requested status record with input {n})")
         return 1
     ok = all(v is None or v == got for v, got in ((args.wave, st.wave), (args.level, st.atten),
                                                   (args.route, st.route_a | st.route_b << 1)))
@@ -578,7 +787,7 @@ def select_only(link: Link, args) -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--port", default=None, help=f"serial port (default: serial {SERIAL_NO}, else COM3)")
-    ap.add_argument("--baud", type=int, default=6_000_000)
+    ap.add_argument("--baud", type=int, default=pr.BAUD)
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
                      help="test this input: 1 = J6-1 (row 1), 2 = J6-7 (row 2), 3 = internal "
@@ -604,7 +813,15 @@ def main() -> int:
     ap.add_argument("--robust", action=argparse.BooleanOptionalAction, default=True,
                     help="after each capture: glitch and non-audio checks (default on; input 3)")
     ap.add_argument("--gen", action=argparse.BooleanOptionalAction, default=True,
-                    help="after each rate: generator waveform checks (default on; input 3)")
+                    help="after each rate: generator waveform checks (default on; input 3; "
+                         "needs the audio)")
+    ap.add_argument("--eq", action=argparse.BooleanOptionalAction, default=True,
+                    help="after each rate: EQ command checks (default on; input 3)")
+    ap.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True,
+                    help="record the output on the test bed's Juli@ (default on; --no-audio: "
+                         "status checks only)")
+    ap.add_argument("--juli-host", default=juli.HOST, help="test bed address")
+    ap.add_argument("--juli-user", default=juli.USER, help="test bed login")
     ap.add_argument("--glitches", type=int, default=10, help="glitches injected per rate")
     ap.add_argument("--freq-tol", type=float, default=2.0, help="ppm")
     ap.add_argument("--period-tol", type=float, default=20.0, help="ppm")
@@ -618,7 +835,6 @@ def main() -> int:
     port = args.port or find_port()
     print(f"port {port} at {args.baud} baud")
     link = Link(port, args.baud, verbose=not args.quiet)
-    link.send("M", 0)                    # stereo stream
     if link.wait_status(lambda s: True, 2.0) is None:
         print(f"FAIL: no status record within 2 s ({link.parser.n_bytes} bytes received, "
               f"{link.parser.skipped} skipped, {link.parser.crc_errors} CRC errors)")
@@ -638,31 +854,47 @@ def main() -> int:
         link.pump(args.monitor)
         return 0
 
-    if args.input != 3:
-        given = [o for o, v in (("--rates", args.rates != "keep"), ("--ppm", args.ppm is not None))
-                 if v]
-        if given:
-            print(f"note: {', '.join(given)} apply to input 3 only; ignored")
-        print("note: --robust and --gen apply to input 3 only")
-        ok = run_external(link, args.input, args)
-        print(f"== summary: input {args.input} {'PASS' if ok else 'FAIL'}")
-        return 0 if ok else 1
-
-    # test mode: the internal generator, in a known state
-    for c, v in (("I", 3), ("W", pr.WAVE_DUAL), ("L", 0), ("K", 3)):
-        link.send(c, v)
-    if link.wait_status(lambda s: s.input_sel == pr.INPUT_GEN, 2.0) is None:
-        print("FAIL: input 3 not selected (no status record with input 3 within 2 s)")
-        return 1
-
-    results = {}
-    for name in [r.strip() for r in args.rates.split(",") if r.strip()]:
-        if name not in RATE_CODE and name != "keep":
-            print(f"unknown rate {name!r}")
+    rec = None
+    if args.audio:
+        print(f"recording the output on the Juli@ at {args.juli_user}@{args.juli_host} ...")
+        try:
+            rec = juli.JuliRec(args.juli_host, args.juli_user)
+        except juli.JuliError as e:
+            print(f"FAIL: {e} (--no-audio runs the status checks only)")
             return 2
-        results[name] = run_rate(link, name, args)
-    print("== summary: " + ", ".join(f"{k} {'PASS' if v else 'FAIL'}" for k, v in results.items()))
-    return 0 if all(results.values()) else 1
+    try:
+        if args.input != 3:
+            given = [o for o, v in (("--rates", args.rates != "keep"), ("--ppm", args.ppm is not None))
+                     if v]
+            if given:
+                print(f"note: {', '.join(given)} apply to input 3 only; ignored")
+            print("note: --robust, --gen and --eq apply to input 3 only")
+            ok = run_external(link, rec, args.input, args)
+            print(f"== summary: input {args.input} {'PASS' if ok else 'FAIL'}")
+            return 0 if ok else 1
+
+        # test mode: the internal generator, in a known state
+        for c, v in (("I", 3), ("W", pr.WAVE_DUAL), ("L", 0), ("K", 3)):
+            link.send(c, v)
+        link.pump(0.05)
+        st = link.request()
+        if st is None or st.input_sel != pr.INPUT_GEN:
+            print("FAIL: input 3 not selected (no requested status record with input 3)")
+            return 1
+        if not eq_reset(link):
+            return 1
+
+        results = {}
+        for name in [r.strip() for r in args.rates.split(",") if r.strip()]:
+            if name not in RATE_CODE and name != "keep":
+                print(f"unknown rate {name!r}")
+                return 2
+            results[name] = run_rate(link, rec, name, args)
+        print("== summary: " + ", ".join(f"{k} {'PASS' if v else 'FAIL'}" for k, v in results.items()))
+        return 0 if all(results.values()) else 1
+    finally:
+        if rec is not None:
+            rec.close()
 
 
 if __name__ == "__main__":
