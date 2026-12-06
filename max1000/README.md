@@ -1,5 +1,11 @@
 # MAX1000 build: S/PDIF in (two J6 rows or the test generator) → ASRC → EQ → S/PDIF out
 
+**Exploration only (user decision, 2026-12-06).** At 97 % of its logic the MAX1000 has
+no room for the FIR filters, so it will not become the final box: no external
+oscillator and no final build are planned for it. It stays the working reference until
+the next board, the Digilent Cmod A7-35T, passes the same tests
+([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md)).
+
 Board: Arrow MAX1000, Intel MAX 10 **10M08SAU169C8G**, Quartus Prime Lite.
 One bitstream: the portable `eq_rx_asrc` (`rtl/system/`, spec in
 [docs/rx-asrc-design.md](../docs/rx-asrc-design.md)) takes its S/PDIF input from either
@@ -42,10 +48,12 @@ names still say "selftest" (`selftest_pkg`, `selftest_uart`, `host/selftest*.py`
 From Part 3 of [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md), changed
 on 2026-12-03: both daughter boards are connected at the same time, one per row of Pmod
 J6, each by its own 6-way cable. **External wiring** (Pmod J6, the cables W201/W301 and
-misplugging, the optical and coax daughter boards, the MKR headers and the carrier under
-the board, the planned 24.576 MHz oscillator, 3.3 V budget, bring-up checklist) is in
-[docs/max1000-wiring.md](../docs/max1000-wiring.md), checked against the board
-schematics and part datasheets.
+misplugging, the MKR headers and the carrier under the board, 3.3 V budget, bring-up
+checklist) is in [docs/max1000-wiring.md](../docs/max1000-wiring.md), checked against
+the board schematics and part datasheets. The daughter boards and their cables have
+their own documents, independent of the board:
+[daughter-board-port.md](../docs/daughter-board-port.md),
+[optical-board.md](../docs/optical-board.md), [coax-board.md](../docs/coax-board.md).
 
 The external pins are in `quartus/pins.tcl` (sourced by the .qsf, so `build.sh` and the
 Quartus GUI build the same thing); everything else is in the .qsf.
@@ -54,18 +62,16 @@ Quartus GUI build the same thing); everything else is in the .qsf.
   S/PDIF from the daughter board into the FPGA, position 3 (J6-3, J6-9) = S/PDIF from the
   FPGA to the board, positions 2 and 4 unused, 5 = GND, 6 = 3.3 V. Either board works on
   either row ([J6 pin map](../docs/max1000-wiring.md#j6-pin-map),
-  [cables](../docs/max1000-wiring.md#the-cables-w201-and-w301),
+  [cables](../docs/daughter-board-port.md#the-cables-w201-and-w301),
   [misplugging](../docs/max1000-wiring.md#misplugging-at-j6)). Default: the optical board
-  (U201 PLR135, U202 PLT133; [section 4](../docs/max1000-wiring.md#4-optical-daughter-board))
+  (U201 PLR135, U202 PLT133; [optical-board.md](../docs/optical-board.md))
   on row 1 = input 1, the coax board (isolated coax output and input on screw terminals
-  wired to panel RCAs; [section 5](../docs/max1000-wiring.md#5-coax-daughter-board)) on
-  row 2 = input 2.
+  wired to panel RCAs; [coax-board.md](../docs/coax-board.md)) on row 2 = input 2.
 - **MKR J1/J2**: nothing is wired now. The bitstream has the control port on J2-3
   (`ctl_txd`) and J2-4 (`ctl_rxd`) for the planned XIAO ESP32C6
-  ([section 11](../docs/max1000-wiring.md#11-planned-control-module-xiao-esp32c6)); with
+  ([section 6](../docs/max1000-wiring.md#6-planned-control-module-xiao-esp32c6)); with
   nothing connected `ctl_rxd` idles high on its pull-up. The carrier under the board
-  holds only the planned oscillator X101 and C101, on the J1 side next to J1-12
-  ([section 2](../docs/max1000-wiring.md#2-mkr-headers-j1j2-and-the-carrier)).
+  holds no parts ([section 2](../docs/max1000-wiring.md#2-mkr-headers-j1j2-and-the-carrier)).
 
 | Signal | Pin | Dir | I/O standard | Drive | Connects to (default boards) |
 |---|---|---|---|---|---|
@@ -77,8 +83,8 @@ Quartus GUI build the same thing); everything else is in the .qsf.
 | `btn_n` | PIN_E6, on-board | in | 3.3-V LVTTL | – | USER_BTN, low = pressed ([button](#leds-and-button)) |
 | `spdif_in1` | PIN_M3, Pmod J6-1 (PIO_01) | in | 3.3 V Schmitt Trigger, weak pull-up | – | input 1: row 1 cable → board pin 1: R202 47 Ω ← U201 PLR135 Vout (optical board) |
 | `spdif_out1` | PIN_M2, Pmod J6-3 (PIO_03) | out | 3.3-V LVTTL | 8 mA, fast output register | row 1 cable → board pin 3: R201 220 Ω → U202 PLT133 Vin (optical board) |
-| `spdif_in2` | PIN_N3, Pmod J6-7 (PIO_05) | in | 3.3 V Schmitt Trigger, weak pull-up | – | input 2: row 2 cable → board pin 1: R308 47 Ω ← U301 TLV3501 OUT (coax board, isolated input; [section 7](../docs/max1000-wiring.md#7-coax-input-isolated-screw-terminal)) |
-| `spdif_out2` | PIN_K2, Pmod J6-9 (PIO_07) | out | 3.3-V LVTTL | 8 mA, fast output register | row 2 cable → board pin 3: R301 220 Ω → C301 100 nF → R302 110 Ω ‖ T301 → J302 → J304 (coax board, isolated output; [section 6](../docs/max1000-wiring.md#6-coax-output-isolated-screw-terminal)) |
+| `spdif_in2` | PIN_N3, Pmod J6-7 (PIO_05) | in | 3.3 V Schmitt Trigger, weak pull-up | – | input 2: row 2 cable → board pin 1: R308 47 Ω ← U301 TLV3501 OUT (coax board, isolated input; [coax input](../docs/coax-board.md#coax-input-isolated)) |
+| `spdif_out2` | PIN_K2, Pmod J6-9 (PIO_07) | out | 3.3-V LVTTL | 8 mA, fast output register | row 2 cable → board pin 3: R301 220 Ω → C301 100 nF → R302 110 Ω ‖ T301 → J302 → J304 (coax board, isolated output; [coax output](../docs/coax-board.md#coax-output-isolated)) |
 | `led[0..7]` | PIN_A8, A9, A11, A10, B10, C9, C10, D8 (LED1..LED8) | out | 3.3-V LVTTL | 8 mA | [LEDs](#leds-and-button) |
 
 - Both outputs are always on and carry the same 48 kHz stream, each from its own
@@ -90,12 +96,10 @@ Quartus GUI build the same thing); everything else is in the .qsf.
   from floating (and from setting its activity bit). It is weak (MAX 10 value
   **unverified** here, tens of kΩ) and the boards drive the line through 47 Ω, so it
   changes neither the signal nor the misplug analysis (microamps, our estimate).
-- Reserved, no port yet: MKR J1-12 (D3, PIN_H4, CLK1p) for X101. All other pins are
-  tri-stated inputs (`RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED"`):
+- All other pins are tri-stated inputs (`RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED"`):
   J6-2, J6-4, J6-8, J6-10 and every MKR pin except J2-3 and J2-4.
 - Supply: one GND / 3.3 V pair per row (J6-5/J6-6 for row 1, J6-11/J6-12 for row 2) to
-  that row's daughter board (the PLR135 takes its 3.3 V through L201 47 µH); J2-11 GND and
-  J2-12 3.3 V to X101 when fitted. Leave MKR J2-10 (RESET), J2-13 (VIN), J2-14 (5V),
+  that row's daughter board (the PLR135 takes its 3.3 V through L201 47 µH). Leave MKR J2-10 (RESET), J2-13 (VIN), J2-14 (5V),
   J1-1 (AREF) and J2-6/J2-7 unconnected.
 
 ## Clock
@@ -105,14 +109,9 @@ the design only needs to be close). Quartus implements it as N = 2, M = 213, C0 
 (odd, 7/6): PFD 6 MHz, VCO 1278 MHz (MAX 10 VCO range 600–1300 MHz). Output rate =
 clk / 2048 = 48.0018 kHz, the S/PDIF output UI = 16 clocks.
 
-**Planned (final target 2026-12-01, placement 2026-12-02):** an external low-jitter
-24.576 MHz oscillator (X101) replaces the 12 MHz as the audio clock: × 4 = 98.304 MHz =
-exactly 2048 × 48 kHz for the core, with the S/PDIF output registers clocked from the
-oscillator pin itself, not through the PLL. X101 sits on the carrier's J1 side next to
-MKR J1-12 (D3, PIN_H4, CLK1p), so its OUT wire is a few mm; its 3.3 V and GND come from
-J2-12/J2-11 as a twisted pair under the MAX1000. D3 because no J2 pin can feed the PLL (Quartus Error
-176554 on J2 pins; only CLK0/CLK1 reach PLL1 on this package). Not implemented yet; see
-[docs/max1000-wiring.md](../docs/max1000-wiring.md#8-planned-external-24576-mhz-oscillator).
+No external oscillator is planned for the MAX1000 (dropped 2026-12-06 with the
+exploration-only decision; the clock plan for the next board is in
+[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#clock)).
 
 The PLL is declared in `max1000_top.vhd` with its own minimal `altpll` component (not
 `altera_mf_components`): with the library's full declaration Quartus gets every
@@ -136,7 +135,7 @@ output, did not get its register packed into the I/O cell. Log:
 the configuration flash; the board boots its previous flash image after a power cycle
 or a RESET. That image is what first drives the external pins, so write this project's
 image to the flash before a daughter board is first connected
-([docs/max1000-wiring.md](../docs/max1000-wiring.md#10-bring-up-and-test-checklist)).
+([docs/max1000-wiring.md](../docs/max1000-wiring.md#5-bring-up-and-test-checklist)).
 Each build also writes a .pof next to the .sof; from the repo root
 (**unverified**: not yet run on this board):
 
@@ -176,8 +175,9 @@ and `spdif_in2` on N3 (bank 2, 3.3 V Schmitt Trigger, weak pull-up on); `spdif_o
 M2 and `spdif_out2` on K2 (bank 2, 3.3-V LVTTL, 8 mA); `ctl_rxd` on K11 (bank 5, 3.3 V
 Schmitt Trigger, weak pull-up), `ctl_txd` on J13 (bank 5, 3.3-V LVTTL, 4 mA); every
 output with its register packed into the I/O cell. The LE use is high (97 %, 255 LEs
-free); beyond it, dropping the test generator from a product build frees about
-1,100 LEs, or a bigger device (CLAUDE.md, upgrade paths). Fitter placement varies from
+free), too little for the FIR filters; dropping the test generator would free about
+1,100 LEs. The FIR goes to the Cmod A7-35T
+([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md)). Fitter placement varies from
 build to build; the I/O ports are false paths.
 
 The EQ commands added 138 LEs and one M9K to the build without them (7,671 LEs, 18 M9K,

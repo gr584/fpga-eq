@@ -104,10 +104,10 @@
 <circle cx="701" cy="292" r="4" fill="#0969da"/>
 <rect x="712" y="404" width="154" height="46" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="789.0" y="424.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">UART</text>
-<text x="789.0" y="441.0" font-size="12" text-anchor="middle" fill="#57606a">commands, status, audio</text>
+<text x="789.0" y="441.0" font-size="12" text-anchor="middle" fill="#57606a">commands, status</text>
 <rect x="590" y="496" width="170" height="52" rx="10" fill="#ffffff" stroke="#57606a" stroke-width="1.6" stroke-dasharray="6 4"/>
 <text x="604" y="519" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">Carrier (J1 / J2)</text>
-<text x="604" y="537" font-size="12" text-anchor="start" fill="#57606a">sockets; X101 later</text>
+<text x="604" y="537" font-size="12" text-anchor="start" fill="#57606a">sockets only</text>
 <rect x="600" y="570" width="276" height="76" rx="10" fill="#ffffff" stroke="#1f2328" stroke-width="1.6"/>
 <text x="614" y="593" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Windows dev PC</text>
 <text x="614" y="611" font-size="12" text-anchor="start" fill="#57606a">Quartus, programming,</text>

@@ -1,16 +1,33 @@
 # MAX1000 wiring: external parts
 
 How to connect the Arrow MAX1000 board to everything outside it: the two daughter boards
-on the Pmod port (the optical board and the coax board), each on its own short cable and
-both connected at once, the perfboard carrier under the board with the planned
-24.576 MHz oscillator, the planned XIAO ESP32C6 control module, and the
-hardware-in-the-loop (HIL) test bed.
+on the Pmod socket J6 (the optical board and the coax board), each on its own short
+cable and both connected at once, the perfboard carrier under the board, the planned
+XIAO ESP32C6 control module, and the hardware-in-the-loop (HIL) test bed.
 
-Status 2026-12-03. Pin numbers and part data were checked against the Trenz MAX1000
+**The MAX1000 is for exploration only (user decision, 2026-12-06).** It proved the
+receiver, resampler, IIR EQ and test rig, but at 97 % of its logic it has no room for
+the FIR correction filters, so it will never be the final box. Nothing more is planned
+for it: no external oscillator, no rear-panel or enclosure layout, no final build. The
+next board is the Digilent Cmod A7-35T
+([cmod-a7-transition.md](cmod-a7-transition.md)). The daughter boards are independent
+of the host and have their own documents:
+
+- [daughter-board-port.md](daughter-board-port.md): the 6-position port both boards
+  use, the cables W201 and W301, connecting and swapping boards;
+- [optical-board.md](optical-board.md): TOSLINK in and out (U201 PLR135, U202 PLT133);
+- [coax-board.md](coax-board.md): isolated coax in and out (T301, T302, U301).
+
+This document keeps what is specific to the MAX1000: its pins, the carrier, J6 with
+the misplug and crosstalk analysis for the MAX 10's pins, the 3.3 V budget, the
+bring-up checklist and the control module's hookup.
+
+Status 2026-12-06. Pin numbers and part data were checked against the Trenz MAX1000
 schematics (REV03 2017 and REV04 2023), the Trenz TEI0001 dimension drawing and 3D
 renders, the Arrow MAX1000 user guide, the MAX 10 datasheet and clocking guide, the
 Quartus 25.1 device data, test fits and an IBIS model, and the part datasheets listed
-under [Sources](#sources). Nothing here has been built or measured yet.
+under [Sources](#sources). Built and measured so far: the coax board's output into the
+Juli@ (2026-12-04, checklist step 13); the rest is not built yet.
 
 Marks used below:
 
@@ -29,51 +46,45 @@ the **coax board** (isolated coax in and out, on screw terminals wired to panel 
 row 2 by default; they can swap rows. Both outputs always carry the same stream; a
 command over the USB serial port selects input 1 (row 1), input 2 (row 2) or input 3
 (the internal test-signal generator). The MKR headers J1/J2 (male pins pointing down) sit
-in sockets on a perfboard **carrier**, which holds only the planned oscillator X101, on
-the J1 side. There is one Quartus build and one pin set (`pins.tcl`). **Planned:** a
-Seeed XIAO ESP32C6 (U401) serves the EQ settings as a web page over Wi-Fi and talks to
-the FPGA over a UART on MKR J2-3 and J2-4 ([section 11](#11-planned-control-module-xiao-esp32c6);
-the design is in [control-design.md](control-design.md)).
+in sockets on a perfboard **carrier**, which holds no parts. There is one Quartus build
+and one pin set (`pins.tcl`). **Planned:** a Seeed XIAO ESP32C6 (U401) serves the EQ
+settings as a web page over Wi-Fi and talks to the FPGA over a UART on MKR J2-3 and
+J2-4 ([section 6](#6-planned-control-module-xiao-esp32c6); the design is in
+[control-design.md](control-design.md)).
 
-Designators: parts on the carrier are numbered 1xx (X101, C101); the optical board and
-its row-1 cable 2xx (W201, J201, U201, …); the coax board and its row-2 cable 3xx (W301,
-J301, T301, U301, …); the control module and its cable 4xx (U401, R401, R402,
-W401). None can be mistaken for the MAX1000's own parts, which keep their
-schematic names (MKR headers J1 and J2, J3, JTAG header J4, Pmod socket J6, R24, R25,
-LED1). Until 2026-12-01 the coax parts sat on the carrier with 1xx numbers, and until
-2026-12-02 both boards shared one 12-way ribbon; earlier commits and notes use those:
+Designators: the optical board and its row-1 cable are 2xx (W201, J201, U201, …); the
+coax board and its row-2 cable 3xx (W301, J301, T301, U301, …); the control module and
+its cable 4xx (U401, R401, R402, W401). None can be mistaken for the MAX1000's own parts,
+which keep their schematic names (MKR headers J1 and J2, J3, JTAG header J4, Pmod socket
+J6, R24, R25, LED1). The 1xx numbers belonged to parts on the carrier: until 2026-12-01
+the coax parts, until 2026-12-06 the planned oscillator X101 and its bypass C101 (both
+dropped with the exploration-only decision). Until 2026-12-02 both boards shared one
+12-way ribbon. Earlier commits and notes use the old numbers:
 
 | Group | Old | New |
 |---|---|---|
 | Coax output | R101, C102, R102, T101, J101, J103 (carrier, up to 2026-12-01) | R301, C301, R302, T301, J302, J304 (coax board) |
 | Coax input | J104, J102, T102, R103, C104, R104–R107, C105, C106, C107, U103 (carrier, up to 2026-12-01) | J305, J303, T302, R303, C302, R304–R307, C303, C304, C305, U301 (coax board) |
-| X101 bypass | C108 | C101 (carrier) |
-| Cable | A201 + W201 (12-way ribbon, shared by both boards, up to 2026-12-02) | W201 (row 1) and W301 (row 2): two identical 4-wire cables with 1 × 6 ends; A201 removed (kept only as the fallback adapter, see [The cables W201 and W301](#the-cables-w201-and-w301)) |
+| Oscillator | X101 and its bypass C108, later C101 (carrier, up to 2026-12-06) | dropped; an external oscillator is now a question for the Cmod A7 ([cmod-a7-transition.md](cmod-a7-transition.md#clock)) |
+| Cable | A201 + W201 (12-way ribbon, shared by both boards, up to 2026-12-02) | W201 (row 1) and W301 (row 2): two identical 4-wire cables with 1 × 6 ends; A201 removed (kept only as the fallback adapter, see [The cables W201 and W301](daughter-board-port.md#the-cables-w201-and-w301)) |
 | Board headers | J201, J301: 2 × 6 shrouded | J201, J301: 1 × 6 Molex KK 254 |
 | New parts | – | J301, R308, C306 (coax board); C203 (optical board, suggested) |
-| Removed | TP101, TP102, the A201 key and the blocked IDC contact | also the ribbon, and A201 (kept only as the fallback adapter, see [The cables W201 and W301](#the-cables-w201-and-w301)) |
-
-In the schematics, a grey **GND** net drawn back to a header (J201-5 or J301-5) is the
-return to the MAX1000; a ground symbol is a local return to the same ground.
+| Removed | TP101, TP102, the A201 key and the blocked IDC contact | also the ribbon, and A201 (kept only as the fallback adapter, see [The cables W201 and W301](daughter-board-port.md#the-cables-w201-and-w301)) |
 
 The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), generated by
 [make_svgs.py](img/max1000-wiring/make_svgs.py)
-(`uv run python docs/img/max1000-wiring/make_svgs.py`). Edit the script, not the SVGs.
+(`uv run python docs/img/max1000-wiring/make_svgs.py`), together with the daughter
+boards' drawings. Edit the script, not the SVGs.
 
 ## Contents
 
 1. [Overview](#1-overview)
 2. [MKR headers J1/J2 and the carrier](#2-mkr-headers-j1j2-and-the-carrier)
-3. [Pmod header J6, the cables and misplugging](#3-pmod-header-j6-the-cables-and-misplugging)
-4. [Optical daughter board](#4-optical-daughter-board)
-5. [Coax daughter board](#5-coax-daughter-board)
-6. [Coax output: isolated, screw terminal](#6-coax-output-isolated-screw-terminal)
-7. [Coax input: isolated, screw terminal](#7-coax-input-isolated-screw-terminal)
-8. [Planned: external 24.576 MHz oscillator](#8-planned-external-24576-mhz-oscillator)
-9. [3.3 V power budget](#9-33-v-power-budget)
-10. [Bring-up and test checklist](#10-bring-up-and-test-checklist)
-11. [Planned: control module (XIAO ESP32C6)](#11-planned-control-module-xiao-esp32c6)
-12. [Sources](#sources)
+3. [Pmod header J6: misplugging and crosstalk](#3-pmod-header-j6-misplugging-and-crosstalk)
+4. [3.3 V power budget](#4-33-v-power-budget)
+5. [Bring-up and test checklist](#5-bring-up-and-test-checklist)
+6. [Planned: control module (XIAO ESP32C6)](#6-planned-control-module-xiao-esp32c6)
+7. [Sources](#sources)
 
 ## 1. Overview
 
@@ -82,13 +93,13 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
 ![Test setup: test bed PC with Juli@ and VT1708S; the optical board on J6 row 1 (W201) and the coax board on J6 row 2 (W301), both connected; the FPGA's input selector and test-signal generator; carrier with sockets only; Windows PC on USB](img/max1000-wiring/overview-test.svg)
 
 - **Daughter boards, both connected:** the optical board (U201 PLR135 receiver, U202
-  PLT133 transmitter; [section 4](#4-optical-daughter-board)) on W201 in J6 row 1 =
+  PLT133 transmitter; [optical board](optical-board.md)) on W201 in J6 row 1 =
   input 1; the coax board (the coax input U301 behind T302, the coax output network and
-  T301; [section 5](#5-coax-daughter-board)) on W301 in J6 row 2 = input 2. Both boards
+  T301; [coax board](coax-board.md)) on W301 in J6 row 2 = input 2. Both boards
   receive the output stream. Connect or swap boards only with USB unplugged, at the KK
-  end ([Connecting and swapping boards](#connecting-and-swapping-boards)).
+  end ([Connecting and swapping boards](daughter-board-port.md#connecting-and-swapping-boards)).
 - **Carrier:** the MAX1000 plugs into two sockets on a perfboard carrier by its MKR
-  header pins. Until X101 is fitted the carrier holds nothing but the sockets
+  header pins. It holds nothing but the sockets
   ([section 2](#2-mkr-headers-j1j2-and-the-carrier)).
 - **Juli@ ports** (ESI product page, read 2026-12-02): coaxial S/PDIF in, coaxial
   S/PDIF out (max. 192 kHz), optical S/PDIF out (max. 96 kHz), **no optical input**.
@@ -123,7 +134,7 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
   there and the input stays truly asynchronous. The conversation record's "keep the
   Juli@ on its internal clock" dates from the earlier designs, where the FPGA output
   followed its input. Settle it with step 13 of the
-  [checklist](#10-bring-up-and-test-checklist).
+  [checklist](#5-bring-up-and-test-checklist).
   **Result 2026-12-04 (input 3 only): use `IEC958 In`.** On its internal clock the
   Juli@ cannot record its S/PDIF input at all: the AK4114 measures the input rate
   against the card's own master clock, so with the internal clock at 48000 it reads
@@ -139,31 +150,7 @@ The diagrams are SVG files in [img/max1000-wiring/](img/max1000-wiring/), genera
   board T301 and T302 (2000 Vrms isolation) keep both coax grounds off the board, so our
   signal path does not join the two PCs' grounds. They are still joined through mains
   earth; the LAN between them is transformer-isolated
-  ([section 5](#screw-terminals-panel-rcas-and-isolation)).
-
-### Final target (planned)
-
-![Final target: optical and coax daughter boards both on Pmod J6; in the FPGA an input selector (input 1, input 2, test generator), S/PDIF receiver, ASRC, EQ and transmitter driving both outputs; X101 on the carrier's J1 side wired to D3](img/max1000-wiring/overview-final.svg)
-
-The user's decision of 2026-12-01: everything stays in the FPGA, timed by an external
-oscillator. This is option 4 of Part 5 of
-[fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md), "Option 4, external
-XO" column. The DIX4192 board of Part 4 of the record is ruled out.
-
-- **In the FPGA:** an input selector in front of our own S/PDIF receiver, resampler
-  (ASRC), EQ and S/PDIF transmitter. Every input rate is resampled to a fixed 48 kHz
-  output, so one set of EQ coefficients covers all sources.
-- **Daughter boards:** both, on the rear panel: TOSLINK in and out on the optical board
-  (both ports on one edge; [section 4](#4-optical-daughter-board)), coax in and out
-  (panel RCAs) from the coax board (both screw terminals on one edge;
-  [section 5](#5-coax-daughter-board)). Both outputs are always active; the input
-  (1 or 2) is chosen by command.
-- **Carrier:** **X101, a fixed low-jitter 24.576 MHz oscillator**, on the J1 side, its
-  OUT a few millimetres from MKR D3, a dedicated clock input
-  ([section 8](#8-planned-external-24576-mhz-oscillator)).
-- **Clock:** X101 replaces the board's 12 MHz as the audio clock. Until it is
-  fitted, everything runs from the 12 MHz through the PLL, as now
-  ([max1000/README.md](../max1000/README.md#clock)).
+  ([coax board isolation](coax-board.md#screw-terminals-panel-rcas-and-isolation)).
 
 ### Input selection and test signals
 
@@ -182,7 +169,7 @@ XO" column. The DIX4192 board of Part 4 of the record is ruled out.
 - Both outputs (J6-3, J6-9) always carry the system's 48 kHz output, whatever input is
   selected.
 - Hardware consequence: there is no second bitstream; the flash image (step 7 of the
-  [checklist](#10-bring-up-and-test-checklist)) is the one build.
+  [checklist](#5-bring-up-and-test-checklist)) is the one build.
 
 ### Pin table
 
@@ -202,13 +189,12 @@ One build (`max1000_top`, [eq_max1000.qsf](../max1000/quartus/eq_max1000.qsf)):
 | `spdif_out1` | PIN_M2, Pmod J6-3 (PIO_03) | out | 3.3-V LVTTL | 8 mA, fast output register | W201 position 3 → J201-3 → R201 220 Ω → U202 PLT133/T10W Vin (optical board, default), or J301-3 → R301 → C301 → R302 ‖ T301 (coax board) |
 | `spdif_out2` | PIN_K2, Pmod J6-9 (PIO_07) | out | 3.3-V LVTTL | 8 mA, fast output register | W301 position 3 → J301-3 → R301 220 Ω → C301 100 nF → R302 110 Ω ‖ T301 → J302 → J304 (coax board, default), or J201-3 → R201 → U202 (optical board) |
 | `led[0..7]` | A8, A9, A11, A10, B10, C9, C10, D8 | out | 3.3-V LVTTL | 8 mA | on-board LED1..8, status (README; LED1 = receiver locked, as in the old self-test image) |
-| `ctl_txd` | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL | 4 mA, fast output register | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) (cable and XIAO planned; [section 11](#11-planned-control-module-xiao-esp32c6)); the same bytes as `uart_txd` |
+| `ctl_txd` | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL | 4 mA, fast output register | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) (cable and XIAO planned; [section 6](#6-planned-control-module-xiao-esp32c6)); the same bytes as `uart_txd` |
 | `ctl_rxd` | PIN_K11, MKR J2-4 (D9) | in | 3.3 V Schmitt Trigger, weak pull-up | – | W401 ← R401 1 kΩ ← U401 XIAO D4 (GPIO22, UART1 TX) (planned) |
-| GND | J6-5 (row 1), J6-11 (row 2); J2-11 | – | – | – | one board per row; X101 and U401 (planned) |
-| 3.3 V | J6-6 (row 1), J6-12 (row 2); J2-12 | – | – | – | one board per row; X101 (planned) |
+| GND | J6-5 (row 1), J6-11 (row 2); J2-11 | – | – | – | one board per row; U401 (planned) |
+| 3.3 V | J6-6 (row 1), J6-12 (row 2) | – | – | – | one board per row |
 
-Both outputs always carry the same stream. Reserved, no port yet: MKR J1-12 (D3,
-PIN_H4, CLK1p) for X101. J2-3 / J2-4 carry the control port (`ctl_txd`, `ctl_rxd`) since
+Both outputs always carry the same stream. J2-3 / J2-4 carry the control port (`ctl_txd`, `ctl_rxd`) since
 2026-12-04, with nothing wired to them yet: `ctl_txd` idles high, `ctl_rxd` sits on its
 pull-up. All other pins are tri-stated inputs
 (`RESERVE_ALL_UNUSED_PINS_WEAK_PULLUP "AS INPUT TRI-STATED"`): J6-2, J6-4, J6-8, J6-10
@@ -260,11 +246,12 @@ D6 (pin 1, square pad, Pmod end) to 5V (USB end).
 - REV03 and REV04 boards are identical at the MKR headers (pin-to-ball map, the
   resistors on AREF, D11, D12 and RESET).
 
-Only five MKR contacts are ever wired: **J1-12** (X101 OUT), **J2-11** (GND) and
-**J2-12** (3.3 V) once X101 is fitted, and **J2-3**, **J2-4** and again **J2-11** (GND)
-once the control module U401 is connected
-([section 11](#11-planned-control-module-xiao-esp32c6)). The S/PDIF ports are on Pmod J6
-([section 3](#3-pmod-header-j6-the-cables-and-misplugging)).
+Only three MKR contacts are ever wired: **J2-3**, **J2-4** and **J2-11** (GND), once
+the control module U401 is connected
+([section 6](#6-planned-control-module-xiao-esp32c6)). (Until 2026-12-06 J1-12, J2-11
+and J2-12 were also reserved for an external 24.576 MHz oscillator, X101; dropped with
+the exploration-only decision.) The S/PDIF ports are on Pmod J6
+([section 3](#3-pmod-header-j6-misplugging-and-crosstalk)).
 
 J2:
 
@@ -272,7 +259,7 @@ J2:
 |---|---|---|---|---|
 | J2-1 | D6 | PIN_L12 | – | unused |
 | J2-2 | D7 | PIN_J12 | – | unused |
-| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (U401 planned) | control UART, FPGA → XIAO ([section 11](#11-planned-control-module-xiao-esp32c6)) |
+| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (U401 planned) | control UART, FPGA → XIAO ([section 6](#6-planned-control-module-xiao-esp32c6)) |
 | J2-4 | D9 | PIN_K11 | `ctl_rxd` ← U401 (U401 planned) | control UART, XIAO → FPGA |
 | J2-5 | D10 | PIN_K12 | – | unused |
 | J2-6 | D11 | PIN_J10 | **do not connect** | 4.7 kΩ link to PIN_B11 (R25) |
@@ -280,12 +267,12 @@ J2:
 | J2-8 | D13 | PIN_H13 | – | unused |
 | J2-9 | D14 | PIN_G12 | – | unused |
 | J2-10 | RESET | (E7, nCONFIG) | **do not connect** | see below |
-| J2-11 | GND | – | X101's GND wire and W401's GND wire (planned) | the only ground pin on J1/J2 |
-| J2-12 | 3.3V | – | X101's 3.3 V wire (planned) | board 3.3 V rail, no fuse |
+| J2-11 | GND | – | W401's GND wire (planned) | the only ground pin on J1/J2 |
+| J2-12 | 3.3V | – | – | board 3.3 V rail, no fuse; unused |
 | J2-13 | VIN | – | **do not connect** | power *input* to the board |
 | J2-14 | 5V | – | **do not use** | board 5 V rail |
 
-J1 (only J1-12 gets wired, to the planned oscillator X101):
+J1 (nothing wired):
 
 | Pin | Name | FPGA pin | Note |
 |---|---|---|---|
@@ -294,7 +281,7 @@ J1 (only J1-12 gets wired, to the planned oscillator X101):
 | J1-9 | D0 | PIN_H8 | unused |
 | J1-10 | D1 | PIN_K10 | unused |
 | J1-11 | D2 | PIN_H5 | CLK1n; unused |
-| J1-12 | D3 | PIN_H4 | CLK1p, a dedicated clock input. **Planned:** X101's OUT ([section 8](#8-planned-external-24576-mhz-oscillator)) |
+| J1-12 | D3 | PIN_H4 | CLK1p, a dedicated clock input; unused |
 | J1-13 | D4 | PIN_J1 | unused |
 | J1-14 | D5 | PIN_J2 | unused |
 
@@ -312,13 +299,19 @@ Why these pins:
 - **A0..A6** are bank 1A. They work as ordinary GPIO only while the on-chip ADC is
   not used (user guide p.16; a Quartus test fit placed Schmitt inputs and an
   8 mA output there). Kept free for the ADC.
-- **D2 / D3** are the CLK1n/CLK1p global clock input pair. D3 is reserved for the
-  planned oscillator X101: no J2 pin can feed the PLL
-  ([section 8](#why-d3-and-not-a-j2-pin)).
+- **D2 / D3** are the CLK1n/CLK1p global clock input pair, the only header pins that
+  can feed the PLL. **Pad functions** (Quartus 25.1 device data): J2-1..9 (D6..D14) are
+  all ordinary bank 5 I/O (DIFFIO_RX pins), none a clock input or PLL clock output. The
+  package's clock pins are CLK0p H6 (the board's 12 MHz), CLK0n G5 (CLK_X, the unfitted
+  oscillator footprint U6), CLK1p H4 (J1-12, D3), CLK1n H5 (J1-11, D2), and CLK2/CLK3
+  (G9, G10, F13, E13), which on this board are SDRAM data lines (DQ6, DQ1, DQ8, DQ10;
+  TEI0001 REV03 schematic p.3; REV04 **unverified**) and reach no header. A test fit on
+  2026-12-01 confirmed it: a PLL fed from J2-4, J2-1, J2-3 or J2-5 fails (Error 176554),
+  one fed from H4 fits.
 - **RESET (J2-10)** goes to the on-board button S1 and through R26 330 Ω to the
   FPGA's nCONFIG pin (E7: R20 12 kΩ to 3.3 V, C25 100 nF). Low holds the FPGA
   unconfigured; on release it reloads from its flash, and a design loaded into SRAM
-  over JTAG is lost. It sits next to GND (J2-11), which carries X101's ground wire: a
+  over JTAG is lost. It sits next to GND (J2-11), which carries W401's ground wire: a
   solder bridge to GND stops the FPGA from configuring.
 - **VIN (J2-13)** is a power input that takes precedence over USB; never feed it.
 - **5V (J2-14)** is not USB VBUS but the board's 5 V rail after the power-path
@@ -327,17 +320,16 @@ Why these pins:
 
 ### The carrier
 
-![Perfboard carrier, top view: two sockets, the MAX1000 outline, keep-out areas under J3 and J4, and on the J1 side X101 and C101 beside J1-12 with a short OUT wire; the X101 supply pair from J2-11/J2-12 runs on the underside under the MAX1000](img/max1000-wiring/mkr-carrier.svg)
+![Perfboard carrier, top view: two sockets, the MAX1000 outline, keep-out areas under J3 and J4, the J2 contacts W401 lands on](img/max1000-wiring/mkr-carrier.svg)
 
 The MAX1000 plugs into the carrier component side up, so its LEDs, buttons, USB
-connector and Pmod socket stay visible and reachable. The only parts on the carrier are
-X101 and C101 (planned), **outside the J1 row**, beside J1-12. Nothing sits on the J2
-side; the control module's cable W401 (planned) only lands on three J2 socket pins
-([section 11](#11-planned-control-module-xiao-esp32c6)).
+connector and Pmod socket stay visible and reachable. The carrier holds no parts; the
+control module's cable W401 (planned) only lands on three J2 socket pins
+([section 6](#6-planned-control-module-xiao-esp32c6)).
 
-- **Board:** plain 0.1-inch perfboard, about **66 × 45 mm** (our layout): along the
+- **Board:** plain 0.1-inch perfboard, about **66 × 29 mm** (our layout): along the
   MAX1000 from about 2.5 mm before its USB edge to about 2 mm past its Pmod-end edge;
-  across from about 20 mm outside the J1 row to about 4 mm outside the J2 row. The two
+  across from about 4 mm outside the J1 row to about 4 mm outside the J2 row. The two
   cable housings stick out about 14 mm beyond J6, about 12–17 mm above the carrier (our
   estimate), so nothing on the carrier may rise there.
 - **Sockets:** two 1 × 14 female headers, 2.54 mm pitch, **8 grid pitches
@@ -348,49 +340,30 @@ side; the control module's cable W401 (planned) only lands on three J2 socket pi
   nothing should touch (**unverified**: measure your parts).
 - **Orientation:** the sockets are not keyed. Mark the carrier's USB end: the
   MAX1000's USB end goes where J1-1 (AREF) and J2-14 (5V) are. Turned round, carrier
-  contact J1-n meets the MAX1000's J2-n and the other way round. Before X101 is fitted
-  the carrier has no wiring, so turning it round does nothing. With X101 fitted, X101's
-  OUT (carrier J1-12) meets the 3.3 V rail (MAX1000 J2-12), its Vcc wire (carrier
-  J2-12) meets D3 and its GND wire (carrier J2-11) meets D2, both FPGA inputs. X101 then
-  has no ground, so only small currents flow through its protection diodes and the
-  inputs' clamps: probably no damage, nothing works (our reading, **unverified**; an
-  image that drove D2 or D3 would change that). W401's contacts (carrier J2-3, J2-4,
-J2-11) then meet J1-3, J1-4 (A1, A2) and J1-11 (D2), all tri-stated inputs: no link,
-and through R401/R402 no harm (our reading). A 14-way socket on a 14-pin header
-  cannot be shifted without one pin visibly missing its contact: check every pin is in.
+  contact J1-n meets the MAX1000's J2-n and the other way round. Without W401 the
+  carrier has no wiring, so turning it round does nothing. With W401, its contacts
+  (carrier J2-3, J2-4, J2-11) meet J1-3, J1-4 (A1, A2) and J1-11 (D2), all tri-stated
+  inputs: no link, and through R401/R402 no harm (our reading). A 14-way socket on a
+  14-pin header cannot be shifted without one pin visibly missing its contact: check
+  every pin is in.
 - **Keep-out under J3 and J4:** if J3/J4 are fitted pins-down, their tips end about
   2.5 mm above the carrier (**unverified**: pin lengths vary). J4's JTAG pins sit
   beside J2-14..9, J3's beside J1-1..3. Keep the carrier's top surface under them bare:
   no wires, no solder blobs, no parts; or cover it with Kapton tape. A wire there could
-  short JTAG to a supply. The X101 pair runs on the carrier's **underside**, which the
-  keep-out does not concern.
-- **Wire only** J1-12, J2-11 and J2-12, and only when X101 is fitted, plus J2-3, J2-4
-  and J2-11 for W401 once the control module is connected; until then both sockets are
-  mechanical only. **Leave the RESET contact (J2-10) unwired**, or pull
+  short JTAG to a supply.
+- **Wire only** J2-3, J2-4 and J2-11, for W401 once the control module is connected;
+  until then both sockets are mechanical only. **Leave the RESET contact (J2-10) unwired**, or pull
   that contact out of the socket. Leave 5V, VIN and every other contact unwired.
-- **X101 (planned):** beside the J1 socket's outer face at J1-12, its OUT pad facing the
-  J1-12 contact, OUT wire about 4–6 mm (our layout). The X101 body may sit partly under
-  the MAX1000's edge, which overhangs the socket by about 1 mm and is about 11 mm up.
-  C101 goes straight across X101's Vcc and GND pads. Supply: a dedicated twisted pair
-  from the J2-12 and J2-11 socket pins, on the carrier's underside, straight across
-  under the MAX1000 to X101, about 30–35 mm. See
-  [section 8](#8-planned-external-24576-mhz-oscillator).
-- **Drilling:** none needed. The socket tails and the wires fit ordinary 0.8–1.0 mm
-  perfboard holes; the NDK part goes on a breakout board, and the Crystek is glued
-  upside down with its pads wired ([section 8](#8-planned-external-24576-mhz-oscillator)).
 - The layout drawn is a suggestion, roughly to scale, seen from the component side.
   From the solder side everything is mirrored (USB end on the right).
 - **Flash image:** the FPGA loads its configuration flash within milliseconds of
   every power-up and after RESET, so that image, not the one `program.sh` loads into
   SRAM, is the first to meet the carrier and the daughter boards. Write this project's
-  build to the flash first ([section 10](#10-bring-up-and-test-checklist), step 7).
-- **Meter checks before the MAX1000 goes in** (once X101 is fitted): J2-12 to J2-11
-  not shorted (the reading climbs as C101 charges); J1-12 to X101 OUT ≈ 0 Ω and open to
-  J1-11, J1-13 and every J2 contact; J2-11 to X101 GND; J2-12 to X101 Vcc and pin 1;
-  J2-10, J2-13, J2-14 and every other contact open to everything. See
-  [section 10](#10-bring-up-and-test-checklist).
+  build to the flash first ([section 5](#5-bring-up-and-test-checklist), step 7).
+- **Meter checks before the MAX1000 goes in:** no socket contact bridged to another;
+  once W401 is wired, the checks of step 15 in [section 5](#5-bring-up-and-test-checklist).
 
-## 3. Pmod header J6, the cables and misplugging
+## 3. Pmod header J6: misplugging and crosstalk
 
 ### J6 pin map
 
@@ -448,115 +421,12 @@ one daughter-board port:
   beads (schematic revision table). The oscillator change matters for later jitter
   measurements: note which revision was measured.
 
-### The cables W201 and W301
+### Cables, pin mapping, connecting
 
-The drawings of the two boards show the cables:
-[optical-board.svg](img/max1000-wiring/optical-board.svg) in
-[section 4](#optical-board-layout) (W201, J201) and
-[coax-board.svg](img/max1000-wiring/coax-board.svg) in
-[section 5](#coax-board-layout) (W301, J301).
-
-| Ref | Part | Note |
-|---|---|---|
-| W201 | **Row-1 cable** (default: to the optical board). Four stranded wires, 26 AWG (28 AWG also fine), PVC about 1 mm across, as **two twisted pairs**: pair A = position 1 (S/PDIF in, `spdif_in1`/`spdif_in2`, yellow) with position 5 (GND, black); pair B = position 3 (S/PDIF out, `spdif_out1`/`spdif_out2`, blue) with position 6 (3.3 V, red) (colours our choice). Length **100 mm** between the housings (50–100 mm recommended; 150 mm at most, then check step 10). About one full twist per 10–15 mm, the two pairs with different lay lengths; the wires paired (1 with 5, 3 with 6) right where they leave each housing. Positions 2 and 4: no wire, no contact. | J6 end: Pololu 1905 (1 × 6, 0.1-inch crimp housing) with Pololu 1931 male crimp pins (22–28 AWG) in positions 1, 3, 5, 6. Board end: Molex KK 254 housing 22-01-3067 (2695 series, polarized, friction lock) with 08-50-0114 female crimp terminals (2759 series, 22–30 AWG, tin) in positions 1, 3, 5, 6. |
-| W301 | **Row-2 cable** (default: to the coax board). **Identical to W201.** | as W201 |
-| J201 | Molex KK 254 6-way vertical friction-lock header 22-23-2061 (6373 series), 2.54 mm, on the optical board; check that the part ordered has the friction-lock wall | was a 2 × 6 shrouded header |
-| J301 | same part as J201, on the coax board | was a 2 × 6 shrouded header |
-
-Why each end:
-
-- **J6 end, 1 × 6 crimp housing with male pins:** two of them sit side by side in J6's
-  two rows (2.54 mm apart, so each housing may be at most 2.54 mm thick); no adapter;
-  male pins of the Pmod size (0.64 mm square) go straight into J6's contacts (J6
-  contact depth 6.5 mm; check that the pins seat fully). Such housings are made for
-  the 0.1-inch grid and sit side by side on 2-row headers in common use (our reading);
-  Pololu does not state the width: **unverified**, check that two sit side by side in
-  J6 without force (step 4).
-- **No key at J6** (user decision): a 1 × 6 housing can go into either row (both fine
-  by design), turned round, or shifted along the row: see
-  [Misplugging at J6](#misplugging-at-j6).
-- **Board end, Molex KK 254:** polarized (the housing's ramp fits the header's
-  friction-lock wall only one way, if the parts really block a reversed housing:
-  **unverified**, test-fit in step 2) and held by a friction lock, not a positive
-  latch; the header's 2.54 mm pins fit perfboard. The board end is where boards are
-  connected and swapped, so it is the most-mated interface; it can be misplugged too
-  ([Misplugging at J6](#misplugging-at-j6)).
-- **Twisted pairs instead of flat ribbon:** a flat cable puts the output inside the
-  input's return loop and fails the crosstalk margin at 100 mm
-  ([Signal integrity and crosstalk](#signal-integrity-and-crosstalk)); also, 1.27 mm
-  ribbon does not match the 2.54 mm crimp positions.
-- **Not chosen:** a 1-row IDC socket on a 1 × 6 ribbon (its body is about 5–6 mm thick,
-  so two do not fit side by side, and it is female, needing a gender changer); a KK 254
-  housing straight on J6 (the friction-lock ramp makes it thicker than 2.54 mm, and it
-  is female). Digilent's Pmod cables (2 × 6 ribbon and 12-to-dual-6 cable, checked
-  2026-12-01) are ribbon cables with female ends and are not used.
-- **Fallback** if two Pololu housings do not fit side by side: a 2 × 6, 2.54 mm
-  male–male header (A201, double-ended pins) left in J6, with two 1 × 6 female crimp
-  housings of a documented 2.54 mm width on it (Harwin M20-1060600 with M20-1180042
-  contacts; 2.54 mm wide per distributor data). The misplug analysis covers it: A201
-  sitting shifted in J6 adds to a housing shift and gives the same set of placements.
-
-Mechanics (our estimates):
-
-- The two J6-end housings stick out about 14 mm beyond J6 (J6 ends about 8.9 mm past
-  the MAX1000's Pmod edge), at about 12–17 mm above the carrier (the rows are 1.25 mm
-  and 3.75 mm above the MAX1000's top surface, which is about 12.2 mm above the carrier;
-  **unverified**). Nothing on the carrier may rise there.
-- Row-1 housing (W201) in the upper row, row-2 housing (W301) in the lower row;
-  position 1 at the **right-hand end seen from outside** (MAX1000 component side up),
-  i.e. on J6-1 and J6-7. Mark position 1 on each J6-end housing (Pololu housings carry
-  a triangle; add paint) and the J6-1 end on the MAX1000.
-- **Leave both J6-end housings in J6.** Boards are connected, disconnected and swapped
-  between rows at the KK end: W201 and W301 are identical, so plugging the optical board
-  onto W301 and the coax board onto W201 swaps their rows without touching J6. Label the
-  KK end of W201 "IN 1" and of W301 "IN 2", so the input number of each board is
-  obvious.
-- **Strain relief:** only the friction of four 0.64 mm pins in J6 holds each J6-end
-  housing, while the KK friction lock takes a few newtons to release and the boards
-  sit below J6, so a pull at the KK end can draw a J6-end housing partly out or tilt
-  it unseen. Tie both cables down with a cable tie about 10–20 mm beyond the J6-end
-  housings, to whatever the boards stand on (or to an extension of the carrier
-  perfboard: the carrier itself ends about 2 mm past the MAX1000's Pmod edge), with a
-  little slack between the tie and J6. When unplugging, hold the KK header and the
-  housing, not the wires.
-- **Length:** 100 mm (50–100 mm recommended; at most 150 mm). On the bench both boards
-  sit on standoffs beyond the MAX1000's Pmod end, cable edges facing J6, side by side
-  (optical about 36 mm wide, coax about 61 mm); 100 mm cables reach. Later both boards
-  stand along the rear panel.
-- **Crimping:** Pololu pins with Pololu 1928 (16–28 AWG) or an equivalent 0.1-inch
-  "Dupont" ratchet crimper whose die crimps the full length of the wire barrel; not
-  Pololu 1929, which by Pololu's own page does not crimp the full barrel of these
-  pins. KK 2759 terminals with a Molex or generic KK crimp tool. Tug-test every crimp
-  and check continuity with the wire flexed at the crimp (step 4): a half-crimped
-  barrel gives an intermittent contact that shows up as receiver errors.
-
-### Pin mapping through the cables
-
-- Each cable carries position n of its J6 row to position n of its KK housing, and so
-  to pin n of J201 or J301 (n = 1, 3, 5, 6; positions 2 and 4 are empty at both ends).
-  So **J201 pin n and J301 pin n are row position n**: J6 pin n on row 1, J6 pin n + 6
-  on row 2.
-- Both boards, either row:
-
-  | Position | Row 1 (W201 default) | Row 2 (W301 default) | Wire | J201 / J301 | Optical board | Coax board |
-  |---|---|---|---|---|---|---|
-  | 1 | J6-1, M3 | J6-7, N3 | yellow, pair A | pin 1 | ← R202 ← U201 Vout | ← R308 ← U301 OUT |
-  | 2 | J6-2, L3 | J6-8, N2 | none | pin 2 | open | open |
-  | 3 | J6-3, M2 | J6-9, K2 | blue, pair B | pin 3 | → R201 → U202 Vin | → R301 → C301 → R302 ‖ T301 |
-  | 4 | J6-4, M1 | J6-10, K1 | none | pin 4 | open | open |
-  | 5 | J6-5, GND | J6-11, GND | black, pair A | pin 5 | GND | GND |
-  | 6 | J6-6, 3.3 V | J6-12, 3.3 V | red, pair B | pin 6 | L201 → U201; U202 Vcc; C203 | U301 V+, R305, C305, C306 |
-
-- **Orientation:** the J6-end housing goes in with position 1 on the right seen from
-  outside (on J6-1 or J6-7). At the KK end: J201 or J301 seen from above with the ports
-  or terminals away from you has pin 1 on the right, so the header reads like a J6 row
-  seen from outside (6 … 1). The KK housing fits only one way (ramp against the
-  header's wall).
-- **Pairing at the housings:** position 1 (yellow) crosses over to pair with position 5
-  (black), routed behind the housing, away from blue; position 3 (blue) pairs with 6
-  (red). Form both pairs right where the wires leave each housing, and take the wires
-  out of the J6-end housing straight. Which wire pairs with which matters more than
-  the twist rate ([Signal integrity and crosstalk](#signal-integrity-and-crosstalk)).
+The two cables W201 (row 1) and W301 (row 2), how the positions map through them, and
+how boards are connected and swapped are in
+[daughter-board-port.md](daughter-board-port.md): the cables are the same for any host.
+What follows is specific to J6 and the MAX 10's pins.
 
 ### Misplugging at J6
 
@@ -619,12 +489,12 @@ Results (both boards, either row; the rows behave identically):
   same at the KK end. The modules' substrate diodes and the reversed 10 µF electrolytic
   (C306 or C203) then sit directly across the MAX1000's 3.3 V rail through one crimp
   pin and 26 AWG wire, limited only by the regulator (1 A on REV03, 3 A on REV04,
-  [section 9](#9-33-v-power-budget)): probably hundreds of milliamps or more through
+  [section 4](#4-33-v-power-budget)): probably hundreds of milliamps or more through
   the board's diodes and its reversed electrolytic (heat, possibly venting), and the
   MAX1000's rail collapses. Expect a damaged daughter board. Prevention: mark position
   1; plug only with USB unplugged; before power, check that all six positions are
   inside J6 and on the KK header (step 4,
-  [Connecting and swapping boards](#connecting-and-swapping-boards)). Optional
+  [Connecting and swapping boards](daughter-board-port.md#connecting-and-swapping-boards)). Optional
   protection (not planned; open question): a P-MOSFET reverse-polarity switch in each
   board's 3.3 V input after the KK header (source to the board's rail, drain to KK
   pin 6, gate to board GND; a logic-level part with |VGS(th)| well under 2 V and
@@ -648,7 +518,7 @@ Results (both boards, either row; the rows behave identically):
 - **Both outputs always driven:** included in every case above. The analysis assumes
   that every image keeps J6-1 and J6-7 inputs, drives J6-3 and J6-9, and leaves J6-2,
   J6-4, J6-8 and J6-10 tri-stated (older images: step 7 of the
-  [checklist](#10-bring-up-and-test-checklist)). Driven guard pins on J6-2/4/8/10 would
+  [checklist](#5-bring-up-and-test-checklist)). Driven guard pins on J6-2/4/8/10 would
   void it.
 - **Why in on position 1 and out on 3** (the 2026-12-02 choice, still valid per row):
   with the output on position 4 instead (the 2026-12-01 pins), a one-position shift
@@ -656,24 +526,10 @@ Results (both boards, either row; the rows behave identically):
   55–100 mA out of the FPGA pin (2–4 × the ±25 mA limit).
 - **Board end:** offsets and (if the parts allow it) reversals of the KK housing behave
   like the J6 rows of the table above (first bullet); a header mounted on the solder
-  side is the one error of its own ([section 4](#optical-board-layout)).
+  side is the one error of its own ([optical board layout](optical-board.md#layout)).
 - Compared with 2026-12-02 (the 2 × 6 ribbon on A201): the same 10.6 mA case and the
   same rail-reversal case; no new hazard from the second output or from the 1 × 6
   housings.
-
-### Connecting and swapping boards
-
-1. Unplug USB first. Never connect or disconnect a board, at either end, while the
-   MAX1000 is powered: C306, C203 and the modules' capacitors would load the rail
-   live, and a housing going in at an angle passes through misplug positions.
-2. Leave both J6-end housings in J6 (W201 in row 1, W301 in row 2, position 1 on the
-   marked end). Connect, disconnect or swap boards at the KK end: the cables are
-   identical, so the board on W201 is input 1 and the board on W301 is input 2.
-3. Before every power-up after any board change: check that all six positions of each
-   J6-end housing sit inside J6, in one row, position 1 on J6-1 or J6-7 (nothing hangs
-   past either end of J6), and that each KK housing covers all six header pins with its
-   ramp on the header's wall.
-4. Plug in USB. The image is the same for any arrangement; select the input you want.
 
 ### Signal integrity and crosstalk
 
@@ -778,7 +634,7 @@ What each end sees:
   current in a [misplug](#misplugging-at-j6).
 - **Output into the coax board:** the cable ends in R301, which sees about 3.5–3.8 V
   peak at 100 mm (a resistor, no rating issue); C301, R302 and T301's leakage filter
-  the ringing ([section 6](#6-coax-output-isolated-screw-terminal)).
+  the ringing ([coax output](coax-board.md#coax-output-isolated)).
 - **Input from U201:** the PLR135's edges (up to 20 ns; 10 ns in the model) are far
   longer than the line, so it acts almost as a lumped load: about 3.3 V at the FPGA pin.
   **R202 47 Ω** at U201's Vout costs nothing and source-terminates any faster edge; it
@@ -786,7 +642,7 @@ What each end sees:
 - **Input from U301:** the TLV3501's 1.5 ns edges (datasheet, 10–90 %) reach about
   3.6–3.8 V at the FPGA pin through **R308 47 Ω** (50–150 mm), below the 4.12 V DC
   absolute maximum. Scope it in step 12 of the
-  [checklist](#10-bring-up-and-test-checklist); fit 150 Ω (about 3.3 V, 4–5 ns edge,
+  [checklist](#5-bring-up-and-test-checklist); fit 150 Ω (about 3.3 V, 4–5 ns edge,
   nothing against the 163 ns cell) if it goes above about 4.1 V.
 
 If a problem shows, in this order:
@@ -831,702 +687,41 @@ Also:
   millivolts, small against the Schmitt input's 0.8 / 1.7 V thresholds and 180 mV
   hysteresis.
 
-## 4. Optical daughter board
-
-U201 (receiver) and U202 (transmitter) on a small perfboard with J201, a 6-way Molex KK
-header. The modules and their parts are unchanged since 2026-12-01. U202's input comes
-from J201-3. Planned, not built.
-
-### Optical board layout
-
-![Optical daughter board: the 6-way cable from J6 row 1 (W201) to J201, both cable ends seen end-on, the board layout to scale, and the position-to-pin mapping table](img/max1000-wiring/optical-board.svg)
-
-The drawing shows a suggested layout, to scale, seen from the component side, with the
-wires on the solder side; positions are in millimetres from the bottom-left corner,
-cable edge at the bottom (our layout).
-
-- **Board:** perfboard about 36 × 30 mm (14 × 12 holes). J201 sits at one edge, the
-  two ports on the opposite edge, facing out (towards the rear panel later). U201 is
-  on the pin-1 side of J201, U202 on the other.
-- **J201:** 1 × 6 Molex KK 254 header (22-23-2061) at the cable edge, pins at y
-  6.35 mm, pin 1 at x 24.13 (right) … pin 6 at x 11.43 (left); the friction-lock wall
-  towards the board edge (the same on the coax board); body about 15.2 × 6 mm (check
-  the part).
-- **Mounting:** three M3 holes (3.2 mm): two in the corners beside J201, one between
-  the two modules near the port edge, where plugging in a TOSLINK cable pushes. On the
-  bench: standoffs as feet. Later: standoffs to the enclosure, the ports through the
-  rear panel.
-- **PLR135 (U201):** pins in one row at 2.54 mm; two latch pegs need 3.2 mm holes
-  7.62 mm apart, 3.81 mm behind the pin row (away from the port), off the 0.1-inch
-  grid: drill them. The pin row is 4.70 mm behind the body front; the snout sticks out
-  2.70 mm more. In the drawing the snout reaches about 3.6 mm past the board edge.
-- **PLT133 (U202):** pins at 2.54 mm; two support pins need 1.1 mm holes 5.08 mm
-  apart, in line with pins 1 and 3, 2.62 mm from the pin row, by our reading towards
-  the port; the pin row is then about 11.1 mm behind the port face (**unverified**).
-  **Which end is pin 1 is unverified** ([below](#optical-output-plt133)): wire Vin,
-  Vcc and GND by the part's "1" mark.
-- **Heights** (datasheets): the PLR135's optical axis is about 6 mm above the board,
-  the PLT133's 4.35 mm, so the panel cut-outs sit at different heights. The PLR135/T9
-  also has a top ear with a hole, which looks like a panel-fixing tab (our reading).
-- **Supply parts:** L201 between the 3.3 V pin and U201's Vcc; C201 and C202 straight
-  across each module's Vcc and GND pins on the solder side (0805 or 1206, or a
-  through-hole MLCC right behind the body), well within the datasheets' 7 mm.
-- **Wiring:** J201-5 GND, J201-6 3.3 V. J201-1 → R202 → U201 Vout; J201-3 → R201 →
-  U202 Vin. Pins 2 and 4 stay unconnected. C203 (10 µF, suggested) next to J201, + to
-  J201-6.
-- **Routing:** U201's supply runs from J201-6 (11.43, 6.35) down to the board edge
-  (y 1.27 mm), along it under J201 (solder side) to x 27.94 mm and up to L201 beside
-  U201. U202's supply runs from J201-6 to (8.89, 8.89) and up to U202's Vcc. GND runs
-  from J201-5 up to the GND rail at y 11.43 mm. C203 sits left of J201: + at (6.35,
-  6.35), wired along y 6.35 to J201-6; − at (6.35, 8.89), straight up to the left end
-  of the GND rail; its 5 mm body clears J201 and the corner M3 hole. See the drawing.
-  Any equivalent route
-  is fine if no wires cross without a hop, no wire passes over the unused J201 pads 2
-  and 4, R201 sits at U202's Vin and L201/C201 stay within 7 mm of U201.
-- **Never mount J201 on the solder side:** the KK housing would then fit only with
-  position n on pin 7 − n: the cable's S/PDIF input would meet the board's 3.3 V, its
-  GND pin 2 (open), its 3.3 V U201's output through R202, and its S/PDIF output pin 4 (open). No
-  damage in our model (the board stays unpowered, like a housing turned round at J6),
-  but nothing works.
-
-### Optical input: PLR135
-
-![Optical input schematic: J201-6, J201-5 and J201-1 (from Pmod J6-6, J6-5, J6-1 on row 1) to the PLR135 with 47 µH and 100 nF supply filter and R202 in the output; C203 at J201](img/max1000-wiring/optical-in.svg)
-
-| Ref | Part / value | Package suggestion | Purpose |
-|---|---|---|---|
-| U201 | Everlight PLR135/T9 (TOSLINK receiver) | through-hole, right-angle | light → 3.3 V logic S/PDIF |
-| L201 | 47 µH, ≥ 30 mA | radial or axial through-hole (1210 SMD also fine) | supply filter from datasheet |
-| C201 | 100 nF X7R | 0805/1206 on the solder side, or through-hole MLCC | supply filter / decoupling, within 7 mm of U201 |
-| R202 | 47 Ω (our suggestion) | 0.25 W through-hole | series resistor at Vout: source termination for the cable, fault current limit |
-| C203 | 10 µF, 16 V or more, radial aluminium electrolytic (5 mm, 2.0–2.5 mm leads) (**suggested**) | radial, at J201 | damps the cable's supply loop, as C306 on the coax board ([section 5](#power-and-grounds-on-the-coax-board)) |
-
-Connections: Vout through R202 to J201-1 (input 1 = J6-1, PIN_M3, on row 1; input 2 =
-J6-7, PIN_N3, on row 2), GND to J201-5, Vcc through L201 to J201-6.
-
-Why:
-
-- **L201 + C201** are the datasheet's 3 V application circuit: 47 µH in series with Vcc
-  and 0.1 µF to GND, "placed within 7 mm". The receiver has a sensitive photodiode
-  amplifier; the LC filter keeps FPGA noise on the 3.3 V rail out of it.
-- **Direct connection to the FPGA:** at 3.3 V the PLR135 gives VOH ≥ 2.1 V and
-  VOL ≤ 0.4 V, and never more than Vcc + 0.3 = 3.6 V. That meets the Schmitt pin's
-  1.7 V / 0.8 V thresholds and stays below the 4.12 V limit. R202 carries no DC
-  (the FPGA input draws only leakage and its weak pull-up's microamps), so it does not
-  shift those levels. **Power it from 3.3 V, never 5 V:** a 5 V receiver could put
-  about 5 V on the FPGA pin.
-- The Schmitt-trigger input standard adds ≥ 180 mV of hysteresis against slow or
-  noisy edges (PLR135 rise/fall time is up to 20 ns).
-
-Pinout:
-
-- PLR135/T9: **1 Vout, 2 GND, 3 Vcc**. Looking into the optical port with the pins
-  down, the order is **Vcc (left), GND (middle), Vout (right)**.
-- **Conflict:** PLR135/T numbers the pins the other way (1 Vcc, 3 Vout), but its
-  physical order is the same. Wire by function, not by number.
-- 2.54 mm pitch, plus two latch pegs that need 3.2 mm holes 7.62 mm apart
-  ([Optical board layout](#optical-board-layout)). Designed for a 1.6 mm PCB.
-
-Limits:
-
-- Rated 0.1–16 Mb/s. S/PDIF runs at 128 × fs cells per second: 96 kHz is 12.3 Mbaud
-  (fine), **192 kHz is 24.6 Mbaud, outside the rating**. A 192 kHz test from the
-  VT1708S may not be received cleanly (**unverified**); the design mutes 192 kHz
-  anyway.
-- Supply current 4 mA typical, 12 mA max.
-- **Unverified:** the PLR135/T9 is listed as obsolete or out of stock at several
-  distributors. PLR135/T10, or Chau Light ZGY135/T9 (listed as an equivalent), may be
-  the parts to buy. Check the pinout of whatever arrives.
-
-### Optical output: PLT133
-
-![Optical output schematic: J201-6, J201-5 and J201-3 (from Pmod J6-6, J6-5, J6-3 on row 1) to the PLT133 through R201, with 100 nF decoupling](img/max1000-wiring/optical-out.svg)
-
-| Ref | Part / value | Package suggestion | Purpose |
-|---|---|---|---|
-| U202 | Everlight PLT133/T10W (TOSLINK transmitter) | through-hole, right-angle | 3.3 V logic S/PDIF → light |
-| C202 | 100 nF X7R | 0805/1206 on the solder side, or through-hole MLCC | decoupling, within 7 mm of U202 |
-| R201 | 220 Ω (our suggestion) | 0.25 W through-hole, right at Vin | damps the cable's overshoot below the Vin rating, fault current limit |
-
-Connections: Vin through R201 to J201-3 (`spdif_out1`, J6-3, PIN_M2, on row 1;
-`spdif_out2`, J6-9, PIN_K2, on row 2), GND to J201-5, Vcc to J201-6.
-
-Why it works at 3.3 V:
-
-- The PLT133/T10W runs from **2.7–5.5 V** (typical 3.0 V), so the board's 3.3 V is
-  fine.
-- Its input is TTL-type: VIH ≥ 2.0 V, VIL ≤ 0.8 V (specified at 5 V, see below). The
-  FPGA's LVTTL output (VOH ≥ 2.4 V, VOL ≤ 0.45 V) drives it directly. The datasheet
-  gives no input current; if the input has a pull-up, R201 shifts the low level by up
-  to about 0.35 V (our estimate, **unverified**;
-  [Signal integrity and crosstalk](#signal-integrity-and-crosstalk)), still under VIL.
-- Rated DC–16 Mb/s; the output is always 48 kHz (6.1 Mbaud).
-- Supply current 3–10 mA.
-
-Watch out for:
-
-- **Vin absolute maximum: −0.5 V to Vcc + 0.5 V** (3.8 V at Vcc = 3.3 V; datasheet
-  p.2, specified as DC). The cable's ringing would exceed it without R201; with it,
-  about 3.3 V peak in our model with the twisted-pair cable at 100 mm (3.4–3.7 V at
-  150 mm) ([Signal integrity and crosstalk](#signal-integrity-and-crosstalk)).
-- **Pinout: 1 Vin, 2 Vcc, 3 GND**; pins 4 and 5 are mechanical support pins (no
-  connection). **Unverified:** which end of the part is pin 1 is unclear from the
-  datasheet drawing (its bottom view and its "Using Method" sketch seem to disagree),
-  and older PLT133 sheets reportedly number them 1 GND, 3 Vin. The datasheet's PCB
-  layout puts the two 1.1 mm support holes 2.62 mm from the pin row; by our reading of
-  the side view they lie towards the optical port. Find the "1" mark on the part you
-  have, and place it from the real part.
-- **Vin floating turns the LED on.** The image drives both outputs, so U202 glows only
-  before configuration (the few milliseconds before the FPGA has loaded its flash
-  image) or under an image that leaves its pin undriven (such as an unknown factory
-  image). Harmless.
-- If Vin is high while Vcc is unpowered, the LED is powered through Vin. The datasheet
-  says to switch Vin and Vcc off together. Running both from the same 3.3 V rail
-  does that.
-- **Unverified:** the whole electrical table, input thresholds and ratings included,
-  is specified at Vcc = 5 V only, and the optical output power at 3.3 V is not given.
-  Direct drive at 3.3 V is expected to work (TTL-type input, FPGA VOH ≥ 2.4 V) but
-  is not guaranteed by the datasheet. The loopback test in
-  [section 10](#10-bring-up-and-test-checklist) checks it in practice.
-- **Conflict:** DigiKey lists the PLT133/T10W as active (out of stock); other
-  distributors list it as obsolete.
-- The Toshiba TOTX1350 is a 5 V part (4.75–5.25 V), **not** a 3.3 V alternative.
-  TI names TOTX141/173/176/179 as transmitter examples; their supply range is
-  **unverified**.
-
-## 5. Coax daughter board
-
-The isolated coax output and the coax input on one perfboard with J301, a 6-way Molex KK
-header. Each port ends in a screw terminal on the board, wired by a short twisted pair
-to an insulated panel RCA. The schematics are in
-[section 6](#6-coax-output-isolated-screw-terminal) and
-[section 7](#7-coax-input-isolated-screw-terminal). It connects to J6 row 2 by default
-(input 2, `spdif_out2`), or row 1 after a swap. Planned, not built.
-
-| Ref | Part / value | Purpose |
-|---|---|---|
-| J301 | 1 × 6 Molex KK 254 header (22-23-2061, same part as J201) | cable; pin n = row position n |
-| R301, C301, R302, T301 | 220 Ω, 100 nF, 110 Ω, Pulse PE-65612NL | coax output network and its **mandatory** isolation ([section 6](#6-coax-output-isolated-screw-terminal)) |
-| J302, J304 | 2-way screw terminal; insulated panel RCA | coax output to the panel ([below](#screw-terminals-panel-rcas-and-isolation)) |
-| J305, J303 | insulated panel RCA; 2-way screw terminal | coax input from the panel |
-| T302, R303, C302, R304–R307, C303–C305, U301, R308 | Pulse PE-65612NL, termination, bias network, TLV3501 comparator, 47 Ω | coax input front end and its **mandatory** isolation ([section 7](#7-coax-input-isolated-screw-terminal)) |
-| C306 | 10 µF, 16 V or more, radial aluminium electrolytic (5 mm, 2.0–2.5 mm lead pitch) | bulk bypass at J301 ([below](#power-and-grounds-on-the-coax-board)) |
-
-### Coax board layout
-
-![Coax daughter board: the 6-way cable from J6 row 2 (W301) to J301, both cable ends seen end-on, the board layout to scale with the output network and T301 on the left, U301 and T302 on the right, the screw terminals J302 and J303 at the far edge inside two isolated zones, and the position-to-pin mapping table](img/max1000-wiring/coax-board.svg)
-
-The drawing shows a suggested layout, to scale, seen from the component side, with the
-wires on the solder side; positions are in millimetres from the bottom-left corner, cable
-edge at the bottom (our layout).
-
-- **Board:** **plain perfboard with separate pads, never stripboard**, 24 × 19 holes,
-  60.96 × 48.26 mm. J301 sits at the cable edge, right of centre: pins at y 6.35 mm,
-  pin 1 at x 36.83 (right) … pin 6 at x 24.13 (left), body about x 22.9–38.1,
-  y 3.3–9.3 mm, the friction-lock wall towards the board edge, in the same orientation
-  as J201. The screw terminals sit on the far edge, their wire entries facing out.
-- **Output side (left):** from J301-3, R301, C301 and R302 run up and to the left to
-  T301 (body x 4.45–13.34, y 22.86–35.56 mm), its board-side winding (pins 1–2) at the
-  bottom and its isolated winding (pins 3–4) at the top, then J302 at the far edge
-  (x ≈ 3.8–14.0 mm).
-- **Input side (right):** J303 at the far edge, T302 below it (body x 47.6–56.5,
-  y 22.86–35.56 mm) with its line-side winding at the top and its board-side winding,
-  with R303 across it, at the bottom; below that U301 on its SOT-23-6-to-DIP-6 adapter
-  (2 × 3 pins, 2.54 mm, rows 7.62 mm apart; **unverified**; body ≈ x 44.5–56.5,
-  y 10.1–17.8 mm), above the right end of J301. The bias network (C302, R304–R307,
-  C303, C304) sits between J301 and U301 (x ≈ 33–46, y ≈ 10–22 mm), resistors standing
-  to save space. C305 goes straight across U301's V+ and V− at the adapter. R308 sits
-  within 5 mm of U301's OUT, its other end wired to J301-1.
-- **Supply:** C306 just left of J301 (+ at (13.97, 6.35) to J301-6, − at (13.97, 8.89)
-  to J301-5 through the rail); a GND rail on the solder side along the row just above
-  J301's pins (y 8.89 mm, under the edge of the KK body; the drawing shows the body
-  see-through there), joined to J301-5; the 3.3 V from J301-6 down to the cable edge
-  (y 1.27 mm) and along it to U301's V+, clear of the M3 nut at the right-hand corner.
-- **Isolated zones:** output x 0–17.8, y 29.2–48.3 mm (T301's isolated winding, J302);
-  input x 43.2–61.0, y 29.2–48.3 mm (T302's line-side winding, J303). The zone boundary
-  runs through each transformer body, between its windings
-  ([rules below](#screw-terminals-panel-rcas-and-isolation)).
-- **Mounting:** three M3 holes (3.2 mm) at (2.54, 2.54), (58.42, 2.54) and (30.48,
-  44.45) mm: two in the corners beside J301, one between the terminals near the far
-  edge, where tightening the screws and pulling on the wires pushes.
-- **Drilling:** perfboard holes are about 0.8–1.0 mm. J302's and J303's pins are
-  0.9 mm square (about 1.27 mm across the diagonal); Phoenix specifies 1.3 mm holes, so
-  drill their four holes out. T301's and T302's 24 AWG leads fit ordinary holes. The
-  drawing marks holes to drill.
-- Exact hole choices for the small parts may move; J301, T301, T302, J302, J303, the
-  U301 zone, C306, the mounting holes and the isolated zones are the fixed items. From
-  the solder side everything is mirrored.
-- **Never mount J301 on the solder side:** the KK housing would then fit only with
-  position n on pin 7 − n: the cable's S/PDIF input would meet the board's 3.3 V, its
-  GND pin 2 (open), its 3.3 V U301's output through R308, and its S/PDIF output pin 4 (open). No
-  damage in our model (the board stays unpowered), but nothing works.
-
-### Power and grounds on the coax board
-
-- **Supply:** J301-6 (3.3 V) and J301-5 (GND). The input side draws its supply: U301,
-  the VREF divider R305–R307, and the decoupling C305, C303, C304. The output side needs
-  only GND (R302 and T301's board-side winding); its current comes from the FPGA pin
-  through J6-9 (J6-3 after a swap) and returns through the cable's GND wire
-  (position 5).
-- **C306 (10 µF at J301):** the cable's supply loop (the 3.3 V wire of pair B and the
-  GND wire of pair A, about 4 mm apart, 100 mm) is about 0.1 µH (our estimate). With
-  C305 (100 nF) alone it resonates near 1.4 MHz, inside the S/PDIF band, lightly
-  damped; C306 moves it to about 0.15 MHz and its ESR (about 1 Ω) damps it. It also
-  holds the board's supply against the TLV3501's edge currents. Mind its polarity
-  (+ to 3.3 V). On the optical board C203 does the same (suggested; without it C202
-  alone resonates with the cable's supply loop near 1.4 MHz).
-- **Returns:** U301's supply current, R302's and the bias network's currents all return
-  through the cable's GND wire (position 5) (and the 3.3 V wire through the
-  decoupling). Nothing on the isolated sides returns to board GND.
-
-### Screw terminals, panel RCAs and isolation
-
-- **J302, J303:** Phoenix MKDS 1,5/ 2-5,08 (1715721): 5.08 mm pitch (two grid steps),
-  26–14 AWG, 7 mm strip length. Its pins are 0.9 × 0.9 mm square and Phoenix specifies
-  1.3 mm holes: drill the perfboard holes out. Alternatives: Same Sky (CUI)
-  TB007-508-02BE (5.08 mm; footprint not read), or Phoenix MPT 0,5/ 2-2,54 (1725656;
-  2.54 mm, 1.1 mm holes plus a 1.5 mm locating peg). Avoid Würth 691137710002: its
-  pitch is 5.00 mm, not 5.08.
-- **The pairs** J302 → J304 and J305 → J303: twisted pairs of 26–22 AWG, at most 15 cm
-  each (our estimate: the edge after T301 is about 7 ns and the wire about 5 ns/m, so
-  15 cm is a 1.5 ns round trip and its 100–120 Ω impedance does not matter). Use 75 Ω
-  coax such as RG-179 (about 2.5 mm across) if a run must be longer than about
-  20–30 cm. Its shield is then the isolated side's return and must never touch board
-  GND at the terminal end.
-- **J304 (out) and J305 (in) must be insulated from the panel.** Neutrik (Rean) NYS367
-  comes with insulating washers (panel hole about 10 mm with them, 8 mm without; forum
-  figure, **unverified**); Altronics P0219 is sold as "chassis insulated" (9.4 mm
-  hole). Neutrik's NF2D-B has "isolation washers", but whether they isolate the sleeve
-  from the D flange is not stated (**unverified**). Whatever is fitted, check with a
-  meter that each sleeve-to-panel resistance is open.
-
-Isolation rules:
-
-- Plain perfboard with separate pads, never stripboard.
-- Nothing crosses an isolated zone boundary except the transformer itself; no board GND
-  or 3.3 V copper inside an isolated zone; keep at least two empty hole pitches
-  (≈ 5 mm) between isolated copper and any other copper (our choice).
-- The two isolated sides are separate islands: no link between them, or to board GND,
-  the 3.3 V or the chassis.
-- Polarity, and which winding is called "primary", do not matter (1:1, biphase code);
-  what matters is that each winding stays on its own side.
-- Pairs to the panel ≤ 15 cm; RCA sleeves never bonded to the chassis or board GND;
-  RCAs insulated from the panel, checked with a meter.
-
-Grounds and chassis:
-
-- **Never bond J304's or J305's sleeve to the chassis or to board GND.** In unbalanced
-  coax the shield is the signal return; bonding it puts the transformer's isolation
-  back in parallel. The Cirrus CS8427 advice to "ground the shield to the chassis"
-  (p.50) is about the balanced XLR output, where the shield is not the return.
-- A metal enclosure is tied to board GND (USB side) and the jacks are insulated from
-  it.
-- Optional, not fitted: a 1 MΩ bleed from each isolated return to chassis, to drain
-  static when the cable is unplugged, or about 10 nF sleeve-to-chassis for RF (forum
-  suggestion; 318 kΩ at 50 Hz). Neither is needed for the HIL rig.
-- **With T301 and T302 the grounds are:** separated: the MAX1000's ground (tied to the
-  Windows PC through USB) and the test bed PC's ground (the Juli@'s coax ports); only
-  the inter-winding capacitance couples across. Already isolated: both optical links.
-  Still linked: both PCs' mains protective earth, through their supplies and the
-  building wiring (that loop does not pass through our signal path); Ethernet is
-  transformer-isolated (IEEE 802.3 requires 1500 V; from memory, not re-read), except
-  shielded cable whose shield joins the chassis.
-- **The isolation is lost if** either transformer is bypassed, an RCA touches a
-  grounded panel, the two isolated sides are joined to each other or to board GND, or
-  the MAX1000 is ever powered or programmed from the test bed PC's USB.
-- **Unverified:** ESI does not publish the Juli@ coax input impedance; we assume the
-  IEC 75 Ω.
-
-## 6. Coax output: isolated, screw terminal
-
-![Coax output schematic: J301-3 (Pmod J6-9 through W301), R301 220 Ω, C301 100 nF, R302 110 Ω with T301's primary across it; T301's secondary to the screw terminal J302, a twisted pair to the insulated panel RCA J304, coax to a 75 Ω load](img/max1000-wiring/coax-out.svg)
-
-On the coax board ([section 5](#5-coax-daughter-board)); planned, not built. Driven from
-J301-3 (`spdif_out2`, J6-9, PIN_K2, through W301; or `spdif_out1`, J6-3, after a swap).
-
-| Ref | Part / value | Package suggestion | Purpose |
-|---|---|---|---|
-| R301 | 220 Ω, 1 % | metal film, 0.25 W through-hole | series part of the divider; sets the source impedance |
-| C301 | 100 nF X7R (or C0G, film) | through-hole, 2.54 or 5.08 mm | DC block (also keeps DC out of T301) |
-| R302 | 110 Ω, 1 % | metal film, 0.25 W through-hole | shunt part of the divider and the termination |
-| T301 | Pulse PE-65612NL, 1:1 | through-hole, 12.7 × 8.9 mm | **mandatory** galvanic isolation |
-| J302 | Phoenix Contact MKDS 1,5/ 2-5,08 (order no. 1715721), 2-way screw terminal | 5.08 mm pitch, drill holes to 1.3 mm | where the pair to the panel starts |
-| J304 | panel RCA, **insulated from the panel** (Neutrik/Rean NYS367 with washers, or Altronics P0219) | panel, 9.4–10 mm hole | consumer coax S/PDIF output |
-
-J302, the pair, J304 and the grounding rules are in
-[section 5](#screw-terminals-panel-rcas-and-isolation).
-
-T301 is mandatory: the Juli@ sits in a different PC from the one on the MAX1000's USB,
-and the same holds for a TV or AVR later. Without it, the coax shield would join the
-two grounds and any potential difference or hum current would flow in it.
-
-**Topology.** J6-9 → W301 → J301-3 → R301 → C301 → node A; R302 from node A to GND;
-T301's primary (board-side winding, pins 1–2) across R302; the secondary (isolated
-winding, pins 3–4) floats and drives J302, the pair and J304. Nothing is fitted on the
-secondary. This matches TI's "Transformer-Coupled Unbalanced Output" (DIX4192 datasheet
-SBFS031F, Figure 78(a), p.56; TI puts the capacitor first) and Murata's coax output
-(DA100 datasheet, Figure 2, p.3: buffer → 0.1 µF → 620 Ω → 75 Ω shunt with the
-transformer primary across it). Both cited as references for the circuit only.
-
-The target (IEC 60958 consumer coax, as restated in the Cirrus CS8427 datasheet):
-**75 Ω source, 0.5 Vpp ± 20 % (0.4–0.6 Vpp) across a 75 Ω load.**
-
-Calculated with the pin's own ≈ 35 Ω output resistance from the IBIS model, through
-T301 (our estimate, frequency-domain model at 1 MHz: magnetising inductance 2.5 mH,
-leakage 0.5 µH, 0–50 pF on the secondary):
-
-| Case | VCCIO | Pin R | Source impedance | Into 75 Ω |
-|---|---|---|---|---|
-| typical | 3.3 V | 35 Ω | 77.0 Ω | **0.49 Vpp** |
-| slow corner | 3.135 V | 45 Ω | 77.8 Ω | 0.45 Vpp |
-| fast corner | 3.465 V | 29 Ω | 76.4 Ω | 0.53 Vpp |
-| T301 turns ratio ± 5 % | 3.3 V | 35 Ω | 69.5–85.8 Ω | level changes < 0.5 % |
-
-All cases are within spec. Open circuit (no load) the output is about 1.0 Vpp. The
-leakage inductance raises the source impedance with frequency: 77.1 Ω at 1.5 MHz,
-77.7 Ω at 3.07 MHz, 80.3 Ω at 6.14 MHz, 90.8 Ω at 12.3 MHz (our estimate), fine for
-48 kHz (3.07 Mb/s, fundamental at 3.07 MHz and below).
-
-**The cable changes nothing here** (our estimate): 100 mm of pair B adds about 0.05 µH
-and 5 pF, a few ohms at 6 MHz against the ≈ 255 Ω arm, so the source impedance (≈ 77 Ω)
-and level (0.49 Vpp into 75 Ω; 0.45–0.53 Vpp over corners) are unchanged. The line rings
-at R301's input (about 3.5–3.8 V peak at 100 mm in our model; a resistor, no rating
-issue); C301, R302 and T301's leakage (edge ≈ 6.5–8 ns) filter it. The pin still sources
-and sinks only ±5.6 mA (C301 holds about VCCIO/2).
-
-Why these values:
-
-- 35 + 220 Ω in series with 110 Ω to ground divides 3.3 V down to about 1 V open
-  circuit, with a Thevenin source of about 77 Ω. T301 is 1:1, so level and impedance
-  pass through unchanged.
-- **C301 sits between R301 and R302**, not at the socket. The capacitor charges to
-  about VCCIO/2, so the pin only sources and sinks about **±5.6 mA**, well inside the
-  ±25 mA absolute maximum. With the capacitor at the socket, the DC path through R301
-  and R302 would make the pin source about 9 mA whenever it is high. C301 also keeps
-  DC out of T301: without it the pin would push about 13 mA DC into the primary and
-  bias the core (our estimate).
-- **Corrected:** the conversation record gives "~73 Ω, ~0.55 Vpp", which leaves out
-  the pin's own resistance. The values themselves need no change.
-- For exactly 75 Ω with a 35 Ω pin: R301 = 212 Ω, R302 = 107.6 Ω. The nearest E96 pair
-  **210 Ω / 107 Ω** gives 74.5 Ω and 0.50 Vpp. Optional; 220/110 is already within
-  spec.
-- The common 330 Ω / 100 Ω divider is a 5 V design: at 3.3 V, with the same 35 Ω
-  pin, it gives only about 0.35 Vpp into 75 Ω (79 Ω source).
-- **No resistor on the secondary:** R302 on the primary already sets the source
-  impedance and terminates; a secondary resistor would lower both. TI's and Murata's
-  figures have none. No common-mode choke is needed for a bench or home link (our
-  estimate).
-- **Drive strength:** keep `spdif_out1` and `spdif_out2` at 8 mA (the coax board may be
-  on either row). The values assume the 8 mA pin's ≈ 35 Ω; at 4 mA the level would drop
-  to about 0.41–0.44 Vpp, at the spec limit.
-
-T301 (Pulse datasheet T601.G, 10/13, p.1):
-
-- 1:1 ± 5 %, 2.5 mH ± 20 %, leakage ≤ 0.5 µH, rise time ≤ 25 ns, ET ≥ 20 V·µs,
-  isolation 2000 Vrms, 3 dB bandwidth 0.1–55 MHz, return loss ≥ 20 dB (0.1–10 MHz),
-  rated 1–7 Mb/s, 0–70 °C, made for AES3 / IEC 958. 48 kHz S/PDIF is 3.07 Mb/s;
-  96 kHz (6.1 Mb/s) is near the limit and 192 kHz is beyond it (the design mutes it).
-- **Pins:** body 12.70 × 8.89 × 6.35 mm max. Top view: pins 2 and 4 along one long
-  edge, 1 and 3 along the other. **Primary = pins 1–2** (5.08 mm apart), **secondary
-  = pins 3–4**; the windings are 10.16 mm apart across the body. Dots on pins 1 and 3
-  mark the same phase; polarity does not matter for S/PDIF (biphase code). Leads are
-  24 AWG (about 0.51 mm) and fit ordinary perfboard holes.
-- **Wiring:** R301 right at J301-3 (within about 10 mm), so the cable ends in R301.
-  Primary pin 2 and R302 to the coax board's GND (J301-5); secondary pins 3 and 4 only
-  to J302, inside the isolated zone ([section 5](#coax-board-layout)).
-- **Low-frequency corner:** the 2.5 mH sits across 76.8 Ω ‖ 75 Ω ≈ 37.9 Ω, so
-  f ≈ 2.4 kHz (τ ≈ 66 µs). Droop over the longest constant level, 3 UI: 0.74 % at
-  48 kHz (488 ns; 0.93 % with −20 % inductance), 0.81 % at 44.1 kHz, 1.1 % at
-  32 kHz (our estimate). C301 adds about 1.6 % (corner ≈ 5.3 kHz). Negligible.
-- **Core:** at most 0.5 V × 732 ns ≈ 0.37 V·µs (open circuit, 32 kHz) against the
-  20 V·µs rating (our estimate).
-- **Edges:** the leakage inductance sets the output edge: τ ≈ 0.5 µH / (76.8 + 75) Ω
-  ≈ 3.3 ns, about 6.5–8 ns 10–90 % (our estimate); Pulse's limit is 25 ns. Both are
-  well under the 0.4 UI = 65 ns that a third-party summary of IEC 60958-3 quotes (the
-  standard itself was not read).
-- **Common-mode rejection** (Pulse graph): about 74 dB at 0.1 MHz, 70 dB at 1 MHz,
-  60 dB at 3 MHz, 50 dB at 6 MHz, 39 dB at 10 MHz. Inter-winding capacitance is not
-  specified; our estimate is 10–30 pF, which at 50 Hz is over 100 MΩ.
-- **Availability (2026-12-01):** DigiKey 553-1580-5-ND **active**, 3,619 in stock,
-  €5.16 (qty 1); Newark lists stock too. Farnell no longer stocks it. The older
-  non-RoHS **PE-65612 (no NL) is obsolete**: do not order it. The coax board needs two
-  (T301, T302).
-- **Alternative:** Murata **DA102C** (1:1, 2.00–3.90 mH, leakage ≤ 0.65 µH, ET
-  ≥ 20 V·µs, 2 kVrms; DigiKey 811-2662-ND, active, 2026-12-01). **Not pin-compatible:**
-  6-pin DIL footprint 9.52 × 9.00 mm, rows 10.16 mm apart, primary pins 1–3,
-  secondary 4–6, pins 2 and 5 absent, dots on 1 and 6, 1.20 mm holes. The DA101C
-  (1.00–2.06 mH) also works (corner about 6 kHz; our estimate). Use the through-hole
-  C parts; the surface-mount MC versions are "not recommended for new designs".
-
-## 7. Coax input: isolated, screw terminal
-
-Status: **planned, not built, our own design (unverified).** On the coax board
-([section 5](#5-coax-daughter-board)); it feeds `spdif_in2` (J6-7) by default, or
-`spdif_in1` (J6-1) after a swap; either way through the input selector.
-
-![Coax input: panel RCA J305, screw terminal J303, input transformer T302 with R303 75 Ω across its board-side winding, AC coupling, TLV3501 comparator U301, R308 to J301-1](img/max1000-wiring/coax-in.svg)
-
-The FPGA cannot read a 0.2–0.6 Vpp coax signal directly; a fast comparator squares it
-up to 3.3 V logic.
-
-| Ref | Part / value | Package suggestion | Purpose |
-|---|---|---|---|
-| J305 | panel RCA, insulated from the panel (as J304) | panel | coax S/PDIF input |
-| J303 | 2-way screw terminal (as J302) | 5.08 mm, holes 1.3 mm | end of the pair from J305 |
-| T302 | Pulse PE-65612NL (same part as T301) | through-hole | **mandatory** input isolation |
-| R303 | 75 Ω, 1 % | through-hole | termination across T302's board-side winding (IEC: 75 Ω ± 5 %) |
-| C302 | 100 nF X7R | through-hole | AC coupling to +IN |
-| R304 | 10 kΩ | through-hole | biases +IN to VREF |
-| R305, R307 | 10 kΩ, 1 % | through-hole | divider 3.3 V → VREF ≈ 1.64 V |
-| R306 | 120 Ω, 1 % | through-hole | sets −IN ≈ 20 mV above VREF |
-| C303, C304 | 100 nF X7R | through-hole | hold VREF and −IN steady |
-| C305 | 100 nF X7R | 0805 on the adapter, or through-hole MLCC at U301 | U301 decoupling |
-| U301 | TI TLV3501AIDBV (SOT-23-6) | on a SOT-23-6-to-DIP adapter; or TLV3501AID (SOIC-8) on an adapter | 4.5 ns comparator, push-pull output |
-| R308 | 47 Ω (option: 150 Ω, see below) | 0.25 W through-hole, within about 5 mm of U301 OUT | source termination for the cable, misplug current limit (same role as R202) |
-| C306 | 10 µF electrolytic | radial, at J301 | bulk bypass ([section 5](#power-and-grounds-on-the-coax-board)) |
-
-How it works:
-
-- **T302 is mandatory:** a transformerless input connected to the Juli@'s coax out (or
-  an AVR) would bring the other PC's ground straight back through the input shield
-  into board GND, undoing T301. Consumer receivers usually omit the transformer (Cirrus
-  CS8427 Figure 27, TI DIX4192 Figure 73(b): "commonly used for S/PDIF consumer
-  connections"), but TI's Figure 73(a), "Transformer-Coupled Unbalanced Line
-  Interface" (p.54), shows the isolated version: the line into a 1:1 transformer, the
-  75 Ω termination across its secondary, one secondary end to ground. Cited as a
-  reference for the topology only.
-- J305 → twisted pair (≤ 15 cm, as for J304) → J303 → T302's line-side winding. The
-  line side, like T301's isolated winding, has no link to board GND. R303 terminates
-  the line on the board-side winding; one end of that winding goes to board GND. With
-  75 Ω ‖ 75 Ω the low corner is again about 2.4 kHz (our estimate).
-- C302 removes any DC level, and R304 centres the signal on VREF.
-- R305/R306/R307 put −IN about 20 mV above VREF (1.640 V and 1.660 V). With no input
-  the output therefore sits low instead of chattering. A real signal swings
-  ±100–300 mV around VREF and crosses the threshold cleanly.
-- The TLV3501 has 6 mV of internal hysteresis and a push-pull output that swings to
-  within 30 mV typical, 50 mV max of the rails at ±1 mA, so it drives the FPGA's 3.3 V
-  Schmitt pin directly. Tie SHDN to V− to keep it on.
-- Its inputs are diode-clamped to the rails; current beyond 0.3 V outside the rails
-  must be limited to 10 mA (SBOS321E, absolute maximum ratings note). C302 and R304
-  keep +IN inside the rails in normal use.
-- TLV3501 pins (TI datasheet SBOS321E): SOT-23-6 **1 −IN, 2 V−, 3 +IN, 4 V+, 5 OUT,
-  6 SHDN**; the SOIC-8 version is different: 2 −IN, 3 +IN, 4 V−, 6 OUT, 7 V+, 8 SHDN,
-  1/5 NC. That adapter pin n is chip pin n is **unverified**: check the adapter.
-- **Output:** U301 OUT (pin 5) → **R308 47 Ω** → J301-1 → W301 position 1 → J6-7
-  (`spdif_in2`, PIN_N3, 3.3 V Schmitt Trigger) by default. Fit R308 within about 5 mm
-  of OUT. Like R202 on the optical board, it source-terminates the cable and limits the
-  current in a misplug.
-- **R308 flag** (our estimate; [Signal integrity and crosstalk](#signal-integrity-and-crosstalk)):
-  with the twisted-pair cable, the TLV3501's 1.5 ns edges reach about 3.6–3.8 V at the
-  FPGA pin through R308 47 Ω (50–150 mm, our model; edge about 1.7 ns), below the
-  4.12 V DC absolute maximum. (The 2026-12-02 ribbon would have given 4.05–4.3 V.) R308
-  stays 47 Ω; scope it in step 12 of the [checklist](#10-bring-up-and-test-checklist)
-  and fit 150 Ω (about 3.3 V, 4–5 ns edge) if it goes above about 4.1 V.
-- **Supply:** 3.3 V and GND from J301-6 and J301-5, with C305 at U301 and C306 at J301
-  ([section 5](#power-and-grounds-on-the-coax-board)).
-- Not chosen: the self-biased 74HCU04 / 74LVC1GU04 inverter front end found in DIY
-  designs. It has no manufacturer application note and oscillates with no input.
-
-## 8. Planned: external 24.576 MHz oscillator
-
-Status: **planned, not built.** Part data are from the datasheets named below; the
-hookup and the carrier layout are our own design (**unverified**). No RTL uses the
-oscillator yet.
-
-X101 becomes the audio clock of the final target ([section 1](#1-overview)). It is a
-fixed crystal oscillator, not a VCXO: the resampler absorbs the difference between
-the source's rate and ours, so one part serves every input rate and its accuracy
-hardly matters; its phase noise does (Part 5 of the conversation record).
-
-| Ref | Part / value | Purpose |
-|---|---|---|
-| X101 | NDK NSC5083D-24.576M (NZ2520SDA series), or Crystek CCHD-957-25-24.576 | 24.576 MHz, 3.3 V, CMOS output: the audio clock |
-| C101 | 10 nF X7R (0.01 µF), 0805 or through-hole | bypass, straight across X101's Vcc and GND pads |
-
-The two candidates (from the record, Part 5), checked against their datasheets:
-
-| | NDK NZ2520SDA, spec NSC5083D | Crystek CCHD-957-25 |
-|---|---|---|
-| Supply | 3.3 V ± 0.33 V (NSC5083D; A, B, C are the 1.8, 2.5 and 3.0 V versions) | 3.3 V ± 0.3 V |
-| Output | CMOS: VOL ≤ 0.1 Vcc, VOH ≥ 0.9 Vcc; tr/tf ≤ 6 ns; load ≤ 15 pF | HCMOS: "0" ≤ 10 % Vcc, "1" ≥ 90 % Vcc; rise/fall ≤ 3 ns (20–80 %); 15 pF |
-| Duty cycle | 40–60 % | 45–55 % |
-| Stability | ± 50 ppm, −40 to +85 °C | ± 25 ppm ("-25"), 0 to +70 °C |
-| Current | ≤ 15 mA (35 µA in standby) | 15 mA typical, 25 mA max (1.5 mA disabled) |
-| Pins | 1 standby, 2 GND, 3 OUT, 4 VCC | 1 E/D, 2 GND, 3 OUT, 4 Vcc |
-| Pin 1 | open or ≥ 0.7 Vcc: running; ≤ 0.3 Vcc: output high-impedance | open or ≥ 0.7 Vcc: running; ≤ 0.3 Vcc: high-impedance, oscillator off |
-| Noise | phase jitter 43 fs typical (12 kHz–20 MHz, at 49.152 MHz); −164 / −169 dBc/Hz at 1 / 100 kHz (22.5792 MHz, 3.3 V) | −100 dBc/Hz typical, −95 max at 10 Hz; floor −169 dBc/Hz typical, −165 max |
-| Package | 2.5 × 2.0 × 0.9 mm, 4 pads: needs a breakout board on perfboard | 14.2 × 9.14 × 5.3 mm, 4 pads: glue it upside down and wire the pads, or use a breakout |
-| Bypass | "approx. 0.01 µF between VCC and GND (close to the product)" | none given (Rev J); use the same 10 nF |
-| Price (record, **unverified**) | about $2.94 | about $27 |
-
-NDK gives its noise figures at 22.5792 and 49.152 MHz only (24.576 MHz is within its
-20–50 MHz range); Crystek's limits apply to all its listed frequencies, including
-24.576 MHz. The NDK part is cheaper and quieter on paper but tiny; the Crystek is
-easy to handle.
-
-Duty cycle, if X101 also feeds the PLL: the MAX 10 PLL wants an input duty cycle of
-40–60 % (datasheet Table 27, fINDUTY), exactly the NDK part's guaranteed range,
-measured at Vcc/2. The FPGA's LVTTL input switches nearer 1.4 V than 1.65 V, which on
-a 6 ns edge can shift the duty seen at the pin by about 1–2 % (our estimate:
-0.25 V on a ~0.44 V/ns edge ≈ 0.57 ns ≈ 1.4 % of 40.7 ns), so the NDK part has no
-margin there. A register clocked on rising edges only does not care. This favours the
-Crystek (45–55 %), or another part with 45–55 %, if X101 drives the PLL.
-
-### Why D3, and not a J2 pin
-
-X101 sits on the carrier's J1 side, next to J1-12 (D3, PIN_H4, CLK1p), because no J2
-pin can feed the PLL; J1 has no power pins, so its supply still comes from J2:
-
-- **Pad functions** (Quartus 25.1 device data): J2-1..9 (D6..D14) are all ordinary
-  bank 5 I/O (DIFFIO_RX pins), none a clock input or PLL clock output. The package's
-  clock pins are CLK0p H6 (the board's 12 MHz), CLK0n G5 (CLK_X, the unfitted U6
-  footprint, below), CLK1p H4 (J1-12, D3), CLK1n H5 (J1-11, D2), and CLK2/CLK3 (G9,
-  G10, F13, E13), which on this board are SDRAM data lines (DQ6, DQ1, DQ8, DQ10;
-  TEI0001 REV03 schematic p.3; REV04 **unverified**) and reach no header.
-- **Test fits** (2026-12-01; altpll 24.576 MHz × 4, 10M08SAU169C8G, Quartus Prime Lite
-  25.1std): a PLL fed from J2-4, J2-1, J2-3 or J2-5 (K11, L12, J13, K12) fails with
-  Error 176554 ("… is assigned to a location which is not connected to port type
-  INCLK of any PLL on the device"), also through a global buffer; through logic,
-  Error 15065. Fed from H4 it fits: PLL_1, "Inclk0 signal type: Dedicated Pin", no PLL
-  warnings, and H4 also gets its own global clock for direct use.
-- **Documentation** (MAX 10 Clocking and PLL User Guide UG-M10CLKPLL, 2018.06.15):
-  "Normal I/O pins cannot drive the PLL input clock port" (p.11); the 10M08 in the
-  U169 package has only PLL1 (Figure 9, p.16), fed by CLK0 and CLK1 (Table 5, p.17;
-  CLK2/3 feed PLL2/PLL4 only); full compensation only "when you use the dedicated
-  clock input pins associated with a given PLL" (p.22).
-- A J2 pin could carry X101 only as a raw clock on a forced global (Quartus Info
-  176342, about 2 ns more routing delay, jitter on general routing not modelled), with
-  the core left on the 12 MHz PLL. Not recommended.
-
-### Hookup
-
-The carrier drawing is in [section 2](#the-carrier).
-
-- **OUT (pin 3) → J1-12** (MKR D3, PIN_H4, CLK1p) with one wire of about 4–6 mm: X101
-  sits beside the J1 socket's outer face with its OUT pad towards J1-12, which stays the
-  only wired J1 contact. 5 mm of wire is about 0.03 ns, short against the 3–6 ns
-  edges, so it acts as a lumped load (our estimate). In the FPGA: a new `clk24m`-style
-  input, 3.3-V LVTTL; the CMOS output (VOH ≥ 0.9 Vcc) meets the 1.7 V / 0.8 V
-  thresholds with room to spare.
-- **Vcc (pin 4) and GND (pin 2)** through their own **twisted pair** from the J2-12
-  (3.3 V) and J2-11 (GND) socket pins, on the carrier's underside, straight across
-  under the MAX1000 to X101: about 30–35 mm (our layout: J2-11/12 are about 20–23 mm
-  nearer the USB end than J1-12, and the rows are 20.32 mm apart). **Pin 1 tied to
-  Vcc**: both parts also run with it open, but a tied pin cannot pick up noise (our
-  choice).
-- **C101** goes straight across pins 4 and 2, at the part. They are diagonal corners
-  of the package, so on the Crystek the capacitor bridges the body.
-- **Ground return** (our estimate). J1 has no ground pin. The return current of the
-  clock edges runs from the FPGA through the MAX1000's ground plane to J2-11, down the
-  socket (about 11 mm) and through the carrier (1.6 mm), then back along the pair's GND
-  wire to X101. With the pair running straight under the board, beneath that plane path,
-  the loop is mainly vertical: about 30–35 mm × 12.6 mm ≈ 400–450 mm², slightly less
-  than the 2026-12-01 layout (≈ 500–600 mm², with a 28 mm OUT wire), and the OUT wire
-  itself is now a few millimetres. Nothing else on the carrier shares X101's ground
-  wire any more (the coax output's ±5.6 mA return is now on the coax board and its
-  cable). Keep the pair twisted and flat against the carrier; the pair's ends at the
-  socket pins are the star point.
-- **Keep the cables W201 and W301 away:** they leave J6 at the Pmod end, about 10 mm or
-  more from X101 (our estimate).
-- **Optional supply filter (our suggestion, unverified):** a ferrite bead with low
-  DC resistance in X101's Vcc wire, just before C101. Not a plain resistor: at the
-  Crystek's 25 mA maximum, 10 Ω would drop 0.25 V, most of its 3.0 V minimum margin.
-- **Series resistor:** none drawn. Keep a place for 22–33 Ω at X101's OUT in case the
-  scope shows ringing at the pin.
-- **Turned round,** the carrier puts the board's 3.3 V on X101's OUT; mark the USB
-  end ([The carrier](#the-carrier)).
-- Power: up to 25 mA more on J2-12 ([section 9](#9-33-v-power-budget)).
-
-### The MAX1000's own oscillator footprint (CLK_X)
-
-The record suggests the board's spare oscillator footprint, "if the pads match".
-What the schematics show (REV03 2017-09-07 and REV04 2023-01-12, both p.3):
-
-- **U6, not fitted** (crossed out in both): a 12 MHz MEMS oscillator, Microchip
-  **DSC6011ME2A-012.0000T** on REV03 and **DSC6011ME2B-012.0000T** on REV04 (the
-  REV04 revision table: "Replaced … mems OSC U6").
-- Pins: **1 (OE/ST/FS) and 4 (VDD) to 3.3 V, 2 GND, 3 OUT → net CLK_X → PIN_G5**
-  (CLK0n, bank 2; its partner CLK0p, PIN_H6, takes the fitted 12 MHz clock CLK12M).
-- **C24 100 nF** on U6's 3.3 V is drawn fitted (not crossed out).
-- **Footprint size: 2.0 × 1.6 mm**, 4-lead VFLGA. Microchip's ordering key
-  (DSC60XXB datasheet DS20006133E, Product Identification System): after "DSC60",
-  "1" = pin 1 is STDBY with an internal pull-up, "1" = standard drive, **M** =
-  4-lead 2.0 mm × 1.6 mm VFLGA, **E** = −20 to +70 °C, **2** = ± 25 ppm; the last
-  letter is the revision (A on REV03, B on REV04). Pinout 1 OE/STDBY/FS, 2 GND,
-  3 OUT, 4 VDD. So the NDK part (2.5 × 2.0 mm) does **not** fit, and neither does
-  the Crystek; it would take a 2.0 × 1.6 mm 24.576 MHz oscillator with the same
-  pinout, not chosen yet.
-- Where U6 sits on the board, and on which side, was not checked (no layout files).
-
-On the board it would be the better electrical choice (short trace over the board's
-ground plane, C24 already fitted, D3 left free), but it means hot-air soldering a
-2.0 × 1.6 mm land-grid part onto the module. The plan stays with X101 on the carrier;
-CLK_X is the alternative to look at once the board is in hand (find U6, measure the
-pads).
-
-### Clocking plan (for later RTL work; nothing changed yet)
-
-- **Now:** all logic runs from 12 MHz × 213 / 26 = 98.3077 MHz through the PLL, and
-  the output is 48.0018 kHz ([max1000/README.md](../max1000/README.md#clock)).
-- **With X101:** 24.576 MHz × 4 = 98.304 MHz = exactly 2048 × 48 kHz, so the PLL can
-  make the core clock from X101 and the output rate becomes exactly 48 kHz (to
-  X101's tolerance). 24.576 MHz is also 4 × the 6.144 MHz biphase cell rate of
-  48 kHz S/PDIF (128 cells per frame).
-- **But not through the PLL for the output:** the MAX 10 PLL adds about 0.7–0.8 ns
-  peak-to-peak period jitter at 98.3 MHz (75 mUI on regular I/O ≈ 763 ps, 66 mUI on
-  the dedicated clock output ≈ 671 ps; MAX 10 datasheet Tables 27 and 28, which give
-  650 / 660 ps at 100 MHz and above). The record's advice: clock the S/PDIF output
-  registers straight from the X101 pin over a global clock, 4 X101 cycles per cell.
-  H4 gets that direct global in the test fit (GCLK4, beside the PLL output on GCLK3).
-- **Handing data from the core to the output domain:** the two clocks are
-  synchronous. Fed from a dedicated clock pin in normal mode, PLL1 compensates the
-  pin-to-PLL and PLL-to-register delays, so its output is phase-locked to X101 with a
-  fixed relationship (MAX 10 Clocking and PLL User Guide, §2.3.7), and Quartus times
-  the two as related clocks (`create_clock` on the pin plus `derive_pll_clocks`).
-  PLL jitter only eats into the timing margin. A simple 4:1 synchronous handoff, or a
-  small FIFO for robustness, are both options; a full asynchronous crossing is a
-  choice, not a necessity.
-- **CLK1p feeds PLL1 directly:** confirmed by the test fit above (2026-12-01). The PLL
-  wants an input with under 200 ps of jitter for a clean output (datasheet note 29);
-  X101 is far below that.
-
-## 9. 3.3 V power budget
+## 4. 3.3 V power budget
 
 Each board runs from its row's 3.3 V pin (J6-6 or J6-12) and returns through its GND
-pin (J6-5 or J6-11); X101 from J2-12/J2-11. All straight on the board's 3.3 V rail (the
-regulator's C28, 4.7 µF, sits on the rail near J2).
+pin (J6-5 or J6-11), straight on the board's 3.3 V rail (the regulator's C28, 4.7 µF,
+sits on the rail near J2).
 
 | Load | Supply pins | Current | Source |
 |---|---|---|---|
 | Optical board: U201 PLR135 | J6-6 (row 1) | ≤ 12 mA (4 typical) | PLR135/T9 datasheet |
 | Optical board: U202 PLT133 | J6-6 (row 1) | ≤ 10 mA (3–10) | PLT133/T10W datasheet |
 | Coax board: U301 TLV3501 + R305–R307 | J6-12 (row 2) | ≤ 5 mA (3.2 typical) + 0.16 mA | TLV3501 datasheet SBOS321E |
-| `spdif_out2` into the coax output network | FPGA VCCIO (bank 2), through J6-9 | ≈ 2.8 mA average (±5.6 mA peak) | [section 6](#6-coax-output-isolated-screw-terminal) |
-| `spdif_out1` into U202 Vin | FPGA VCCIO, through J6-3 | not given; ≤ 1.6 mA if TTL-type (**unverified**) | [section 4](#optical-output-plt133) |
-| X101 (planned) | J2-12 | ≤ 25 mA Crystek CCHD-957 (15 typical); ≤ 15 mA NDK NZ2520SDA | [section 8](#8-planned-external-24576-mhz-oscillator) |
-| **Worst case** | | **both boards + Crystek X101: 22 + 5.2 + 2.8 + 1.6 + 25 ≈ 57 mA. J6 carries at most about 32 mA (27 mA on its 3.3 V pins, the rest through the two output pins), J2 at most 25 mA** | |
+| `spdif_out2` into the coax output network | FPGA VCCIO (bank 2), through J6-9 | ≈ 2.8 mA average (±5.6 mA peak) | [coax output](coax-board.md#coax-output-isolated) |
+| `spdif_out1` into U202 Vin | FPGA VCCIO, through J6-3 | not given; ≤ 1.6 mA if TTL-type (**unverified**) | [optical output](optical-board.md#optical-output-plt133) |
+| **Worst case** | | **both boards: 22 + 5.2 + 2.8 + 1.6 ≈ 32 mA, all through J6 (27 mA on its 3.3 V pins, the rest through the two output pins)** | |
 
 - Regulator: Enpirion EP53A7HQI, 1 A (REV03 boards) or MPS MPM3834C, 3 A (REV04).
   Which revision this board is: **unverified** (REV03 or REV04).
-- There is no documented limit on the J2-12 or Pmod 3.3 V pins, and the board's own
+- There is no documented limit on the Pmod 3.3 V pins, and the board's own
   3.3 V draw is not documented. The Digilent Pmod spec says a module should not
   expect more than about 100 mA; both boards together need about 27 mA from J6's
   3.3 V pins. On USB power the host port (500 mA for USB 2.0) limits the whole board.
 - Each 3.3 V and GND wire carries only its own board's current (at most 22 mA in
   26 AWG: about 0.5 mV drop over 100 mm).
-- J2-11 is the only ground pin on the MKR headers; X101's ≤ 25 mA is no problem for it.
 - The coax output network draws from the rail only while the pin is high: the pin
   sources about 5.6 mA then and sinks it to GND while low, so the rail sees about half.
 - C306, C203 (10 µF each) and the modules' decoupling charge from the rail at
   power-up: harmless, but one more reason not to connect a board live
-  ([Connecting and swapping boards](#connecting-and-swapping-boards)).
-- 57 mA is far inside all of these. Never take any supply from J2-14 (5V), and never
+  ([Connecting and swapping boards](daughter-board-port.md#connecting-and-swapping-boards)).
+- 32 mA is far inside all of these. Never take any supply from J2-14 (5V), and never
   feed J2-13 (VIN).
 - The control module U401 (planned) is **not** on this rail: it runs from its own USB-C
-  supply ([section 11](#11-planned-control-module-xiao-esp32c6)). Only its UART lines
+  supply ([section 6](#6-planned-control-module-xiao-esp32c6)). Only its UART lines
   cross, at most about 3 mA through R401/R402.
 
-## 10. Bring-up and test checklist
+## 5. Bring-up and test checklist
 
 Scope checks at J6 are done with the MAX1000 out of the carrier, on an insulating
 surface, probing J6's through-hole solder joints on its underside (pin 1 is the square
@@ -1537,7 +732,7 @@ each J6 probe needs this **probing sub-procedure**:
 - Unplug USB. Lift the MAX1000 out of the carrier with both housings left in J6, and
   lay it upside down on an insulating surface, the cables supported so that nothing
   pulls on the housings.
-- Repeat step 3 of [Connecting and swapping boards](#connecting-and-swapping-boards)
+- Repeat step 3 of [Connecting and swapping boards](daughter-board-port.md#connecting-and-swapping-boards)
   (all six positions of each housing inside J6, each KK housing fully on its header).
 - Put Kapton tape over the J6-6/J6-12 and J6-4/J6-10 joints, or use a ground spring
   with an insulated sleeve: the spring on J6-5 or J6-11 is 2.54 mm from the 3.3 V
@@ -1555,36 +750,25 @@ but does not show the value at the J6 pin itself.
 1. On the MAX1000: read the silkscreen and confirm that J2 runs D6 (Pmod end) to 5V
    (USB end) and J1 runs AREF (USB end) to D5; note whether J3/J4 are fitted and
    which way. Check that J6 is fitted and find its pin 1 (square pad).
-2. Parts: check U201's and U202's pin-1 marks against their datasheets for the exact
-   suffix (U202's pin-1 end is unverified, [section 4](#optical-output-plt133)).
-   T301 and T302: each winding about 1 Ω or less, open between the windings. U301's
-   adapter: check which adapter pin reaches which chip pin. KK headers J201 and J301
-   mounted on the component side, with the friction-lock wall towards the board edge.
-   **KK test fit:** try a KK housing reversed on J201 and on J301, and offset by one
-   position, and record whether either can be mated; if so, the KK end needs the same
-   care as J6 ([Misplugging at J6](#misplugging-at-j6)). C203 and C306: polarity (+ to
-   3.3 V).
-3. Carrier: once X101 is fitted, the meter checks of [section 2](#the-carrier); before
-   that, only check that no socket contact is bridged to another.
+2. Parts and KK test fit: the checks before connecting of the
+   [optical board](optical-board.md#checks-before-connecting) (items 1–2) and the
+   [coax board](coax-board.md#checks-before-connecting) (items 1–2). If a KK housing can
+   be mated reversed or offset, the KK end needs the same care as J6
+   ([Misplugging at J6](#misplugging-at-j6)).
+3. Carrier: check that no socket contact is bridged to another
+   ([section 2](#the-carrier)).
 4. **Each cable, unplugged:** J6-end position n reaches KK position n for n = 1, 3, 5, 6
    (about 0 Ω, and steady while each wire is flexed at its crimps); positions 2 and 4
    empty at both ends; no two wires connected; pairs A
    (1 with 5) and B (3 with 6) twisted; position 1 marked on the J6-end housing; KK end
    labelled IN 1 (W201) or IN 2 (W301). Try both J6-end housings side by side in J6
    (USB unplugged, nothing on the KK ends): they must sit flush in both rows without
-   force; if not, use the fallback ([The cables W201 and W301](#the-cables-w201-and-w301)).
-5. Optical board, without the MAX1000: J201-6 to J201-5 not shorted (the reading climbs
-   as C203 charges); J201-1 → R202 → U201 Vout; J201-3 → R201 → U202 Vin; J201-1 and
-   J201-3 open to every other J201 pin and to GND and 3.3 V; J201-2 and -4 open to
-   everything. A bridge from J201-3 to GND or 3.3 V sits before R201 and would short
-   the output pin (about 3.3 V / 35 Ω ≈ 94 mA).
-6. Coax board, without the MAX1000: J301-6 to J301-5 not shorted (the reading climbs
-   as C305 and C306 charge); J301-3 → R301; J301-1 → R308 → U301 OUT; J301-1 and
-   J301-3 open to every other J301 pin and to GND and 3.3 V; J301-2 and -4 open to
-   everything; U301 SHDN and V− to J301-5, V+ to J301-6. **Isolation:** both J302
-   terminals and J304's tip and sleeve open to every J301 pin and to J303/J305; both
-   J303 terminals and J305's tip and sleeve open to every J301 pin; J304's and J305's
-   sleeves open to the panel.
+   force; if not, use the fallback ([The cables W201 and W301](daughter-board-port.md#the-cables-w201-and-w301)).
+5. Optical board, without the MAX1000: the meter checks of
+   [optical-board.md](optical-board.md#checks-before-connecting) (item 3). A bridge
+   from J201-3 to GND or 3.3 V would short the output pin (about 3.3 V / 35 Ω ≈ 94 mA).
+6. Coax board, without the MAX1000: the meter and isolation checks of
+   [coax-board.md](coax-board.md#checks-before-connecting) (items 3–4).
 
 **Power, flash and the first board (USB only)**
 
@@ -1611,7 +795,7 @@ but does not show the value at the J6 pin itself.
    **only W201** into J6 row 1 (position 1 on J6-1, all six positions in the row), with
    the optical board on its KK end (the KK housing covers all six header pins and its
    ramp sits on the header's wall); W301 not yet in J6. Tie W201 down
-   ([strain relief](#the-cables-w201-and-w301)). Plug in USB. Measure 3.3 V at
+   ([strain relief](daughter-board-port.md#the-cables-w201-and-w301)). Plug in USB. Measure 3.3 V at
    U201 Vcc (after L201) and at U202 Vcc; LED status as in the
    [README](../max1000/README.md#test-generator-and-uart-link).
 9. Run `uv run python max1000/host/selftest.py --no-audio` (it selects input 3 first;
@@ -1652,7 +836,7 @@ but does not show the value at the J6 pin itself.
     (b) Select input 2; Juli@ coax out → J305 (48 kHz): LED1 lights. Scope J6-7
     (underside joint, ground spring on J6-11; probing sub-procedure): the peak from U301's edges is about
     3.6–3.8 V in our model; fit R308 = 150 Ω if it goes above about 4.1 V
-    ([section 7](#7-coax-input-isolated-screw-terminal)).
+    ([coax input](coax-board.md#coax-input-isolated)).
     (c) Scope J304 with a 75 Ω load (or the cable into the Juli@): about 0.5 Vpp, about
     1 Vpp with no load, edges of several nanoseconds after T301; also look for the coax
     input's edges coupling through (a few tens of millivolts; our estimate). Use the
@@ -1686,17 +870,9 @@ but does not show the value at the J6 pin itself.
     both J6-end housings are still fully seated; plug in USB. Repeat step 11 with input 2 and step 12(b) with
     input 1: both rows behave the same. Swap back.
 
-**Later: oscillator X101** (needs RTL that uses it, not written yet)
+**Later: control module U401** (the build has the control port since 2026-12-04)
 
-15. Before power: X101's OUT goes only to the J1-12 contact, pin 1 to Vcc, C101
-    across Vcc and GND; its twisted pair goes to the J2-11 and J2-12 socket pins;
-    J1-12 not shorted to J1-11 or J1-13. Powered: about 3.3 V at X101's Vcc pad, and a
-    clean 24.576 MHz square wave at J1-12 (period 40.7 ns, 3.3 V swing; ground spring
-    on the probe). Then repeat steps 11–13 with the new build.
-
-**Later: control module U401** (needs a build with the control port, not written yet)
-
-16. First the XIAO alone on its USB-C: the mock-FPGA firmware runs and its web page is
+15. First the XIAO alone on its USB-C: the mock-FPGA firmware runs and its web page is
     reachable ([control-design.md](control-design.md#11-testing)). Then, with both boards
     unpowered: W401 from the J2-3, J2-4 and J2-11 socket pins to U401; J2-3 and J2-4 not
     shorted to each other or to J2-2, J2-5, J2-11; about 1 kΩ from J2-3 to XIAO D5 and from
@@ -1709,21 +885,21 @@ but does not show the value at the J6 pin itself.
 
 | Point | Expect |
 |---|---|
-| J201-1 / U201 Vout (optical board) | 3.3 V logic from U201 (VOH ≥ 2.1 V), clean edges ≤ 20 ns |
-| J301-1 / U301 OUT (coax board) | rail-to-rail 3.3 V logic, edges ≈ 1.5 ns at U301; about 3.6–3.8 V peak at the FPGA pin, see step 12 |
+| J201-1 / U201 Vout ([optical board](optical-board.md#tests-on-the-host)) | 3.3 V logic from U201 (VOH ≥ 2.1 V), clean edges ≤ 20 ns |
+| J301-1 / U301 OUT ([coax board](coax-board.md#tests-on-the-host)) | rail-to-rail 3.3 V logic, edges ≈ 1.5 ns at U301; about 3.6–3.8 V peak at the FPGA pin, see step 12 |
 | J6-1 and J6-7 at the underside joints (`spdif_in1`, `spdif_in2`) | the inputs as above, plus crosstalk spikes of about +0.3 to +0.45 V / −0.15 V, 1 ns, at output edges |
 | J6-3 and J6-9 at the underside joints (`spdif_out1`, `spdif_out2`) | both outputs, the same 3.3 V square wave straight from the pins |
 | U202 Vin (optical board) | the output stream; ringing from the cable, damped by R201 to within −0.5 … 3.8 V (about 3.3 V peak in our model) |
 | J304 tip to sleeve (coax board) | ≈ 0.49 Vpp into 75 Ω, centred on 0 V |
-| J1-12 (X101 OUT, later) | 24.576 MHz, 3.3 V swing |
 | J2-3, J2-4 (control UART, later) | idle 3.3 V; 1 Mbaud 8N1 frames, edges a few tens of ns (R401/R402) |
 
-## 11. Planned: control module (XIAO ESP32C6)
+## 6. Planned: control module (XIAO ESP32C6)
 
 Status: **planned, not built.** The board is in hand (not connected). Why and how it
 controls the EQ: [control-design.md](control-design.md). The pin data of the XIAO are
-from the Seeed wiki (read 2026-12-03); the hookup is our own design (**unverified**). No
-RTL has the control port yet, and Quartus has not test-fitted the two pins.
+from the Seeed wiki (read 2026-12-03); the hookup is our own design (**unverified**).
+The FPGA side (the second command port on J2-3/J2-4) is in the build since 2026-12-04
+and tested in simulation only; nothing is wired to it yet.
 
 ### XIAO top view
 
@@ -1753,10 +929,10 @@ antenna are placed roughly from the same drawing.
 | 3 | J2-4 (D9) | PIN_K11 | `ctl_rxd`, XIAO → FPGA | R401 ← D4 (GPIO22) |
 
 - **Why J2-3 and J2-4:** ordinary bank 5 I/O (pad functions in
-  [section 8](#why-d3-and-not-a-j2-pin)), and their neighbours J2-2 and J2-5 are unused,
+  [section 2](#mkr-pin-map)), and their neighbours J2-2 and J2-5 are unused,
   so a solder bridge links nothing that matters. Not D11/D12 (resistor links to other
   FPGA pins), not D13/D14 (J2-9 sits next to RESET, J2-10: a bridge from a driven line
-  could hold the FPGA unconfigured). J1 stays free for the ADC and X101.
+  could hold the FPGA unconfigured). J1 stays free for the ADC.
 - **Why not the XIAO's D6/D7 (labelled TX/RX):** they are the ESP32-C6's UART0, which
   carries the boot ROM's log after every reset (**unverified**; see
   [control-design.md](control-design.md#2-the-xiao-esp32c6)). UART1 is routed to D4/D5.
@@ -1770,27 +946,26 @@ antenna are placed roughly from the same drawing.
   side's output feeds the other side's input clamp; 1 kΩ limits that to about
   (3.3 − 0.6) V / 1 kΩ ≈ 3 mA. They also limit a fight if a pin is ever misassigned, and
   slow the edges (with about 10–20 pF of pin and cable, τ ≈ 10–20 ns, 1–2 % of a 1 Mbaud
-  bit), which keeps crosstalk into the S/PDIF lines and X101 low. They sit at U401, so
+  bit), which keeps crosstalk into the S/PDIF lines low. They sit at U401, so
   the carrier gets only wires.
 - **Levels:** the ESP32-C6's output high (about 0.8 × 3.3 V = 2.6 V) is far above the
   FPGA's VIH of 1.7 V; the FPGA's output into a CMOS input with no DC load is close to
   3.3 V, above the ESP32-C6's VIH of about 0.75 × 3.3 V = 2.5 V (ESP32-C6 figures
   **unverified**). Both are 3.3 V parts; the ESP32-C6 is not 5 V tolerant.
 - **Ground:** J2-11 is the only ground on the MKR headers. W401's GND gets its own wire
-  to the J2-11 socket pin, the star point it shares with X101's pair. Only the UART's
+  to the J2-11 socket pin. Only the UART's
   return currents flow in it (≤ 3 mA).
 - **Power:** U401 runs from its own USB-C (5 V), **never** from the MAX1000: its Wi-Fi
   transmit peaks (a few hundred mA, **unverified**) are not in the
-  [budget](#9-33-v-power-budget), and its 3V3 pad is a regulator output that must not
+  [budget](#4-33-v-power-budget), and its 3V3 pad is a regulator output that must not
   meet the MAX1000's 3.3 V rail. Leave its 5V and 3V3 pads unwired. During development
   both boards hang on USB ports of the same PC, so their grounds also meet there
-  (harmless). In the final box, one 5 V supply for both (open).
+  (harmless).
 - **Routing and placement:** W401 leaves the carrier sideways on the J2 side, away from
-  X101 (J1 side) and from W201/W301 (Pmod end); the GND wire between the two signals.
-  The XIAO's antenna end points away from the MAX1000, X101 and the daughter boards. In
-  a metal box, the U.FL connector and an external antenna.
+  W201/W301 (Pmod end); the GND wire between the two signals. The XIAO's antenna end
+  points away from the MAX1000 and the daughter boards.
 - **Connect and disconnect only with both boards unpowered**, as for J6.
-- Checklist: [step 16](#10-bring-up-and-test-checklist).
+- Checklist: [step 15](#5-bring-up-and-test-checklist).
 
 ## Sources
 
@@ -1841,70 +1016,14 @@ Board and FPGA:
   10M08SAU169C8G, model `lvttl_rio_d8s2` (3.3-V LVTTL, 8 mA).
 - Digilent, Pmod Interface Specification 1.3.1 (2020-10-28): 12-pin layout, pins
   1–6 the upper row, host series resistors and ESD, ~100 mA module current, power pins.
-- Digilent Pmod cables (listings read 2026-12-01; not used): Pmod Cable Kit 12-pin,
-  240-021-2 (Trenz article 26742,
-  <https://www.trenz-electronic.de/en/Pmod-Cable-Kit-12-pin/26742>); 2x6 Pin Cable,
-  240-109 (Trenz article 24450).
 - Sullins drawing 10494 rev D, generic 2-row right-angle female socket, 2.54 mm
   (8.5 mm body, 6.5 mm contact depth).
 
-Cables and connectors:
-
-- Pololu 1905 (0.1-inch crimp connector housing, 1 × 6) and Pololu 1931 (male crimp
-  pins for 0.1-inch housings, 22–28 AWG) product pages, read 2026-12-03; the housing
-  width is not stated there. Pololu 1929 crimping tool page, read 2026-12-03: it "does
-  not crimp the full extent of the wire barrel" on the 0.1-inch housing pins, and
-  Pololu 1928 (16–28 AWG) can.
-- Harwin M20-1060600 (1 × 6 female crimp housing, 2.54 mm wide per the RS and
-  datasheets.com listings; contacts M20-1180042), read 2026-12-03 (fallback only).
-- Molex KK 254: housing 22-01-3067 (2695 series, friction ramp and polarizing ribs),
-  terminal 08-50-0114 (2759 series, 22–30 AWG), header 22-23-2061 (6373 series; the
-  6-way 6410-series headers are 22-27-2061 and 22-29-2061, our reading);
-  distributor listings and the Molex part page, read 2026-12-03 (dimensions not read:
-  check the parts).
-
-Parts:
-
-- Everlight PLR135/T9 datasheet DPL-0000025 Rev.8: p.2 ratings and electrical,
-  p.4 application circuit, p.6 package and pinout, p.8 layout note.
-- Everlight PLR135/T datasheet DPL-0000018 Rev.4: p.6 pinout (reversed numbering).
-- Everlight PLT133/T10W datasheet DPL-0000049 Rev.5 (2017-03-16): pp.1–2 ratings and
-  electrical (Vin rating p.2), p.3 LED state table, p.4 pinout, PCB layout and "Using
-  Method".
-- Pulse Electronics T601.G (10/13), PE-65612NL: p.1 specifications, pin layout,
-  CMR graph; p.2 application circuits. DigiKey 553-1580-5-ND stock and lifecycle,
-  read 2026-12-01.
-- Murata, DA100C series datasheet KMP_DA100C_H01: p.1 DA101C/DA102C specifications,
-  p.3 Figure 2 (coax output), p.5 package and pins. DigiKey 811-2662-ND, read
-  2026-12-01.
-- Phoenix Contact, MKDS 1,5/ 2-5,08 (1715721) datasheet: pitch, wire range, pin size,
-  1.3 mm hole. Same Sky TB007-508 datasheet (2024-09-12).
-- Neutrik (Rean) NYS367 (insulating washers; retailer data) and Altronics P0219
-  ("Chassis Insulated RCA Socket", 9.4 mm hole) product pages.
-- NDK, NZ2520SDA datasheet (sheets 2012E_NZ2520SDA_e and 1703A_NZ2520SDA_e):
-  specifications, pinout, standby function, land pattern and 0.01 µF bypass note,
-  specification numbers NSC5083A–D by supply voltage.
-  <https://www.doveonline.com/media/pdfs/c_NZ2520SDA_e.pdf>
-- Crystek, CCHD-957 datasheet Rev J (2017-09-19): supply, current, HCMOS output,
-  phase noise, package, pad connections, tri-state/standby table. Copy read:
-  <https://pdf.icgoo.net/productinfo/allpdf/3d932d84-0bed-3884-82d2-eb4907c12e19.pdf>;
-  a newer Rev M (2023, per a search listing) is at
-  <https://www.mouser.com/datasheet/2/94/CCHD_957-41401.pdf> and was not read.
-- Microchip, DSC60XXB datasheet DS20006133E: Product Identification System p.31
-  (decodes DSC6011ME2A/B, U6 on the MAX1000, not fitted: pin 1 STDBY with pull-up,
-  standard drive, 2.0 × 1.6 mm 4-lead VFLGA, −20 to +70 °C, ± 25 ppm) and pinout.
-  Copy read: <https://docs.rs-online.com/63b7/A700000015729505.pdf>.
-- Texas Instruments, TLV3501 datasheet SBOS321E: pin configuration, shutdown
-  §7.4.1, hysteresis, quiescent current (3.2 mA typical, 5 mA max), absolute maximum
-  ratings (input clamp current note), output swing, rise/fall time 1.5 ns.
-  <https://www.ti.com/product/TLV3501>
-- Texas Instruments, DIX4192 datasheet SBFS031F, read only for its interface
-  circuits: Figure 73(a)/(b) p.54 (transformer-coupled and plain coax inputs), p.55
-  transformer notes, Figure 78(a) p.56 (transformer-coupled coax output).
-  <https://www.ti.com/product/DIX4192>
-- Cirrus Logic, CS8427 datasheet DS477PP1, Appendix A (IEC 60958 consumer interface
-  circuits, §13.1–13.3, Figures 23 and 27; p.50 shield note), and application note
-  AN134 (transformer requirements; third-party copy).
+Daughter boards, cables and connectors: the Sources sections of
+[daughter-board-port.md](daughter-board-port.md#sources),
+[optical-board.md](optical-board.md#sources) and
+[coax-board.md](coax-board.md#sources). The misplug and crosstalk analysis above uses
+their PLR135, PLT133 and TLV3501 data.
 
 Control module:
 
@@ -1926,5 +1045,4 @@ Test bed:
   coaxial in, coaxial out (max. 192 kHz), optical out (max. 96 kHz)
   <https://www.esi-audio.com/products/julia/>.
 - [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md) Parts 3 and 4 (the
-  original wiring plan this document checks and replaces) and Part 5 (clock options;
-  the external-oscillator variant of option 4 is the final target).
+  original wiring plan this document checks and replaces).

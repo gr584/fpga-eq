@@ -8,7 +8,7 @@ tested in simulation) and the EQ commands (2026-12-05, tested in simulation and 
 PC over USB on the board; [section 4](#4-fpga-side)). Everything else is **planned**: no
 firmware, no wiring, and no ESP32 toolchain is installed. The board is in hand but not
 connected. The wiring is in
-[max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
+[max1000-wiring.md section 6](max1000-wiring.md#6-planned-control-module-xiao-esp32c6).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own
 design), **our estimate**, **planned**.
@@ -133,7 +133,7 @@ supports. Not planned for now.
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
   at the XIAO. Pins, cable and the reasons are in
-  [max1000-wiring.md section 11](max1000-wiring.md#11-planned-control-module-xiao-esp32c6).
+  [max1000-wiring.md section 6](max1000-wiring.md#6-planned-control-module-xiao-esp32c6).
 - **Not SPI or I2C:** UART keeps the existing parser and needs one wire each way;
   neither the data rate nor the latency (one 7-byte command in 70 µs at 1 Mbaud) needs more.
 

@@ -191,8 +191,10 @@ unless rx is locked, its rate is known, and the tracker is locked.
 
 ## Resource budget (MAX1000 = 10M08: 378 Kb block RAM in 42 M9K, 24 18×18 multipliers)
 
-Receiver + resampler together: **≤ 12 M9K blocks** and **≤ 4 18×18 multipliers**,
-leaving the rest for the room-correction FIR. Logic must close timing at ~98.3 MHz.
+Receiver + resampler together: **≤ 12 M9K blocks** and **≤ 4 18×18 multipliers**.
+Logic must close timing at ~98.3 MHz. The room-correction FIR was meant to use the
+rest, but the MAX1000's logic is full (2026-12-06); the FIR moves to the Cmod A7-35T
+([cmod-a7-transition.md](cmod-a7-transition.md)).
 
 ## Quality targets (checked in simulation)
 

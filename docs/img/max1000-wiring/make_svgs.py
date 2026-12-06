@@ -1,4 +1,5 @@
-"""Draw the wiring diagrams for docs/max1000-wiring.md as SVG files.
+"""Draw the wiring diagrams for docs/max1000-wiring.md, docs/daughter-board-port.md,
+docs/optical-board.md and docs/coax-board.md as SVG files.
 
 Standard library only. Run from the repo root:
 
@@ -8,9 +9,9 @@ Every drawing sits on a white card with rounded corners, so it stays legible in
 dark-mode Markdown viewers. Colours: dark ink for symbols, blue for signal nets,
 red for 3.3 V, grey for ground, amber only for "planned / unverified" marks.
 
-Designators: the perfboard carrier under the MAX1000 is 1xx (only the planned
-oscillator X101 and its bypass C101), the optical daughter board and its row-1
-cable are 2xx (W201, J201, ...), the coax daughter board and its row-2 cable
+Designators: the perfboard carrier under the MAX1000 holds no parts (the
+planned oscillator X101 and C101 were dropped on 2026-12-06), the optical
+daughter board and its row-1 cable are 2xx (W201, J201, ...), the coax daughter board and its row-2 cable
 are 3xx (W301, J301, ...), so none clashes with the MAX1000's own (J1..J6, R24,
 ...). Renumbered on 2026-12-02 when the coax parts left the carrier: R101->R301,
 C102->C301, R102->R302, T101->T301, J101->J302, J103->J304, J104->J305,
@@ -27,11 +28,12 @@ J6-7..12 (spdif_in2 N3, spdif_out2 K2). The optical board is on row 1 and the
 coax board on row 2 by default, both connected at once by two identical 4-wire
 cables (two twisted pairs) with 1 x 6 crimp housings at J6 and Molex KK 254 at
 the boards. One build, with an input selector (input 1 = row 1, input 2 =
-row 2, input 3 = the internal test-signal generator). The planned oscillator
-X101 is on MKR J1-12 (D3), powered from J2-12 / J2-11.
+row 2, input 3 = the internal test-signal generator). The MAX1000 is for
+exploration only (2026-12-06): no external oscillator and no final-target
+drawing for it.
 
 Drawings: pmod-header, mkr-header, mkr-carrier, optical-board, coax-board,
-optical-in, optical-out, coax-out, coax-in, overview-test, overview-final.
+optical-in, optical-out, coax-out, coax-in, overview-test.
 
 Text is laid out for fonts as wide as Verdana / DejaVu Sans: long lines are
 wrapped by para() and note(), and badges are sized generously.
@@ -553,8 +555,8 @@ J2 = [(1, "D6", "L12", "unused", "free"),
       (8, "D13", "H13", "unused", "free"),
       (9, "D14", "G12", "unused", "free"),
       (10, "RESET", "E7", "nCONFIG: leave open", "dnc"),
-      (11, "GND", "", "GND: X101, U401 (planned)", "gnd"),
-      (12, "3.3V", "", "3.3 V: X101 (planned)", "pwr"),
+      (11, "GND", "", "GND: U401 (planned)", "gnd"),
+      (12, "3.3V", "", "3.3 V rail: unused", "pwr"),
       (13, "VIN", "", "power input: never feed", "dnc"),
       (14, "5V", "", "5 V rail: never use", "dnc")]
 # J1, pin 1..14 (AREF at the USB end ... D5 at the Pmod end)
@@ -564,7 +566,7 @@ J1 = ([(1, "AREF", "", "ADC_VREF (ball D3): leave open", "dnc")]
       + [(9, "D0", "H8", "unused", "free"),
          (10, "D1", "K10", "unused", "free"),
          (11, "D2", "H5", "CLK1n: unused", "free"),
-         (12, "D3", "H4", "X101 OUT (planned) †", "prop"),
+         (12, "D3", "H4", "CLK1p: unused", "free"),
          (13, "D4", "J1", "unused", "free"),
          (14, "D5", "J2", "unused", "free")])
 
@@ -674,11 +676,6 @@ def mkr_header():
             x += 50 + len(t) * 7.4
         y += 26
     y = s.para(30, y + 10, [
-        "† planned for the final build: X101, a 24.576 MHz oscillator, sits on the "
-        "carrier's J1 side next to J1-12, so its OUT wire to D3 (CLK1p, a dedicated "
-        "clock input) is a few mm. J1 has no power pins: X101's 3.3 V and GND come "
-        "from J2-12 and J2-11 as a twisted pair under the board. D3, because no J2 "
-        "pin can feed the PLL.",
         "J2-11 is the only ground pin on J1 / J2. J2-12 is the board's 3.3 V rail, "
         "with no fuse. J3 and J4 (dashed) are optional; fitted pins-down, their tips "
         "end about 2.5 mm above a carrier."], 840)
@@ -847,7 +844,7 @@ def mkr_carrier():
     s = Sheet("mkr-carrier", 900, 1100,
               "Perfboard carrier under the MAX1000 (top view)",
               "Roughly to scale. The MAX1000 (dashed) presses into the two sockets; "
-              "the only part is the planned X101, on the J1 side.")
+              "it holds no parts.")
 
     def X(mm):
         return round(ox + mm * S, 1)
@@ -864,13 +861,12 @@ def mkr_carrier():
     def P(kc, kr):
         return (X(c(kc)), Y(r(kr)))
 
-    PL = "6 4"                              # dash for planned parts and wires
-    # perfboard (about 66 x 45 mm) and its 0.1-inch grid, aligned to the sockets
-    s.rect(X(-2.5), Y(24.5), 66 * S, 44.5 * S, rx=6, fill="#f7f1e1",
+    # perfboard (about 66 x 29 mm) and its 0.1-inch grid, aligned to the sockets
+    s.rect(X(-2.5), Y(24.5), 66 * S, 28.5 * S, rx=6, fill="#f7f1e1",
            stroke="#c9b98f", sw=1.5)
     for kc in range(-9, 17):
         for kr in range(-7, 10):
-            if -2.2 < c(kc) < 63.2 and -19.7 < r(kr) < 24.2:
+            if -2.2 < c(kc) < 63.2 and -3.7 < r(kr) < 24.2:
                 s.el.append(f'<circle cx="{X(c(kc))}" cy="{Y(r(kr))}" r="1.6" '
                             f'fill="#d8cba6"/>')
     # keep-out zones under J4 and J3 (top surface only)
@@ -906,7 +902,7 @@ def mkr_carrier():
             step=16)
     # J2 contact labels: above the row, outside the board, with leader lines
     labels = {0: ("J2-14 5V: open", "dnc"), 1: ("J2-13 VIN: open", "dnc"),
-              2: ("J2-12 3.3 V (X101)", "pwr"), 3: ("J2-11 GND (X101, W401)", "gnd"),
+              2: ("J2-12 3.3 V: open", "pwr"), 3: ("J2-11 GND (W401)", "gnd"),
               4: ("J2-10 RESET: open", "dnc"), 5: ("J2-9 unused", "free"),
               6: ("J2-8 unused", "free"), 7: ("J2-7 D12: open", "dnc"),
               8: ("J2-6 D11: open", "dnc"), 9: ("J2-5 unused", "free"),
@@ -925,88 +921,23 @@ def mkr_carrier():
         x, y = P(kc, 8)
         for a, b in (((-6, -6), (6, 6)), ((-6, 6), (6, -6))):
             s.wire((x + a[0], y + a[1]), (x + b[0], y + b[1]), net=DNC, w=2.2)
-    # J1: AREF (do not connect) at the USB end; J1-12 (D3) gets X101's OUT
+    # J1: AREF (do not connect) at the USB end; nothing else wired
     x, y = P(0, 0)
     for a, b in (((-6, -6), (6, 6)), ((-6, 6), (6, -6))):
         s.wire((x + a[0], y + a[1]), (x + b[0], y + b[1]), net=DNC, w=2.2)
     s.lines(x - 8, Y(-4.6), ["J1-1 AREF: open"], size=11.5, color=DNC,
             weight="600")
-    s.lines(x - 8, Y(-4.6) + 18, ["J1-2 … J1-11,", "J1-13, J1-14: unused"],
+    s.lines(x - 8, Y(-4.6) + 18, ["J1-2 … J1-14:", "unused"],
             size=11.5, color=MUTED, step=15)
 
-    def pad(kc, kr, net, square=False, r_=4.5, dash=None):
-        x, y = P(kc, kr)
-        da = f' stroke-dasharray="{dash}"' if dash else ""
-        if square:
-            s.el.append(f'<rect x="{x - r_}" y="{y - r_}" width="{2 * r_}" '
-                        f'height="{2 * r_}" rx="1" fill="#ffffff" stroke="{net}" '
-                        f'stroke-width="2"{da}/>')
-        else:
-            s.el.append(f'<circle cx="{x}" cy="{y}" r="{r_}" fill="#ffffff" '
-                        f'stroke="{net}" stroke-width="2"{da}/>')
-
-    # ---- planned: X101 beside J1-12 (component side, J1 side) ----------------
-    # pads (grid units): OUT (11, -1.6), GND (11, -3.8), Vcc (7.8, -1.6),
-    # E/D (7.8, -3.8); body about -2.3 ... -11.4 mm across
-    bx0, bx1 = X(c(7.2)), X(c(11.6))
-    by0, by1 = Y(-2.3), Y(-11.4)
-    s.rect(bx0, by0, round(bx1 - bx0, 1), round(by1 - by0, 1), rx=4, fill="#ffffff",
-           stroke=MUTED, sw=1.4, dash="5 3")
-    s.wire(P(7.8, -3.8), P(7.8, -1.6), net=PWR, w=2.4, dash=PL)      # E/D high
-    (x1, y1), (x2, y2) = P(7.8, -1.6), P(11, -3.8)                    # C101
-    mx, my = round((x1 + x2) / 2, 1), round((y1 + y2) / 2, 1)
-    ang = round(math.degrees(math.atan2(y2 - y1, x2 - x1)), 2)
-    half = round(math.hypot(x2 - x1, y2 - y1) / 2, 1)
-    s.el.append(
-        f'<g transform="translate({mx} {my}) rotate({ang})">'
-        f'<line x1="{-half}" y1="0" x2="-4" y2="0" stroke="{PWR}" stroke-width="2"/>'
-        f'<line x1="4" y1="0" x2="{half}" y2="0" stroke="{GND}" stroke-width="2"/>'
-        f'<line x1="-4" y1="-10" x2="-4" y2="10" stroke="{INK}" stroke-width="3"/>'
-        f'<line x1="4" y1="-10" x2="4" y2="10" stroke="{INK}" stroke-width="3"/></g>')
-    s.text(mx, my + 24, "C101", size=11.5, anchor="middle", weight="600",
-           halo="#ffffff")
-    # OUT: one short wire to the J1-12 contact
-    s.wire(P(11, -1.6), P(11, 0), net=SIG, w=2.6, dash="3 3")
-    x, y = P(11, 0)
-    s.rect(x - 4, y - 4, 8, 8, rx=1, fill=SIG, stroke=SIG, sw=1)
-    s.lines(X(c(12.45)), Y(-5.0), ["J1-12 (D3):", "X101 OUT,", "wire ≈ 4–6 mm"],
-            size=11.5, color=SIG, weight="600", step=14)
-    # supply: a twisted pair from the J2-12 / J2-11 socket pins (the star point),
-    # on the underside, straight across under the MAX1000 to X101
-    a0, b0, a1, b1 = twisted_line(s, P(2.5, 7.3), P(6.6, -1.9), 5, PWR, GND,
-                                  sep=4.5, dash="4 3", w=2.2)
-    s.wire(P(2, 8), P(2, 7.6), a0, net=PWR, w=2.2, dash="4 3")
-    s.wire(P(3, 8), P(3, 7.6), b0, net=GND, w=2.2, dash="4 3")
-    s.wire(a1, P(7.8, -1.6), net=PWR, w=2.2, dash="4 3")
-    s.wire(b1, P(6.6, -4.9), P(11, -4.9), P(11, -3.8), net=GND, w=2.2, dash="4 3")
-    for (kc, kr), name, net, sq, dx, dy, an in (
-            ((11, -1.6), "OUT", SIG, False, 8, 4, "start"),
-            ((7.8, -1.6), "Vcc", PWR, False, 0, -9, "middle"),
-            ((7.8, -3.8), "E/D", PWR, True, 0, 18, "middle"),
-            ((11, -3.8), "GND", GND, False, 8, 4, "start")):
-        pad(kc, kr, net, square=sq)
-        x, y = P(kc, kr)
-        s.text(x + dx, y + dy, name, size=10.5, anchor=an, color=net,
-               halo="#ffffff")
-    s.text((bx0 + bx1) / 2, by1 + 34, "X101 24.576 MHz (planned)", size=12.5,
-           anchor="middle", color=WARN, weight="600")
-    s.lines(X(c(5.4)), Y(r(4.6)), ["X101 supply (planned):", "twisted pair from",
-                                   "J2-12 / J2-11, underside,", "≈ 30–35 mm"],
-            size=11.5, color=MUTED, step=14)
-
-    y = s.note(24, Y(-20) + 22, 852, [
+    y = s.note(24, Y(-10) + 22, 852, [
         "Sockets: two 1 × 14 female headers, 8 grid pitches (20.32 mm) apart. Not "
         "keyed: mark the USB end; the MAX1000's USB end goes where AREF (J1-1) and "
-        "5V (J2-14) are. Turned round, X101's OUT meets the 3.3 V rail (MAX1000 "
-        "J2-12), so check before power.",
-        "Wire only J1-12, J2-11 and J2-12, and only when X101 is fitted; until then "
-        "both sockets are mechanical only. Leave RESET (J2-10) unwired, and every "
-        "other contact.",
-        "Planned (dashed): X101 beside the J1 socket's outer face, its OUT pad "
-        "towards J1-12, OUT wire ≈ 4–6 mm; C101 straight across Vcc and GND; E/D "
-        "tied to Vcc. Its 3.3 V and GND are a twisted pair from the J2-12 and J2-11 "
-        "socket pins, on the carrier's underside, straight across under the MAX1000. "
-        "Pads drawn off the grid: wire them by name.",
+        "5V (J2-14) are. Turned round, W401's contacts (J2-3, J2-4, J2-11) meet "
+        "tri-stated J1 inputs: no harm, but check before power.",
+        "Wire only J2-3, J2-4 and J2-11, for the control module's cable W401 "
+        "(planned); until then both sockets are mechanical only. Leave RESET "
+        "(J2-10) unwired, and every other contact.",
         "Drawn from the component side: from the solder side everything is mirrored "
         "(USB end on the right). The two cable housings stand about 12–17 mm above "
         "the carrier beyond J6: nothing may rise there. The S/PDIF ports are on the "
@@ -2262,9 +2193,9 @@ def overview_test():
            arrow=True)
     s.wire((701, 292), (682, 292), net=SIG, w=1.8, arrow=True)
     s.dot(701, 292, SIG)
-    chip(s, 712, 404, 154, 46, "UART", "commands, status, audio")
+    chip(s, 712, 404, 154, 46, "UART", "commands, status")
 
-    box(s, 590, 496, 170, 52, "Carrier (J1 / J2)", "sockets; X101 later",
+    box(s, 590, 496, 170, 52, "Carrier (J1 / J2)", "sockets only",
         dash="6 4", stroke=MUTED, tsize=13)
     box(s, 600, 570, 276, 76, "Windows dev PC", "Quartus, programming,")
     s.text(614, 629, "selftest.py (commands, checks)", size=12, color=MUTED)
@@ -2279,95 +2210,9 @@ def overview_test():
     s.save()
 
 
-def overview_final():
-    s = Sheet("overview-final", 900, 680, "Final target (planned)",
-              "S/PDIF receive, resampling (ASRC), EQ and transmit all in the FPGA, "
-              "timed by an external 24.576 MHz oscillator.", badge="PLANNED")
-    box(s, 24, 112, 150, 56, "Optical source", "TV, streamer, player", tsize=13)
-    box(s, 24, 186, 150, 56, "Active speakers", "or AVR, optical in", tsize=13)
-    box(s, 24, 328, 150, 56, "Coax source", "player, streamer", tsize=13)
-    box(s, 24, 402, 150, 56, "AVR / soundbar", "coax in", tsize=13)
-    box(s, 24, 500, 150, 92, "Later", None, dash="6 5", stroke=MUTED)
-    s.lines(38, 544, ["HDMI eARC (SiI9437)", "UMIK-1 + REW"], size=12, color=MUTED,
-            step=16)
-
-    box(s, 226, 84, 210, 172, "Optical daughter board", "J6 row 1, both ports",
-        fill=FILL)
-    chip(s, 246, 134, 170, 44, "U201 PLR135", "optical in")
-    chip(s, 246, 194, 170, 44, "U202 PLT133", "optical out")
-    box(s, 226, 300, 210, 172, "Coax daughter board", "J6 row 2, panel RCAs",
-        fill=FILL)
-    chip(s, 246, 350, 170, 44, "coax in", "J305, T302, U301")
-    chip(s, 246, 410, 170, 44, "coax out", "T301 → J304")
-    chip(s, 246, 500, 170, 56, "X101 24.576 MHz", "carrier, J1 side", dash="5 4")
-    s.text(331, 574, "planned", size=12, anchor="middle", color=WARN)
-    # outside links: both outputs always active
-    s.fibre((174, 156), (242, 156))
-    s.fibre((242, 216), (178, 216))
-    coax_link(s, (174, 372), (242, 372))
-    coax_link(s, (242, 432), (178, 432))
-
-    box(s, 496, 84, 380, 486, "Arrow MAX1000", None, fill="#ffffff")
-    s.text(620, 107, "10M08 FPGA", size=12, color=MUTED)
-    hdr_strip(s, 496, 134, 96, "J6",
-              [(150, "1", "in1", SIG), (172, "3", "out1", SIG), (194, "5", "GND", GND),
-               (216, "6", "3.3 V", PWR)])
-    hdr_strip(s, 496, 314, 96, "",
-              [(330, "7", "in2", SIG), (352, "9", "out2", SIG), (374, "11", "GND", GND),
-               (396, "12", "3.3 V", PWR)])
-    hdr_strip(s, 496, 500, 44, "J1", [(522, "12", "", SIG)])
-    cable_link(s, (436, 183), (496, 183))
-    cable_link(s, (436, 362), (496, 362))
-    s.text(466, 172, "W201", size=11.5, anchor="middle", color=MUTED)
-    s.text(466, 351, "W301", size=11.5, anchor="middle", color=MUTED)
-    s.wire((436, 522), (496, 522), net=SIG, w=1.8)
-    arrow_on(s, 466, 522, "right")
-    s.text(466, 514, "D3", size=11.5, anchor="middle", color=MUTED)
-    # input selector, chosen by command
-    # each input arrow meets its own line; in2 enters at the GND row, away
-    # from the out1 arrow
-    s.rect(640, 120, 150, 132, rx=7, fill=FILL, stroke=INK, sw=1.4)
-    s.text(715, 139, "input selector", size=13, anchor="middle", weight="600")
-    s.text(650, 154, "1: J6-1, row 1", size=12, color=MUTED)
-    s.lines(650, 198, ["2: J6-7, row 2", "3: test signals"], size=12, color=MUTED,
-            step=24)
-    s.wire((596, 150), (638, 150), net=SIG, w=1.8, arrow=True)
-    hop_line(s, [(596, 330), (632, 330), (632, 194), (638, 194)], 618)
-    chip(s, 806, 120, 62, 132, "test", "signals")
-    s.wire((806, 218), (792, 218), net=SIG, w=1.8, arrow=True)
-    stages = ["S/PDIF receiver", "ASRC (resampler)", "EQ (IIR / FIR)",
-              "S/PDIF transmitter"]
-    ys = [274 + 60 * i for i in range(4)]
-    for t, y in zip(stages, ys):
-        chip(s, 640, y, 170, 40, t, fill=FILL)
-    s.wire((725, 252), (725, ys[0] - 2), net=SIG, w=1.8, arrow=True)
-    for y in ys[:-1]:
-        s.wire((725, y + 40), (725, y + 58), net=SIG, w=1.8, arrow=True)
-    yt = ys[3] + 20
-    s.wire((640, yt), (618, yt), (618, 172), (598, 172), net=SIG, w=1.8, arrow=True)
-    s.wire((618, 352), (598, 352), net=SIG, w=1.8, arrow=True)
-    s.dot(618, 352, SIG)
-    s.lines(818, 420, ["both", "outputs", "always", "active"], size=11.5,
-            color=MUTED, step=14)
-    # clock from X101 (D3, CLK1p) to the transmitter and the PLL
-    s.wire((548, 522), (725, 522), (725, ys[3] + 44), net=SIG, w=1.8, arrow=True)
-    s.lines(735, 506, ["clock: output register", "and PLL (× 4)"], size=11.5,
-            color=MUTED, step=14)
-    y = s.para(24, 610, [
-        "Clock plan (not built): X101 on D3, a dedicated clock input, times the "
-        "S/PDIF output directly; the PLL makes the core clock from it (× 4 = "
-        "98.304 MHz = 2048 × 48 kHz). Today everything runs from the board's 12 MHz "
-        "through the PLL. Both outputs (J6-3, J6-9) always carry the same stream; a "
-        "command picks input 1 (optical), input 2 (coax) or the test signals."], 852)
-    legend(s, y + 8, [("fibre", "TOSLINK fibre"), ("coax", "coax (isolated)"),
-                      ("wire", "short wire"), ("cable", "cable (two twisted pairs)")])
-    s.h = round(y + 30)
-    s.save()
-
-
 if __name__ == "__main__":
     for f in (mkr_header, mkr_carrier, xiao_top, pmod_header, optical_board, coax_board,
-              overview_test, overview_final, optical_in, optical_out, coax_out,
+              overview_test, optical_in, optical_out, coax_out,
               coax_in):
         f()
     for p in sorted(OUT.glob("*.svg")):         # no stale drawing survives
