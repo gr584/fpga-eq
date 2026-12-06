@@ -90,7 +90,8 @@ device stays free for the FIR.
   socket with the same pinout ([daughter-board-port.md](daughter-board-port.md)), but
   some values must be rechecked ([7](#daughter-boards-on-the-cmod-a7)).
 - **The HIL rig** (test bed PC, Juli@ on `IEC958 In` while recording) and the XIAO
-  control design ([control-design.md](control-design.md)): the XIAO moves from MKR
+  control design ([control-design.md](control-design.md),
+  [control-board.md](control-board.md)): the XIAO moves from MKR
   J2-3/J2-4 to two DIP pins.
 
 ## 4. What has to change

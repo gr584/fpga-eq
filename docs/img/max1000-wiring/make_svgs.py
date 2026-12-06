@@ -1,5 +1,5 @@
 """Draw the wiring diagrams for docs/max1000-wiring.md, docs/daughter-board-port.md,
-docs/optical-board.md and docs/coax-board.md as SVG files.
+docs/optical-board.md, docs/coax-board.md and docs/control-board.md as SVG files.
 
 Standard library only. Run from the repo root:
 

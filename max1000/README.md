@@ -69,7 +69,7 @@ Quartus GUI build the same thing); everything else is in the .qsf.
   wired to panel RCAs; [coax-board.md](../docs/coax-board.md)) on row 2 = input 2.
 - **MKR J1/J2**: nothing is wired now. The bitstream has the control port on J2-3
   (`ctl_txd`) and J2-4 (`ctl_rxd`) for the planned XIAO ESP32C6
-  ([section 6](../docs/max1000-wiring.md#6-planned-control-module-xiao-esp32c6)); with
+  ([docs/control-board.md](../docs/control-board.md)); with
   nothing connected `ctl_rxd` idles high on its pull-up. The carrier under the board
   holds no parts ([section 2](../docs/max1000-wiring.md#2-mkr-headers-j1j2-and-the-carrier)).
 

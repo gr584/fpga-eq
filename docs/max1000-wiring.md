@@ -11,16 +11,18 @@ the FIR correction filters, so it will never be the final box. Nothing more is p
 for it: no external oscillator, no rear-panel or enclosure layout, no final build. The
 next board is the Digilent Cmod A7-35T
 ([cmod-a7-transition.md](cmod-a7-transition.md)). The daughter boards are independent
-of the host and have their own documents:
+of the host and have their own documents, and so does the control module:
 
 - [daughter-board-port.md](daughter-board-port.md): the 6-position port both boards
   use, the cables W201 and W301, connecting and swapping boards;
 - [optical-board.md](optical-board.md): TOSLINK in and out (U201 PLR135, U202 PLT133);
-- [coax-board.md](coax-board.md): isolated coax in and out (T301, T302, U301).
+- [coax-board.md](coax-board.md): isolated coax in and out (T301, T302, U301);
+- [control-board.md](control-board.md): the XIAO ESP32C6 control module (U401) and
+  its hookup.
 
 This document keeps what is specific to the MAX1000: its pins, the carrier, J6 with
 the misplug and crosstalk analysis for the MAX 10's pins, the 3.3 V budget, the
-bring-up checklist and the control module's hookup.
+bring-up checklist and a short note on the control module's three pins.
 
 Status 2026-12-06. Pin numbers and part data were checked against the Trenz MAX1000
 schematics (REV03 2017 and REV04 2023), the Trenz TEI0001 dimension drawing and 3D
@@ -49,7 +51,7 @@ command over the USB serial port selects input 1 (row 1), input 2 (row 2) or inp
 in sockets on a perfboard **carrier**, which holds no parts. There is one Quartus build
 and one pin set (`pins.tcl`). **Planned:** a Seeed XIAO ESP32C6 (U401) serves the EQ
 settings as a web page over Wi-Fi and talks to the FPGA over a UART on MKR J2-3 and
-J2-4 ([section 6](#6-planned-control-module-xiao-esp32c6); the design is in
+J2-4 ([control-board.md](control-board.md); the design is in
 [control-design.md](control-design.md)).
 
 Designators: the optical board and its row-1 cable are 2xx (W201, J201, U201, …); the
@@ -189,7 +191,7 @@ One build (`max1000_top`, [eq_max1000.qsf](../max1000/quartus/eq_max1000.qsf)):
 | `spdif_out1` | PIN_M2, Pmod J6-3 (PIO_03) | out | 3.3-V LVTTL | 8 mA, fast output register | W201 position 3 → J201-3 → R201 220 Ω → U202 PLT133/T10W Vin (optical board, default), or J301-3 → R301 → C301 → R302 ‖ T301 (coax board) |
 | `spdif_out2` | PIN_K2, Pmod J6-9 (PIO_07) | out | 3.3-V LVTTL | 8 mA, fast output register | W301 position 3 → J301-3 → R301 220 Ω → C301 100 nF → R302 110 Ω ‖ T301 → J302 → J304 (coax board, default), or J201-3 → R201 → U202 (optical board) |
 | `led[0..7]` | A8, A9, A11, A10, B10, C9, C10, D8 | out | 3.3-V LVTTL | 8 mA | on-board LED1..8, status (README; LED1 = receiver locked, as in the old self-test image) |
-| `ctl_txd` | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL | 4 mA, fast output register | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) (cable and XIAO planned; [section 6](#6-planned-control-module-xiao-esp32c6)); the same bytes as `uart_txd` |
+| `ctl_txd` | PIN_J13, MKR J2-3 (D8) | out | 3.3-V LVTTL | 4 mA, fast output register | W401 → R402 1 kΩ → U401 XIAO D5 (GPIO23, UART1 RX) (cable and XIAO planned; [control-board.md](control-board.md)); the same bytes as `uart_txd` |
 | `ctl_rxd` | PIN_K11, MKR J2-4 (D9) | in | 3.3 V Schmitt Trigger, weak pull-up | – | W401 ← R401 1 kΩ ← U401 XIAO D4 (GPIO22, UART1 TX) (planned) |
 | GND | J6-5 (row 1), J6-11 (row 2); J2-11 | – | – | – | one board per row; U401 (planned) |
 | 3.3 V | J6-6 (row 1), J6-12 (row 2) | – | – | – | one board per row |
@@ -248,7 +250,7 @@ D6 (pin 1, square pad, Pmod end) to 5V (USB end).
 
 Only three MKR contacts are ever wired: **J2-3**, **J2-4** and **J2-11** (GND), once
 the control module U401 is connected
-([section 6](#6-planned-control-module-xiao-esp32c6)). (Until 2026-12-06 J1-12, J2-11
+([control-board.md](control-board.md#on-the-max1000)). (Until 2026-12-06 J1-12, J2-11
 and J2-12 were also reserved for an external 24.576 MHz oscillator, X101; dropped with
 the exploration-only decision.) The S/PDIF ports are on Pmod J6
 ([section 3](#3-pmod-header-j6-misplugging-and-crosstalk)).
@@ -259,7 +261,7 @@ J2:
 |---|---|---|---|---|
 | J2-1 | D6 | PIN_L12 | – | unused |
 | J2-2 | D7 | PIN_J12 | – | unused |
-| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (U401 planned) | control UART, FPGA → XIAO ([section 6](#6-planned-control-module-xiao-esp32c6)) |
+| J2-3 | D8 | PIN_J13 | `ctl_txd` → U401 (U401 planned) | control UART, FPGA → XIAO ([control-board.md](control-board.md)) |
 | J2-4 | D9 | PIN_K11 | `ctl_rxd` ← U401 (U401 planned) | control UART, XIAO → FPGA |
 | J2-5 | D10 | PIN_K12 | – | unused |
 | J2-6 | D11 | PIN_J10 | **do not connect** | 4.7 kΩ link to PIN_B11 (R25) |
@@ -325,7 +327,7 @@ Why these pins:
 The MAX1000 plugs into the carrier component side up, so its LEDs, buttons, USB
 connector and Pmod socket stay visible and reachable. The carrier holds no parts; the
 control module's cable W401 (planned) only lands on three J2 socket pins
-([section 6](#6-planned-control-module-xiao-esp32c6)).
+([control-board.md](control-board.md#on-the-max1000)).
 
 - **Board:** plain 0.1-inch perfboard, about **66 × 29 mm** (our layout): along the
   MAX1000 from about 2.5 mm before its USB edge to about 2 mm past its Pmod-end edge;
@@ -718,7 +720,7 @@ sits on the rail near J2).
 - 32 mA is far inside all of these. Never take any supply from J2-14 (5V), and never
   feed J2-13 (VIN).
 - The control module U401 (planned) is **not** on this rail: it runs from its own USB-C
-  supply ([section 6](#6-planned-control-module-xiao-esp32c6)). Only its UART lines
+  supply ([control-board.md](control-board.md#parts-and-hookup)). Only its UART lines
   cross, at most about 3 mA through R401/R402.
 
 ## 5. Bring-up and test checklist
@@ -895,77 +897,13 @@ but does not show the value at the J6 pin itself.
 
 ## 6. Planned: control module (XIAO ESP32C6)
 
-Status: **planned, not built.** The board is in hand (not connected). Why and how it
-controls the EQ: [control-design.md](control-design.md). The pin data of the XIAO are
-from the Seeed wiki (read 2026-12-03); the hookup is our own design (**unverified**).
-The FPGA side (the second command port on J2-3/J2-4) is in the build since 2026-12-04
-and tested in simulation only; nothing is wired to it yet.
-
-### XIAO top view
-
-![XIAO ESP32C6 seen from above, USB-C up: pads D0 to D6 down the left edge, 5V, GND, 3V3 and D10 to D7 down the right; the UART to the FPGA on D4 (TX) and D5 (RX), GND to J2-11, D6/D7 (UART0) not used, 5V and 3V3 unwired](img/max1000-wiring/xiao-top.svg)
-
-Seen from above with the USB-C connector at the top, the left edge runs D0 (USB end)
-to D6 and the right edge 5V, GND, 3V3, D10, D9, D8, D7. The link to the FPGA is on the
-**left edge, the 5th and 6th pads from the USB end: D4 (UART1 TX) and D5 (UART1 RX)**;
-its ground is the **2nd pad on the right (GND)**. Source: Seeed's front and back pinout
-drawing (in `XIAO_ESP32C6_Pinout.xlsx`, read 2026-12-03); pad pitch and row spacing from
-Seeed's KiCad footprint `XIAO-ESP32-C6-SMD`. The buttons, LEDs, U.FL connector and
-antenna are placed roughly from the same drawing.
-
-### Parts and hookup
-
-| Ref | Part / value | Purpose |
-|---|---|---|
-| U401 | Seeed Studio XIAO ESP32C6 | web server for the EQ settings, on Wi-Fi; UART to the FPGA |
-| R401 | 1 kΩ, at U401 | series, XIAO D4 (GPIO22, UART1 TX) → `ctl_rxd` |
-| R402 | 1 kΩ, at U401 | series, `ctl_txd` → XIAO D5 (GPIO23, UART1 RX) |
-| W401 | 3-wire cable, short (≤ 200 mm, our choice) | carrier socket pins J2-3, J2-11, J2-4 ↔ U401 |
-
-| W401 wire | MAX1000 | FPGA pin | Signal | At U401 |
-|---|---|---|---|---|
-| 1 | J2-3 (D8) | PIN_J13 | `ctl_txd`, FPGA → XIAO | R402 → D5 (GPIO23) |
-| 2 (middle) | J2-11 | – | GND | GND pad |
-| 3 | J2-4 (D9) | PIN_K11 | `ctl_rxd`, XIAO → FPGA | R401 ← D4 (GPIO22) |
-
-- **Why J2-3 and J2-4:** ordinary bank 5 I/O (pad functions in
-  [section 2](#mkr-pin-map)), and their neighbours J2-2 and J2-5 are unused,
-  so a solder bridge links nothing that matters. Not D11/D12 (resistor links to other
-  FPGA pins), not D13/D14 (J2-9 sits next to RESET, J2-10: a bridge from a driven line
-  could hold the FPGA unconfigured). J1 stays free for the ADC.
-- **Why not the XIAO's D6/D7 (labelled TX/RX):** they are the ESP32-C6's UART0, which
-  carries the boot ROM's log after every reset (**unverified**; see
-  [control-design.md](control-design.md#2-the-xiao-esp32c6)). UART1 is routed to D4/D5.
-- **FPGA pin settings (in the build since 2026-12-04):** `ctl_rxd` 3.3 V Schmitt
-  Trigger (hysteresis on a cable input, as the J6 inputs) with the weak pull-up, so the
-  line idles high while U401 is missing, unpowered or resetting (the parser also needs
-  the `5A` header and the checksum, so noise is rejected and counted). `ctl_txd` 3.3-V
-  LVTTL at 4 mA, from a register in the I/O cell: the UART needs no fast edges. Both at
-  1 Mbaud, the same rate as the USB port (one transmitter drives both TX pins).
-- **R401 / R402** (our estimate): with one board powered and the other not, the powered
-  side's output feeds the other side's input clamp; 1 kΩ limits that to about
-  (3.3 − 0.6) V / 1 kΩ ≈ 3 mA. They also limit a fight if a pin is ever misassigned, and
-  slow the edges (with about 10–20 pF of pin and cable, τ ≈ 10–20 ns, 1–2 % of a 1 Mbaud
-  bit), which keeps crosstalk into the S/PDIF lines low. They sit at U401, so
-  the carrier gets only wires.
-- **Levels:** the ESP32-C6's output high (about 0.8 × 3.3 V = 2.6 V) is far above the
-  FPGA's VIH of 1.7 V; the FPGA's output into a CMOS input with no DC load is close to
-  3.3 V, above the ESP32-C6's VIH of about 0.75 × 3.3 V = 2.5 V (ESP32-C6 figures
-  **unverified**). Both are 3.3 V parts; the ESP32-C6 is not 5 V tolerant.
-- **Ground:** J2-11 is the only ground on the MKR headers. W401's GND gets its own wire
-  to the J2-11 socket pin. Only the UART's
-  return currents flow in it (≤ 3 mA).
-- **Power:** U401 runs from its own USB-C (5 V), **never** from the MAX1000: its Wi-Fi
-  transmit peaks (a few hundred mA, **unverified**) are not in the
-  [budget](#4-33-v-power-budget), and its 3V3 pad is a regulator output that must not
-  meet the MAX1000's 3.3 V rail. Leave its 5V and 3V3 pads unwired. During development
-  both boards hang on USB ports of the same PC, so their grounds also meet there
-  (harmless).
-- **Routing and placement:** W401 leaves the carrier sideways on the J2 side, away from
-  W201/W301 (Pmod end); the GND wire between the two signals. The XIAO's antenna end
-  points away from the MAX1000 and the daughter boards.
-- **Connect and disconnect only with both boards unpowered**, as for J6.
-- Checklist: [step 15](#5-bring-up-and-test-checklist).
+The XIAO ESP32C6 control module (U401, R401, R402, cable W401) has its own document,
+[control-board.md](control-board.md): pads, parts, power, the hookup on the MAX1000
+and its checks. On the MAX1000 it uses three MKR contacts, through the carrier's J2
+socket pins: **J2-3** (`ctl_txd`, PIN_J13), **J2-4** (`ctl_rxd`, PIN_K11) and **J2-11**
+(GND) ([MKR pin map](#mkr-pin-map), [pin table](#pin-table)). It runs from its own USB-C
+supply, not from the MAX1000's 3.3 V rail ([section 4](#4-33-v-power-budget)).
+Checklist: [step 15](#5-bring-up-and-test-checklist).
 
 ## Sources
 
@@ -1025,19 +963,7 @@ Daughter boards, cables and connectors: the Sources sections of
 [coax-board.md](coax-board.md#sources). The misplug and crosstalk analysis above uses
 their PLR135, PLT133 and TLV3501 data.
 
-Control module:
-
-- Seeed Studio, "Getting Started with Seeed Studio XIAO ESP32C6" (wiki, page dated
-  2024-08-05, read 2026-12-03): pin map (D0–D10 to GPIO), RF switch GPIO3/GPIO14, power
-  and battery notes, size. <https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/>.
-  The XIAO schematic and the ESP32-C6 datasheet were not read; the items taken from the
-  latter are marked **unverified**.
-- Seeed Studio, XIAO ESP32C6 pinout drawing, front and back (image in
-  <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/res/XIAO_ESP32C6_Pinout.xlsx>,
-  read 2026-12-03): physical pad order, buttons, LEDs, U.FL, antenna, back pads.
-- Seeed Studio, OPL KiCad library, footprint `XIAO-ESP32-C6-SMD.kicad_mod` (read
-  2026-12-03): pad pitch 2.54 mm, rows 16.165 mm apart, first pad 2.88 mm from the
-  USB edge. <https://github.com/Seeed-Studio/OPL_Kicad_Library>
+Control module: [control-board.md](control-board.md#sources).
 
 Test bed:
 

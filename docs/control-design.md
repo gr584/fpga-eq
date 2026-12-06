@@ -8,7 +8,7 @@ tested in simulation) and the EQ commands (2026-12-05, tested in simulation and 
 PC over USB on the board; [section 4](#4-fpga-side)). Everything else is **planned**: no
 firmware, no wiring, and no ESP32 toolchain is installed. The board is in hand but not
 connected. The wiring is in
-[max1000-wiring.md section 6](max1000-wiring.md#6-planned-control-module-xiao-esp32c6).
+[control-board.md](control-board.md).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own
 design), **our estimate**, **planned**.
@@ -77,7 +77,7 @@ Seeed Studio XIAO ESP32C6, in hand, not connected. From the Seeed wiki (read
 | LED / buttons | user LED GPIO15; BOOT = GPIO9 (hold while plugging in USB for the bootloader); RESET = EN |
 
 Pins (Seeed's pin map; where they sit on the board:
-[top view](max1000-wiring.md#xiao-top-view)):
+[top view](control-board.md#top-view)):
 
 | Pad | GPIO | Seeed's label | Use here |
 |---|---|---|---|
@@ -133,7 +133,7 @@ supports. Not planned for now.
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
   at the XIAO. Pins, cable and the reasons are in
-  [max1000-wiring.md section 6](max1000-wiring.md#6-planned-control-module-xiao-esp32c6).
+  [control-board.md](control-board.md).
 - **Not SPI or I2C:** UART keeps the existing parser and needs one wire each way;
   neither the data rate nor the latency (one 7-byte command in 70 µs at 1 Mbaud) needs more.
 
@@ -344,7 +344,7 @@ console.
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
    design checked against the golden vectors. Install ESP-IDF then.
 5. **Web page**, tested over the network.
-6. **Wire the XIAO** to the MAX1000 (wiring doc section 11, checklist step 16); end-to-end
+6. **Wire the XIAO** to the MAX1000 ([control-board.md](control-board.md), wiring checklist step 15); end-to-end
    test.
 7. **REW workflow** on the measurement PC.
 
