@@ -326,7 +326,7 @@ against the same model's sample-by-sample output, as the other cores are.
 runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridges
 Wi-Fi and LAN (most home routers do; guest networks and "AP isolation" do not). The
 plan of 2026-12-03 is to move this Windows development PC onto Wi-Fi. The test bed PC
-`phenom` (192.168.3.54, over SSH) could also run the HTTP tests if the XIAO's network
+`phenom` (192.168.137.16, over SSH) could also run the HTTP tests if the XIAO's network
 reaches it. `eq.local` (mDNS) should resolve on Windows 10 and later and on Debian with
 Avahi (**unverified** here); otherwise use the address the XIAO prints on its USB
 console.

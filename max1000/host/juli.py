@@ -6,7 +6,7 @@ FPGA's output bit for bit (max1000/README.md, "Coax output soak test"), so it ca
 in for the old UART audio stream.
 
 Wiring: the coax board's output (J6 row 2, panel RCA J304) to the Juli@'s coax input;
-both J6 outputs carry the same stream. Test bed: `ssh -l user 192.168.3.54` (key login),
+both J6 outputs carry the same stream. Test bed: `ssh -l user 192.168.137.16` (key login),
 the Juli@ is ALSA card 2, its S/PDIF capture device 1.
 
     rec = JuliRec()                 # starts the remote recording, waits for audio
@@ -33,7 +33,7 @@ import time
 
 import numpy as np
 
-HOST = "192.168.3.54"
+HOST = "192.168.137.16"
 USER = "user"
 CARD = 2
 DEVICE = 1
