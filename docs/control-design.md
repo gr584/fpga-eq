@@ -148,7 +148,7 @@ its example of a rejected letter, so `Q` stays unused.
 USB port, equal rights, usable at the same time
 ([max1000/README.md, Link](../max1000/README.md#link)):
 
-- Each port (`st_cmd_port` in `max1000/rtl/selftest_uart.vhd`) has its own receiver and
+- Each port (`st_cmd_port` in `rtl/system/selftest_uart.vhd`) has its own receiver and
   7-byte frame assembler with checksum check; a frame with a good checksum waits in its
   port until the decoder is free (no frame being decoded, no command waiting for the
   generator), port 1 first. A port's next frame is at least 20 µs away, so nothing is

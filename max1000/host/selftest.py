@@ -1,4 +1,4 @@
-"""MAX1000 test host: status over the USB UART, audio from the test bed's Juli@; selects the input, drives the test generator, checks quality.
+"""Board test host (MAX1000, Cmod A7-35T): status over the USB UART, audio from the test bed's Juli@; selects the input, drives the test generator, checks quality.
 
     uv run python max1000/host/selftest.py                     # input 3 (generator), current rate, 2 s
     uv run python max1000/host/selftest.py --rates 44.1k,96k   # switch the internal source, test each
@@ -13,8 +13,10 @@
     uv run python max1000/host/selftest.py --select 2          # select input 2 and exit
     uv run python max1000/host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
 
-The board must run the one bitstream, max1000/quartus/output_files/eq_max1000.sof (build:
-max1000/build.sh, load: max1000/program.sh). Record format and commands:
+The board must run its one bitstream: --board max1000 (default)
+max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, max1000/program.sh), or
+--board cmoda7 cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh).
+Both run the same core (rtl/system/eq_board_core.vhd). Record format and commands:
 selftest_proto.py and max1000/README.md ("Test generator and UART link").
 
 Audio: since status format 3 the UART carries only status records. The 48 kHz output is
@@ -94,18 +96,40 @@ import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
 from model import eq_iir  # noqa: E402
 
-SERIAL_NO = "AR1PA6Y0B"
+# Per board: the USB UART's FTDI serial number (port B of the FT2232H) and where its
+# bitstream comes from. The Cmod's serial is not known until the board is in hand: until
+# then find_port takes the one FT2232H port B that is not the MAX1000's.
+BOARDS = {
+    "max1000": dict(serial="AR1PA6Y0B",
+                    image="max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, "
+                          "max1000/program.sh)"),
+    "cmoda7": dict(serial=None,
+                   image="cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh)"),
+}
+FTDI_FT2232H = (0x0403, 0x6010)
 FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
 MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
 
 
-def find_port() -> str:
-    for p in serial.tools.list_ports.comports():
-        if p.serial_number and p.serial_number.upper() == SERIAL_NO:
-            return p.device
-    return "COM3"
+def find_port(board: str) -> str:
+    ports = list(serial.tools.list_ports.comports())
+    want = BOARDS[board]["serial"]
+    if want:
+        for p in ports:
+            if p.serial_number and p.serial_number.upper() == want:
+                return p.device
+        return "COM3"
+    others = {b["serial"] for b in BOARDS.values() if b["serial"]}
+    cands = [p for p in ports
+             if (p.vid, p.pid) == FTDI_FT2232H and p.serial_number
+             and p.serial_number.upper().endswith("B") and p.serial_number.upper() not in others]
+    if len(cands) == 1:
+        return cands[0].device
+    found = ", ".join(f"{p.device} ({p.serial_number})" for p in cands) or "none"
+    raise SystemExit(f"cannot pick the {board} USB UART (FT2232H port B candidates: {found}); "
+                     f"use --port")
 
 
 class Link:
@@ -786,7 +810,10 @@ def select_only(link: Link, args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--port", default=None, help=f"serial port (default: serial {SERIAL_NO}, else COM3)")
+    ap.add_argument("--board", choices=sorted(BOARDS), default="max1000",
+                    help="board under test: picks the default port and the bitstream hint")
+    ap.add_argument("--port", default=None,
+                    help="serial port (default: found by the board's FTDI serial number)")
     ap.add_argument("--baud", type=int, default=pr.BAUD)
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
@@ -832,7 +859,7 @@ def main() -> int:
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
 
-    port = args.port or find_port()
+    port = args.port or find_port(args.board)
     print(f"port {port} at {args.baud} baud")
     link = Link(port, args.baud, verbose=not args.quiet)
     if link.wait_status(lambda s: True, 2.0) is None:
@@ -842,7 +869,7 @@ def main() -> int:
     print("  " + link.status.line())
     if link.status.version != pr.ST_VERSION:
         print(f"FAIL: status format version {link.status.version}, expected {pr.ST_VERSION} "
-              f"(an old bitstream? load max1000/quartus/output_files/eq_max1000.sof)")
+              f"(an old bitstream? load {BOARDS[args.board]['image']})")
         return 2
     if args.select is not None:
         return select_only(link, args)

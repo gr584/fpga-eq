@@ -20,3 +20,7 @@ simulation/
 *.qws
 *.bak
 c5_pin_model_dump.txt
+
+# Vivado build products (cmoda7/build.sh)
+cmoda7/build/
+.Xil/

@@ -1,4 +1,4 @@
--- Simulation of the MAX1000 board core (max1000/rtl/max1000_core.vhd; the PLL and the
+-- Simulation of the board core (rtl/system/eq_board_core.vhd; the PLL and the
 -- reset of max1000_top replaced by the testbench clock and reset).
 --
 -- The core's UART output is received here with ideal bit timing (1 Mbaud, sampled in
@@ -135,7 +135,7 @@ begin
     clk <= '0';
   end process;
 
-  dut : entity eq.max1000_core
+  dut : entity eq.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,

@@ -1,4 +1,6 @@
--- MAX1000 board design: everything except the PLL and the reset (see max1000_top).
+-- The board design shared by every board top (max1000/rtl/max1000_top.vhd, later the
+-- Cmod A7's): everything except the clock tile and the reset. The pin names below
+-- (J6-1, J6-7, USER_BTN) are the MAX1000's.
 -- Usage, commands and formats: max1000/README.md, "Test generator and UART link".
 --
 --   spdif_in1 (J6-1) --2FF--+                         +--> activity bits (status)
@@ -56,7 +58,7 @@ use ieee.numeric_std.all;
 use work.eq_pkg.all;
 use work.selftest_pkg.all;
 
-entity max1000_core is
+entity eq_board_core is
   generic (
     G_CLK_HZ      : natural := 98_307_692;
     G_FS_CODE     : natural := 2;     -- internal source after reset: 0 off, 1..5 = 32 .. 96 kHz
@@ -86,7 +88,7 @@ entity max1000_core is
   );
 end entity;
 
-architecture rtl of max1000_core is
+architecture rtl of eq_board_core is
 
   constant UI_TAB : u32_arr_t := ui_inc_table(G_PPM, G_CLK_HZ);
   constant CS_TAB : cs_arr_t  := cs_table;

@@ -1,4 +1,4 @@
--- Helpers for the MAX1000 board design (max1000_core): elaboration-time NCO increments,
+-- Helpers for the board design (eq_board_core): elaboration-time NCO increments,
 -- the internal source's per-rate tables, CRC-16, the packet and command constants.
 -- The packet format is documented in max1000/README.md ("Test generator and UART link")
 -- and parsed by max1000/host/selftest_proto.py. (The dual-sine phase steps are in the

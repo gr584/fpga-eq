@@ -1,8 +1,9 @@
 # Moving to the Digilent Cmod A7-35T: transition plan
 
-Status 2026-12-06: **plan only.** The board is ordered and not in hand yet; nothing
-here is built. The MAX1000 stays the working reference until the Cmod A7 passes the
-same hardware tests. Digilent's documents and AMD's data sheet were read on
+Status 2026-12-06: **Phase 0 done, board not in hand.** The board is ordered. The Cmod
+build ([cmoda7/README.md](../cmoda7/README.md), clock step 1) compiles with timing met,
+but has not run on hardware. The MAX1000 stays the working reference until the Cmod A7
+passes the same hardware tests. Digilent's documents and AMD's data sheet were read on
 2026-12-06; what still needs the board itself is in [step 7](#phase-1-board-in-hand).
 
 Facts about the board are marked by source ([Sources](#sources)):
@@ -106,9 +107,10 @@ device stays free for the FIR.
 
 ### 4.1 Toolchain
 
-- **Vivado**, free edition, on this Windows PC (not installed yet). Record the version
-  and path in CLAUDE.md and add it to `tools/env.sh`, as for Quartus. Linux notes are
-  in the record, Part 7 (Ubuntu 24.04 supported by both Quartus Lite and Vivado).
+- **Vivado 2026.2**, free tier, installed and licensed on this Windows PC on
+  2026-12-06 (path and license in CLAUDE.md; on PATH through `tools/env.sh`). Linux
+  notes are in the record, Part 7 (Ubuntu 24.04 supported by both Quartus Lite and
+  Vivado).
 - **Batch flow, no GUI project:** `cmoda7/build.sh` runs a non-project Tcl script
   (`read_vhdl -vhdl2008`, `synth_design`, `opt`/`place`/`route`, `write_bitstream`)
   and, like `max1000/build.sh`, fails on a misplaced pin, a wrong I/O standard, an
@@ -116,8 +118,9 @@ device stays free for the FIR.
 - **Programming:** `cmoda7/program.sh` through Vivado's hardware server, or
   `openFPGALoader -b cmoda7_35t` (record, Part 2). Flash: `write_cfgmem` plus the
   Quad-SPI programming step in Vivado's hardware manager (Vivado 2017.2 or newer),
-  with the memory part read from IC3 (`n25q32-3.3v` or `mx25l3233f`,
-  [2](#2-the-board)). Digilent quotes up to 4–5 minutes for a flash write, mostly
+  with the memory part read from IC3 (Vivado 2026.2's names:
+  `n25q32-3.3v-spi-x1_x2_x4` or `mx25l3273f-spi-x1_x2_x4`, the latter covering the
+  MX25L3233F; [2](#2-the-board)). Digilent quotes up to 4–5 minutes for a flash write, mostly
   the erase.
 - **RTL check:** `tools/vivado_check.sh <top> <files...>`, the counterpart of
   `tools/quartus_check.sh`: synthesis for `xc7a35tcpg236-1` in a temp directory.
@@ -144,10 +147,10 @@ A new folder `cmoda7/`, laid out like `max1000/`:
   board's 50 MHz limit (schematic, manual). Optionally
   `BITSTREAM.GENERAL.COMPRESS TRUE` for a faster load.
 - `build.sh`, `program.sh`, `README.md` (build results, pins, LEDs).
-- **The board core:** `max1000/rtl/max1000_core.vhd` (with `selftest_pkg.vhd` and
-  `selftest_uart.vhd`) holds no MAX 10 primitives. Move it to `rtl/system/` under a
-  board-neutral name, so both tops use the same file and `sim/tb/selftest` keeps
-  testing it. Its 8-bit LED port stays; each top maps what its LEDs can show (the
+- **The board core:** `rtl/system/eq_board_core.vhd` (with `selftest_pkg.vhd` and
+  `selftest_uart.vhd`), moved there from `max1000/rtl/` (as `max1000_core`) on
+  2026-12-06. It holds no MAX 10 primitives, so both tops use the same file and
+  `sim/tb/selftest` keeps testing it. Its 8-bit LED port stays; each top maps what its LEDs can show (the
   Cmod has 2 LEDs and an RGB LED: for example LED 1 = receiver locked, LED 2 = tracker
   locked and unmuted, RGB = input 1 / 2 / 3). LD1/LD2 light when driven high; the RGB
   LED lights when driven low and should be driven by PWM at 50 % duty or less
@@ -155,15 +158,30 @@ A new folder `cmoda7/`, laid out like `max1000/`:
 
 ### 4.3 RTL attributes
 
-| File | Quartus attribute | Vivado counterpart |
-|---|---|---|
-| `rtl/asrc/asrc_dp_core.vhd` | `altera_attribute` "AUTO_SHIFT_REGISTER_RECOGNITION OFF" | `shreg_extract` "no", if the same structure must stay registers (find out why it was needed on the MAX1000 first) |
-| `rtl/testgen/testgen.vhd` | `romstyle` / `ramstyle` "M9K" | `rom_style` / `ram_style` "block" |
-| `rtl/asrc/asrc_coef_rom.vhd` | `max_depth` 512 | none needed (36 Kb blocks); check that the ROM still lands in block RAM |
+Checked with Vivado 2026.2 on 2026-12-06 (`tools/vivado_check.sh`, the whole board
+core): **no Vivado attributes are needed.**
 
-Both sets of attributes can sit side by side: each tool ignores the other's. The
-MAX1000's `INTERNAL_FLASH_UPDATE_MODE` setting has no Artix-7 counterpart and is not
-needed (block RAM contents come with the bitstream).
+| File | Quartus attribute | Vivado (as synthesized) |
+|---|---|---|
+| `rtl/asrc/asrc_dp_core.vhd` | `altera_attribute` "AUTO_SHIFT_REGISTER_RECOGNITION OFF" (it kept short pipeline delays such as `ch_p` out of an M9K) | none: Vivado builds such delays from SRL shift registers in LUTs, never block RAM |
+| `rtl/testgen/testgen.vhd` | `romstyle` / `ramstyle` "M9K" | none: the sine and exponent ROMs land in block RAM by themselves; the 256 × 23 constants ROM and the 16 × 26 pink-noise RAM stay in LUTs, which is the better choice on the Artix |
+| `rtl/asrc/asrc_coef_rom.vhd` | `max_depth` 512 | none: both read ports' 4096 × 18 ROM lands in block RAM |
+
+- **The IIR EQ's memories** (`cmem` 512 × 32, `nmem` 256 × 47) become LUT RAM
+  (152 RAM64M, about 600 LUTs), not block RAM as on the MAX 10. Vivado folds both read
+  registers (`c_q`/`c_q2`, `n_q`/`n_q2`) into the DSP slices' A/B input registers,
+  which leaves the memories with an unregistered read that only LUT RAM has; a
+  `ram_style "block"` attribute is then rejected as infeasible (Synth 8-6849). Left
+  as it is: 600 of 20,800 LUTs, and the timing estimate is comfortable.
+- The four "ROM address register has an initial value" warnings (Synth 8-6040) only
+  mean those address registers stay outside the block RAM.
+- The MAX1000's `INTERNAL_FLASH_UPDATE_MODE` setting has no Artix-7 counterpart and is
+  not needed (block RAM contents come with the bitstream).
+
+**Vivado synthesis of the board core** (`eq_board_core` with every `rtl/` part, out of
+context, 2026-12-06): 4,813 LUTs (23 %), 4,489 flip-flops (11 %), 5 block RAM tiles
+(10 %), 8 DSP48E1 (9 %); worst setup slack at 98.3077 MHz **+3.3 ns** (post-synthesis
+estimate, no placement). No errors, no critical warnings, no RTL changes needed.
 
 ### 4.4 I/O behaviour that differs
 
@@ -232,10 +250,23 @@ oscillator is a **50 MHz** part the user ordered on 2026-12-06, a deviation from
 24.576 MHz X101 of the conversation record (part number not known yet). All numbers
 here come from [model/clock_plan.py](../model/clock_plan.py)
 (`uv run python -m model.clock_plan`; tests in `model/tests/test_clock_plan.py`). Its
-limits are DS181's for speed grade −1; the divider ranges, above all the 1/8 steps of
-the MMCM's M and CLKOUT0, are from memory (**unverified**: confirm with Vivado's
-clocking wizard, which also gives each setting's jitter; DS181 leaves MMCM and PLL
-output jitter to it).
+limits are DS181's for speed grade −1; its divider ranges are from memory, but Vivado
+2026.2 placed and routed all three steps' settings on 2026-12-06 (step 1 in the Cmod
+build, steps 2 and 3 in a test design), so the fractional values used here are legal.
+
+Vivado's jitter estimate for each setting (discrete jitter in the timing report,
+peak-to-peak; DS181 leaves MMCM and PLL jitter to the tools):
+
+| Setting | Clock | Jitter |
+|---|---|---|
+| Step 1: MMCM from 12 MHz, fractional M and CLKOUT0 | 98.31 MHz | 0.511 ns |
+| Step 2: MMCM from 12 MHz, fractional M | 362.25 / 90.56 MHz | 0.386 / 0.468 ns |
+| **Step 3: PLL from 50 MHz, whole numbers** | **362.5 / 90.625 MHz** | **0.032 / 0.041 ns** |
+| (Option A: PLL from 50 MHz, 98.333 MHz) | 98.33 MHz | 0.039 ns |
+| (Step 3's frequencies from an MMCM instead: D=2, M=29, VCO 725 MHz) | 362.5 / 90.625 MHz | 0.221 / 0.280 ns |
+
+So step 3 is about 15 times cleaner than the bring-up clocks, and the PLL beats the
+MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7 ns.
 
 | Step | Clock input | Clock tile | Core clock | Serializer clock | `OUT_DIV` | Output rate | RTL |
 |---|---|---|---|---|---|---|---|
@@ -283,6 +314,9 @@ output jitter to it).
     UI of 59 bits, for the OSERDESE2 in the Cmod's top level; the MAX1000 keeps the
     16-clock UI.
   - `G_CLK_HZ` = 90_562_500 (step 2), 90_625_000 (step 3).
+  - The host: `selftest.py` converts the generator's tone to Hz with a fixed 2048
+    clocks per output sample (`hz = cyc * st.clk_hz / 2048`); it needs `OUT_DIV` from
+    the status record or from `--board`.
   - Checked against the current RTL: a 96 kHz input is 7.4 clocks per UI at 90.6 MHz
     (8 at 98.3 MHz; the receiver needs at least 6, `C_PAIR_MIN`); the tracker's
     start-up window of 512–4095 clocks per input sample covers 944 (96 kHz) to 2832
@@ -294,8 +328,8 @@ output jitter to it).
 - **Clock source as a build setting** (12 MHz or oscillator), so the 12 MHz build
   stays usable as a fallback and the board runs with the oscillator unplugged.
 - **Oscillator hookup (step 3, planned):** OUT to DIP `pio46` (W7, MRCC, bank 34; JA
-  has no clock-capable pin); the PLL should sit in the clock region next to bank 34
-  (**unverified**; check Vivado's placement). Power from the Cmod's 3.3 V on JA pin 6
+  has no clock-capable pin); Vivado routed a PLL from W7 with no clock-routing error
+  (the step 3 test design, 2026-12-06). Power from the Cmod's 3.3 V on JA pin 6
   or 12 (the DIP header has no 3.3 V; the 0.6 A regulator has ample room), so the
   oscillator is off whenever the Cmod is (unpowered pins: 0.55 V,
   [4.4](#44-io-behaviour-that-differs)). Check its supply, output type, enable pin and
@@ -362,21 +396,24 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
 
 ## 8. Work plan
 
-### Phase 0: before the board arrives
+### Phase 0: before the board arrives (done 2026-12-06)
 
-1. Install Vivado on the Windows PC; add it to `tools/env.sh` and CLAUDE.md.
-2. Write `tools/vivado_check.sh`; run it on each `rtl/` part and fix what Vivado
-   rejects, keeping `tools/quartus_check.sh` passing.
-3. Move the board core from `max1000/rtl/` to `rtl/system/` under a board-neutral
-   name; adjust `max1000/quartus/eq_max1000.qsf` and `sim/tb/selftest/vunit_cfg.py`;
-   the MAX1000 build and all tests must still pass.
-4. Add the Vivado attributes ([4.3](#43-rtl-attributes)).
-5. Create `cmoda7/` (top, MMCM, XDC, `build.sh`, `program.sh`); build until timing is
-   met at 98.3077 MHz (clock step 1, [Clock](#clock)). Record resources and timing in
-   `cmoda7/README.md`. Confirm the clock settings of steps 1–3 and get their jitter
-   from Vivado's clocking wizard.
-6. `selftest.py`: a `--board` option (default serial number and LED expectations per
-   board).
+1. Done: Vivado 2026.2 installed and licensed; in `tools/env.sh` and CLAUDE.md.
+2. Done: `tools/vivado_check.sh`. Vivado synthesizes the whole board core with no
+   errors and no RTL change ([4.3](#43-rtl-attributes)).
+3. Done: the board core is `rtl/system/eq_board_core.vhd` (was
+   `max1000/rtl/max1000_core.vhd`), with `selftest_pkg.vhd` and `selftest_uart.vhd`;
+   the MAX1000 build is unchanged (7,809 LEs, timing met) and all tests pass.
+   `sim/run.py` adds the RTL that `system` depends on when `EQ_PARTS` selects it.
+4. Done: no Vivado attributes are needed ([4.3](#43-rtl-attributes)).
+5. Done: `cmoda7/` (top, MMCM, XDC, `build.sh`, `program.sh`); timing met at
+   98.3077 MHz with +2.16 ns of setup slack; results in
+   [cmoda7/README.md](../cmoda7/README.md). The clock settings of steps 1–3 are
+   confirmed and their jitter estimated ([Clock](#clock)). `program.sh` is untested
+   until the board is in hand.
+6. Done: `selftest.py --board max1000|cmoda7` (default port, bitstream hint). It has no
+   LED expectations to adapt. The Cmod's FTDI serial number goes into `BOARDS` once
+   the board is in hand.
 
 ### Phase 1: board in hand
 
@@ -384,8 +421,10 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
    revision and the flash part printed on IC3 (sets Vivado's memory part), the DIP
    row spacing (for the carrier), JA's pin 1 and orientation, and the DIP pin
    numbering against the silkscreen. Adjust the pin plan if anything differs.
-8. Program over JTAG (SRAM); run `selftest.py --no-audio` with input 3.
-9. Write the flash; check that the board boots this image.
+8. Program over JTAG (SRAM, `cmoda7/program.sh`); run `selftest.py --board cmoda7
+   --no-audio` with input 3; note the FTDI serial number for `selftest.py`.
+9. Write the flash (`cmoda7/program.sh --flash <part>`); check that the board boots
+   this image.
 10. Settle the coax output for JA's 200 Ω resistors (R301, or the coax board on DIP
     pins: [Daughter boards](#daughter-boards-on-the-cmod-a7)) with the Artix-7 pin's
     IBIS resistance, and redo the misplug and crosstalk models for JA.

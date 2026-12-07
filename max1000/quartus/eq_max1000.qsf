@@ -41,9 +41,9 @@ set_global_assignment -name VHDL_FILE ../../rtl/system/eq_rx_asrc.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_tables_pkg.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen_pkg.vhd
 set_global_assignment -name VHDL_FILE ../../rtl/testgen/testgen.vhd
-set_global_assignment -name VHDL_FILE ../rtl/selftest_pkg.vhd
-set_global_assignment -name VHDL_FILE ../rtl/selftest_uart.vhd
-set_global_assignment -name VHDL_FILE ../rtl/max1000_core.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/system/selftest_pkg.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/system/selftest_uart.vhd
+set_global_assignment -name VHDL_FILE ../../rtl/system/eq_board_core.vhd
 set_global_assignment -name VHDL_FILE ../rtl/max1000_top.vhd
 set_global_assignment -name SDC_FILE eq_max1000.sdc
 

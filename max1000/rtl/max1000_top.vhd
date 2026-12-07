@@ -1,4 +1,4 @@
--- MAX1000 (10M08SAU169C8G) top level: PLL + reset + max1000_core + two output registers.
+-- MAX1000 (10M08SAU169C8G) top level: PLL + reset + eq_board_core + two output registers.
 -- S/PDIF in on either Pmod J6 row or from the internal test generator -> receiver +
 -- ASRC -> S/PDIF out (48 kHz) on both J6 rows, plus two UART command ports (USB and the
 -- XIAO ESP32C6 control port) that both receive the status records. Both S/PDIF outputs
@@ -172,7 +172,7 @@ begin
     end if;
   end process;
 
-  u_core : entity work.max1000_core
+  u_core : entity work.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
       G_INPUT => G_INPUT)

@@ -45,10 +45,14 @@ vu.add_vhdl_builtins()
 
 # Design parts = subfolders of rtl/ and sim/tb/. EQ_PARTS="spdif,track" compiles only
 # those (plus `common`), so a half-finished part elsewhere can't break the build.
+# rtl/system (eq_rx_asrc and the board core) uses every other part: its RTL (not the
+# testbenches) comes along whenever `system` is selected.
+RTL_DEPS = {"system": ("spdif", "asrc", "track", "eq", "testgen")}
 parts_env = os.environ.get("EQ_PARTS", "").strip()
 if parts_env:
     parts = {"common", *(p.strip() for p in parts_env.split(",") if p.strip())}
-    dirs = [ROOT / "rtl" / p for p in sorted(parts)] + [ROOT / "sim" / "tb" / p for p in sorted(parts)]
+    rtl_parts = parts | {d for p in parts for d in RTL_DEPS.get(p, ())}
+    dirs = [ROOT / "rtl" / p for p in sorted(rtl_parts)] + [ROOT / "sim" / "tb" / p for p in sorted(parts)]
 else:
     dirs = [ROOT / "rtl", ROOT / "sim" / "tb"]
 

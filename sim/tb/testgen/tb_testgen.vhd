@@ -18,7 +18,7 @@
 -- after req); sync is a one-clock strobe; cmd_ok / cmd_bad pulse exactly one clock after
 -- each transfer and never otherwise, with the expected answer.
 --
--- G_JITTER = true replays the same file with the timing max1000_core can produce: a frame
+-- G_JITTER = true replays the same file with the timing eq_board_core can produce: a frame
 -- op returns 0..300 clocks (random) after raising req, so the next command's cmd_valid
 -- rises at a random point of the computation, also on the req clock itself (it then
 -- waits for cmd_ready); a command op returns on its transfer clock, so a following frame

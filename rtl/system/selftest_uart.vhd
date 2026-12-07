@@ -1,4 +1,4 @@
--- UART (8N1) parts of the MAX1000 core: one 16x-baud tick, one transmitter, and one
+-- UART (8N1) parts of the board core: one 16x-baud tick, one transmitter, and one
 -- command receiver per port (UART receiver + command frame assembler).
 --
 -- All ports share one baud rate and one tick: st_uart_tick makes a one-clock strobe at

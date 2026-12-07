@@ -1,0 +1,105 @@
+# Cmod A7-35T build: S/PDIF in (two JA rows or the test generator) → ASRC → EQ → S/PDIF out
+
+**Status 2026-12-06: builds, not run on hardware.** The board is ordered and not in hand.
+This is clock step 1 of the plan in
+[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md): the board's 12 MHz, no
+oscillator, and the same design as the MAX1000, so the Cmod can repeat the MAX1000's
+tests unchanged. Board facts, pin plan, clock plan and the daughter-board checks are in
+that document.
+
+Board: Digilent Cmod A7-35T, AMD Artix-7 **xc7a35tcpg236-1**, Vivado 2026.2 (free tier,
+see CLAUDE.md). One bitstream, the same core as the MAX1000's:
+[`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (input selector,
+internal source and test generator, `eq_rx_asrc` with the IIR EQ, two UART command
+ports, status records). Commands, record format and tests are documented once, in
+[max1000/README.md](../max1000/README.md#test-generator-and-uart-link).
+
+## Files
+
+| File | What |
+|---|---|
+| [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: MMCM (12 MHz → 98.3077 MHz), reset from MMCM lock, `eq_board_core`, the output registers (one per pin, in the IOB), LED mapping |
+| [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 12 MHz clock, false paths on the asynchronous I/O, configuration properties |
+| [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
+| [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (not run on a board yet) |
+
+## Pins
+
+| Port | FPGA pin | Board | Direction | Settings | Note |
+|---|---|---|---|---|---|
+| `clk12m` | L17 | on-board | in | LVCMOS33 | 12 MHz from the FT2232HQ |
+| `uart_rxd` | J17 | on-board | in | LVCMOS33 | USB UART, PC → FPGA (Digilent's `uart_txd_in`) |
+| `uart_txd` | J18 | on-board | out | LVCMOS33, 8 mA, slow, IOB | FPGA → PC (Digilent's `uart_rxd_out`) |
+| `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | row 1, position 1 (optical board by default) |
+| `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, IOB | row 1, position 3 |
+| `spdif_in2` | H17 | JA-7 | in | LVCMOS33, pull-up | row 2, position 1 (coax board by default) |
+| `spdif_out2` | J19 | JA-9 | out | LVCMOS33, 8 mA, slow, IOB | row 2, position 3 |
+| `ctl_txd` | R3 | DIP 26 (`pio26`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO (R402 at the XIAO) |
+| `ctl_rxd` | T3 | DIP 27 (`pio27`) | in | LVCMOS33, pull-up | from the XIAO (R401 at the XIAO) |
+| `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input |
+| `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high |
+| `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |
+
+JA's signal pins have 200 Ω series resistors on the board: **the coax board's output
+is too low on JA as built** (about 0.29 Vpp; see
+[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)). JA-2, -4, -8, -10 are
+not in the design and stay undriven (the bitstream's default weak pull-down).
+
+**LEDs:** LD1 = receiver locked; LD2 = tracker locked and output unmuted; RGB = the
+selected input, green = input 1 (JA-1), blue = input 2 (JA-7), red = the generator,
+blinking while the receiver is not locked; at 1/8 duty (Digilent: no more than 50 %).
+**Button:** BTN0 cycles the input 1 → 2 → 3 → 1, as USER_BTN on the MAX1000.
+
+## Clock
+
+Clock step 1: `MMCME2_BASE`, 12 MHz × 53.25 / 6.5 = **98.3077 MHz** (D = 1, phase
+detector 12 MHz, VCO 639 MHz), the MAX1000's frequency, so `G_CLK_HZ` = 98_307_692 and
+every constant of the core is unchanged; the output runs at 48.0018 kHz (+37.6 ppm).
+Vivado accepts the fractional settings (`CLKFBOUT_MULT_F` 53.250, `CLKOUT0_DIVIDE_F`
+6.500 as built) and estimates **0.511 ns** discrete jitter on this clock. Steps 2 and 3
+(plan D, the 50 MHz oscillator) are in
+[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#clock).
+
+## Build and program
+
+    cmoda7/build.sh                       # about 3.5 minutes
+    cmoda7/program.sh                     # FPGA SRAM over USB-JTAG
+    cmoda7/program.sh --flash macronix    # or micron: the part printed on IC3
+
+`build.sh` prints the pins as placed, the resources, the MMCM settings, the clocks and
+the timing summary, and fails if Vivado fails, DRC reports an error, a pin is not where
+`cmoda7.xdc` puts it, an output register is not in its IOB, or any setup or hold slack
+is negative. Products in `cmoda7/build/` (git-ignored): `cmoda7_top.bit`,
+`cmoda7_top.mcs` (4 MB, SPI x4) and the reports.
+
+`program.sh --flash` lets Vivado load its own SPI-programming design, writes and
+verifies the flash, then reboots the FPGA from it (up to 4–5 minutes, mostly the erase).
+**Write this project's image to the flash before connecting any daughter board**: the
+flash image is what drives the pins at power-up.
+
+Test host: `uv run python max1000/host/selftest.py --board cmoda7 ...`. Until the
+Cmod's FTDI serial number is known, it picks the one FT2232H port B that is not the
+MAX1000's; `--port COMx` overrides.
+
+## Results
+
+Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06:
+
+| Resource | Used | Available | |
+|---|---|---|---|
+| Slice LUTs | 4,753 | 20,800 | 23 % (647 as LUT RAM: the IIR EQ's memories) |
+| Slice registers | 4,525 | 41,600 | 11 % |
+| Block RAM tiles (36 Kb) | 5 | 50 | 10 % |
+| DSP48E1 | 8 | 90 | 9 % |
+| Bonded IOB | 15 | 106 | |
+| MMCME2_ADV, BUFGCTRL | 1, 1 | 5, 32 | |
+
+Timing at 98.3077 MHz: **setup slack +2.157 ns** (fmax about 123 MHz), hold +0.019 ns,
+all constraints met. The reset register is replicated (`max_fanout` 128 in the top):
+with one register driving several thousand flip-flops the worst path was its 8 ns of
+routing and the setup slack only +0.87 ns.
+
+Notes from the build: Vivado puts the IIR EQ's coefficient and state memories in LUT
+RAM, not block RAM, because it folds their read registers into the DSP slices; no
+attribute in the RTL is needed for Vivado
+([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#43-rtl-attributes)).

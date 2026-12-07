@@ -1,4 +1,4 @@
-"""Protocol of the MAX1000 UART ports (max1000/rtl/max1000_core.vhd).
+"""Protocol of the board core's UART ports (rtl/system/eq_board_core.vhd).
 
 Two command ports with equal rights: the USB UART (FT2232H, the PC) and the control port
 (MKR J2-3 / J2-4, the XIAO ESP32C6). Both run 8N1 at one baud rate (1 Mbaud) and both

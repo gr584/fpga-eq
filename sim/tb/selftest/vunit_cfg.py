@@ -437,14 +437,12 @@ def _check_eq(root: Path, g: dict):
 
 def configure(vu, lib, root):
     root = Path(root)
-    # dependencies (when EQ_PARTS left them out) and the board-specific RTL
+    # dependencies when EQ_PARTS left them out (the board core is in rtl/system)
     for part in ("common", "spdif", "asrc", "track", "eq", "system", "testgen"):
         d = root / "rtl" / part
         have = lib.get_source_files(str(d / "*.vhd"), allow_empty=True)
         if not have:
             lib.add_source_files(d / "*.vhd")
-    for f in ("selftest_pkg.vhd", "selftest_uart.vhd", "max1000_core.vhd"):
-        lib.add_source_file(root / "max1000" / "rtl" / f)
 
     tb = lib.test_bench("tb_selftest")
     tb.test("default").add_config(
