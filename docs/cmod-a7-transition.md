@@ -132,10 +132,12 @@ device stays free for the FIR.
 
 A new folder `cmoda7/`, laid out like `max1000/`:
 
-- `rtl/cmoda7_top.vhd`: MMCM (12 MHz → 98.3077 MHz, [Clock](#clock)), reset from the
-  MMCM's LOCKED, the board core, one output register per pin with `IOB = TRUE`.
+- `rtl/cmoda7_top.vhd`: the clock tile (Step 1: MMCM, 12 MHz → 98.3077 MHz; later
+  steps in [Clock](#clock)), reset from the tile's LOCKED, the board core, one output
+  register per pin with `IOB = TRUE` (from Step 2 the S/PDIF outputs come from an
+  OSERDESE2 instead).
 - `cmoda7.xdc`: pins ([5](#5-pin-plan)), `LVCMOS33`, `DRIVE`, `SLEW`, `PULLUP` on the
-  inputs from cables, `create_clock` on the 12 MHz pin, false paths on the
+  inputs from cables, `create_clock` on the clock input in use, false paths on the
   asynchronous I/O, and the configuration properties, which Digilent's master XDC
   does not have: `CONFIG_VOLTAGE 3.3` and `CFGBVS VCCO` (CFGBVS is pulled to 3.3 V on
   the board), `BITSTREAM.CONFIG.SPI_BUSWIDTH 4`, and a `CONFIGRATE` within the
@@ -208,7 +210,7 @@ against the board's silkscreen.
 | `ctl_rxd` | DIP `pio27` | T3 | LVCMOS33, PULLUP | from the XIAO |
 | `btn` | on-board button 0 | A18 | LVCMOS33 | cycles the input, as on the MAX1000 |
 | `led` | 2 LEDs + RGB | A17, C16, C17, B16, B17 | LVCMOS33 | mapping in [4.2](#42-top-level-and-board-files) |
-| (reserved) | DIP `pio46` | W7 (MRCC) | LVCMOS33 | an external oscillator, if one is fitted ([Clock](#clock)) |
+| `clk50m` | DIP `pio46` | W7 (MRCC) | LVCMOS33 | the 50 MHz oscillator, clock step 3 ([Clock](#clock)); unused before |
 
 - JA keeps the MAX1000's port layout, so the cables need no change: in on position 1,
   out on 3, GND on 5, 3.3 V on 6, in both rows (JA's pins 5/11 GND and 6/12 3.3 V:
@@ -224,38 +226,86 @@ against the board's silkscreen.
 
 ## Clock
 
-- **First step, no new parts:** the MMCM makes the core clock from the 12 MHz:
-  12 MHz × 53.25 / 6.5 = **98.3077 MHz** (VCO 639 MHz, fractional M and CLKOUT0
-  divide), exactly the MAX1000's 12 × 213 / 26 (+37.6 ppm against 2048 × 48 kHz). So
-  every clock-count constant in the RTL stays as it is, and the output runs at
-  48.0018 kHz as now. Our calculation over the MMCM ranges for speed grade −1 (DS181:
-  VCO 600–1200 MHz, input and phase detector at least 10 MHz, so 12 MHz with D = 1 is
-  allowed); the 1/8 steps of the multiply and the CLKOUT0 divide are from memory
-  (**unverified**: confirm with Vivado's clocking wizard). With integer settings only,
-  the nearest is 0.6 % off. A PLLE2 cannot be used at all: its input must be at least
-  19 MHz (DS181, and the manual says the same).
-- **Fractional MMCM jitter:** fractional divide adds jitter (**unverified** how much;
-  DS181 leaves MMCM output jitter to the clocking wizard). The S/PDIF output is timed
-  by this clock, as on the MAX1000 (where the PLL itself is specified at up to about
-  0.7 ns peak-to-peak).
-- **The final target stays** (user decision 2026-12-01): receive, resample, EQ and
-  transmit in the FPGA, timed by a low-jitter fixed oscillator. On the MAX1000 that
-  oscillator (X101, 24.576 MHz on MKR D3) was dropped on 2026-12-06; on the Cmod A7
-  it is an open choice, decided once the port works:
-  - X101 on a clock-capable DIP pin (`pio46`, W7, MRCC, proposed; JA has no clock-
-    capable pin). The MMCM makes 24.576 MHz × 40 / 10 = **98.304 MHz** exactly (VCO
-    983.04 MHz, integer settings), and the S/PDIF output registers are clocked from
-    the X101 pin through a global buffer, 4 X101 cycles per bit cell, so MMCM jitter
-    stays out of the output (record, Part 5).
-  - Candidate parts (record, Part 5; checked against their datasheets 2026-12-01):
-    NDK NSC5083D-24.576M (NZ2520SDA series: 3.3 V ± 10 %, CMOS, 40–60 % duty, ± 50 ppm,
-    ≤ 15 mA, 2.5 × 2.0 mm, needs a breakout and a 10 nF bypass) or Crystek
-    CCHD-957-25-24.576 (3.3 V ± 0.3 V, HCMOS, 45–55 % duty, ± 25 ppm, ≤ 25 mA,
-    14.2 × 9.1 mm). Pins on both: 1 enable (tie high), 2 GND, 3 OUT, 4 Vcc.
-  - Supply from the Cmod's 3.3 V (0.6 A regulator shared with the board, ample for
-    ≤ 25 mA; taken from JA pin 6/12, since the DIP header has no 3.3 V pin) and a short
-    OUT wire to the DIP pin on the carrier. A 24.576 MHz input could also feed a PLLE2
-    (≥ 19 MHz).
+**Plan (user decision, 2026-12-06):** bring the board up on its 12 MHz with no
+oscillator connected, verify the basics, then move to plan D below. The external
+oscillator is a **50 MHz** part the user ordered on 2026-12-06, a deviation from the
+24.576 MHz X101 of the conversation record (part number not known yet). All numbers
+here come from [model/clock_plan.py](../model/clock_plan.py)
+(`uv run python -m model.clock_plan`; tests in `model/tests/test_clock_plan.py`). Its
+limits are DS181's for speed grade −1; the divider ranges, above all the 1/8 steps of
+the MMCM's M and CLKOUT0, are from memory (**unverified**: confirm with Vivado's
+clocking wizard, which also gives each setting's jitter; DS181 leaves MMCM and PLL
+output jitter to it).
+
+| Step | Clock input | Clock tile | Core clock | Serializer clock | `OUT_DIV` | Output rate | RTL |
+|---|---|---|---|---|---|---|---|
+| 1 | 12 MHz (L17) | MMCM D=1, M=53.25, CLKOUT0 6.5 (VCO 639 MHz) | 98.3077 MHz | – | 2048 (16 clocks per UI) | 48.0018 kHz, **+37.6 ppm** | as on the MAX1000 |
+| 2 | 12 MHz | MMCM D=1, M=60.375 (VCO 724.5 MHz); CLKOUT0 2, CLKOUT1 8 | 90.5625 MHz | 362.25 MHz | 1888 | 47.9674 kHz, **−679 ppm** | plan D's |
+| 3 (D) | 50 MHz oscillator on DIP `pio46` | PLL D=1, M=29 (phase detector 50 MHz, VCO 1450 MHz); CLKOUT0 4, CLKOUT1 16 | 90.625 MHz | 362.5 MHz | 1888 | 48.0005 kHz, **+11.0 ppm** | as in step 2; only the tile and `G_CLK_HZ` change |
+
+- **Why the clock must be a whole multiple of the UI rate.** The transmitter puts its
+  edges on clock edges, and the S/PDIF UI (128 per frame) is 6.144 MHz at 48 kHz. On a
+  clock that is not a whole multiple, an edge would land up to one clock period (about
+  10 ns, 0.06 UI) off. The output rate is the core clock / `OUT_DIV`; nothing else in
+  the RTL depends on the exact clock (the receiver's windows, the UART divider and the
+  test generator scale with `G_CLK_HZ`).
+- **Why 50 MHz cannot give 48 kHz exactly.** 98.304 / 50 = 6144 / 3125 = 2¹¹ · 3 / 5⁵,
+  and one tile cannot divide by 5⁵ within its divider ranges. Over every multiple
+  k × 6.144 MHz up to the 464 MHz clock-buffer limit, the closest whole-number
+  settings are **+11.0 ppm at k = 59 (362.5 MHz)**, −186 ppm at k = 25 and 35, and
+  +298 ppm at k = 16 (98.333 MHz) and other k; everything else is further off. A
+  fractional MMCM also reaches +11 ppm at 98.305 MHz (VCO only 725 MHz), and two
+  whole-number tiles in a row reach −0.7 ppm, at the cost of the second tile's jitter
+  and a second tile. On the 12 MHz a PLL cannot be used at all (its input must be at
+  least 19 MHz; DS181 and the manual), so steps 1 and 2 use the MMCM's fractional
+  settings; they are for bring-up only.
+- **Plan D.** One PLL drives a core clock and a serializer clock exactly four times
+  faster from the same VCO. One UI is 59 serializer bits; a frame of 128 UI is
+  7552 bits = 1888 core clocks × 4. The two clocks are related (4:1, same VCO), so the
+  core hands data to the serializer synchronously, with no asynchronous crossing.
+  That matters for the tracker: it takes the output tick's time from the core clock
+  counter, and here every tick falls on exactly every 1888th core clock. A tick
+  brought through a synchronizer from an unrelated clock would wobble by a core clock
+  (about 10 ns), and the tracker would pass that straight into the resampler's read
+  position. The fabric runs at 90.6 MHz, below today's 98.3 MHz; only the I/O block's
+  serializer (OSERDESE2, 4:1 SDR, CLK = serializer clock, CLKDIV = core clock) runs at
+  362.5 MHz (DS181 Table 15: 600 Mb/s for SDR on −1). The pin toggles at most once
+  every 59 bits. With a 50 MHz phase detector and whole-number dividers this is the
+  cleanest clock 50 MHz can give.
+- **Accuracy needed.** The transmitter's channel status sends clock-accuracy bits
+  28–29 = 00, Level II, ± 1000 ppm (IEC 60958-3, from memory: **unverified**). Every
+  step is inside that; with an oscillator within ± 39 ppm step 3 is also inside
+  Level I (± 50 ppm). The rate offset is not audible: the ASRC absorbs it.
+- **RTL changes for step 2 (planned):**
+  - `OUT_DIV` becomes a generic: 2048 on the MAX1000, 1888 on the Cmod. The divider in
+    `eq_rx_asrc` and its assertion are written for 2048 and 16 clocks per UI.
+  - The transmitter gets a variant that delivers 4 serial bits per core clock with a
+    UI of 59 bits, for the OSERDESE2 in the Cmod's top level; the MAX1000 keeps the
+    16-clock UI.
+  - `G_CLK_HZ` = 90_562_500 (step 2), 90_625_000 (step 3).
+  - Checked against the current RTL: a 96 kHz input is 7.4 clocks per UI at 90.6 MHz
+    (8 at 98.3 MHz; the receiver needs at least 6, `C_PAIR_MIN`); the tracker's
+    start-up window of 512–4095 clocks per input sample covers 944 (96 kHz) to 2832
+    (32 kHz); 1888 clocks per output sample leave room for the datapath and EQ (about
+    730 clocks) and set the FIR budget.
+  - Not planned: a 181.25 MHz core (CLKOUT1 = 8, `OUT_DIV` 3776). The output rate is
+    the same, but a 32 kHz input would be 5664 clocks per sample, outside the
+    tracker's start-up window, and timing closure would be harder.
+- **Clock source as a build setting** (12 MHz or oscillator), so the 12 MHz build
+  stays usable as a fallback and the board runs with the oscillator unplugged.
+- **Oscillator hookup (step 3, planned):** OUT to DIP `pio46` (W7, MRCC, bank 34; JA
+  has no clock-capable pin); the PLL should sit in the clock region next to bank 34
+  (**unverified**; check Vivado's placement). Power from the Cmod's 3.3 V on JA pin 6
+  or 12 (the DIP header has no 3.3 V; the 0.6 A regulator has ample room), so the
+  oscillator is off whenever the Cmod is (unpowered pins: 0.55 V,
+  [4.4](#44-io-behaviour-that-differs)). Check its supply, output type, enable pin and
+  tolerance in its datasheet before connecting.
+- **Not chosen:** option A, a PLL from 50 MHz at D=2, M=59, CLKOUT0 15 = 98.333 MHz in
+  one clock domain (+298 ppm, no RTL change). And the record's X101 plan (24.576 MHz,
+  output registers clocked straight from the oscillator), dropped with the 50 MHz
+  order: 50 MHz is not a multiple of 6.144 MHz, so the output always goes through a
+  clock tile. X101's candidate parts are in the git history of this file and of
+  [max1000-wiring.md](max1000-wiring.md).
 
 ## Daughter boards on the Cmod A7
 
@@ -322,7 +372,9 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
    the MAX1000 build and all tests must still pass.
 4. Add the Vivado attributes ([4.3](#43-rtl-attributes)).
 5. Create `cmoda7/` (top, MMCM, XDC, `build.sh`, `program.sh`); build until timing is
-   met at 98.3077 MHz. Record resources and timing in `cmoda7/README.md`.
+   met at 98.3077 MHz (clock step 1, [Clock](#clock)). Record resources and timing in
+   `cmoda7/README.md`. Confirm the clock settings of steps 1–3 and get their jitter
+   from Vivado's clocking wizard.
 6. `selftest.py`: a `--board` option (default serial number and LED expectations per
    board).
 
@@ -344,24 +396,32 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
     and the XIAO on `pio26` and `pio27` when its firmware exists, powered as decided
     in [control-board.md](control-board.md#on-the-cmod-a7).
 
-### Phase 2: FIR
+Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 
-13. A FIR design document (`docs/eq-fir-design.md`) and a bit-exact Python model, as
-    for the IIR EQ. Budget (our estimate): at 98.3 MHz there are 2,048 clocks per
-    48 kHz sample; 4,096 taps × 2 channels = 8,192 multiply-accumulates per sample, so
-    at least 4 DSP48 slices at one MAC per clock, about 8 with margin; block RAM about
-    4,096 × 2 × (25–27 bit coefficient + 24 bit sample) ≈ 0.4 Mb of 1.8 Mb.
-    Coefficient banks with a CRC-checked commit, as for the IIR
+### Phase 2: clock plan D
+
+13. The RTL for plan D ([Clock](#clock)): `OUT_DIV` as a generic, the 4-bits-per-clock
+    transmitter with a 59-bit UI, the OSERDESE2 in the Cmod's top level; testbenches
+    for both the MAX1000's and the Cmod's settings. The MAX1000 build and its tests
+    must still pass.
+14. Clock step 2 on the 12 MHz (no oscillator): repeat Phase 1's tests (steps 8 and
+    11).
+15. Clock step 3: the 50 MHz oscillator on `pio46`, the PLL; repeat the tests. Keep the
+    12 MHz build as a setting.
+
+### Phase 3: FIR
+
+16. A FIR design document (`docs/eq-fir-design.md`) and a bit-exact Python model, as
+    for the IIR EQ. Budget (our estimate): with plan D there are 1,888 clocks per
+    48 kHz sample at 90.625 MHz; 4,096 taps × 2 channels = 8,192 multiply-accumulates
+    per sample, so at least 5 DSP48 slices at one MAC per clock, about 8–10 with
+    margin; block RAM about 4,096 × 2 × (25–27 bit coefficient + 24 bit sample)
+    ≈ 0.4 Mb of 1.8 Mb. Coefficient banks with a CRC-checked commit, as for the IIR
     ([eq-iir-design.md](eq-iir-design.md)); a 4,096-tap stereo upload over the 1 Mbaud
     UART is about 42 KB of commands, about 0.4 s
     ([control-design.md](control-design.md#3-link-to-the-fpga)).
-14. The MAX1000 build keeps compiling without the FIR (a generic leaves it out) for as
+17. The MAX1000 build keeps compiling without the FIR (a generic leaves it out) for as
     long as that costs little; it is retired when the Cmod passes Phase 1.
-
-### Phase 3: clock
-
-15. Decide on the external oscillator ([Clock](#clock)); if yes, the RTL change for a
-    second clock domain at the output and the X101 hookup on the Cmod's carrier.
 
 ## 9. Open questions
 
@@ -373,8 +433,8 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
 - Vivado or the open toolchain (openXC7 + openFPGALoader) for the batch builds. Vivado
   is the safe choice for timing closure; the open flow suits Linux and CI.
 - How long to keep the MAX1000 build alive.
-- Whether the external oscillator is needed at all: measure the jitter of the
-  MMCM-timed output first (Phase 1).
+- The 50 MHz oscillator's part number, supply, output type and tolerance (needed
+  before step 15; decides whether step 3 meets Level I).
 
 ## Sources
 
@@ -408,3 +468,5 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
   1703A_NZ2520SDA_e (<https://www.doveonline.com/media/pdfs/c_NZ2520SDA_e.pdf>);
   Crystek CCHD-957 Rev J (2017-09-19).
 - [max1000/README.md](../max1000/README.md#results): the MAX1000's resource use.
+- [model/clock_plan.py](../model/clock_plan.py): the clock-setting searches and the
+  checked settings of clock steps 1–3 (2026-12-06).

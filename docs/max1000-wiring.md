@@ -67,7 +67,7 @@ dropped with the exploration-only decision). Until 2026-12-02 both boards shared
 |---|---|---|
 | Coax output | R101, C102, R102, T101, J101, J103 (carrier, up to 2026-12-01) | R301, C301, R302, T301, J302, J304 (coax board) |
 | Coax input | J104, J102, T102, R103, C104, R104–R107, C105, C106, C107, U103 (carrier, up to 2026-12-01) | J305, J303, T302, R303, C302, R304–R307, C303, C304, C305, U301 (coax board) |
-| Oscillator | X101 and its bypass C108, later C101 (carrier, up to 2026-12-06) | dropped; an external oscillator is now a question for the Cmod A7 ([cmod-a7-transition.md](cmod-a7-transition.md#clock)) |
+| Oscillator | X101 and its bypass C108, later C101 (carrier, up to 2026-12-06) | dropped; the Cmod A7 gets a 50 MHz oscillator instead ([cmod-a7-transition.md](cmod-a7-transition.md#clock)) |
 | Cable | A201 + W201 (12-way ribbon, shared by both boards, up to 2026-12-02) | W201 (row 1) and W301 (row 2): two identical 4-wire cables with 1 × 6 ends; A201 removed (kept only as the fallback adapter, see [The cables W201 and W301](daughter-board-port.md#the-cables-w201-and-w301)) |
 | Board headers | J201, J301: 2 × 6 shrouded | J201, J301: 1 × 6 Molex KK 254 |
 | New parts | – | J301, R308, C306 (coax board); C203 (optical board, suggested) |
