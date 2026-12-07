@@ -18,8 +18,10 @@ was sections 5–7) on 2026-12-06.
 [daughter-board port](daughter-board-port.md#the-port). Today the host is the MAX1000
 ([max1000-wiring.md](max1000-wiring.md)), so pin names such as J6-1 or PIN_M3 below,
 and every figure that depends on the host's pins (signal integrity, misplug currents,
-and above all the output level, which assumes the host pin's ≈ 35 Ω), come from that host. The next host is the Digilent Cmod A7-35T; what has to
-be rechecked for it is in
+and above all the output level, which assumes the host pin's ≈ 35 Ω), come from that
+host. The next host is the Digilent Cmod A7-35T, whose Pmod pins have 200 Ω series
+resistors: **as built, this board's output is too low there** (about 0.29 Vpp into
+75 Ω; [Host dependence](#coax-output-isolated)). What has to be rechecked for it is in
 [cmod-a7-transition.md](cmod-a7-transition.md#daughter-boards-on-the-cmod-a7).
 
 Designators: 3xx for this board and its default cable W301 (W301, J301–J305, T301,
@@ -221,8 +223,18 @@ The target (IEC 60958 consumer coax, as restated in the Cirrus CS8427 datasheet)
 pin. They are calculated for the MAX1000 (MAX 10 pin at 8 mA, ≈ 35 Ω, no series
 resistor on the board). On a host with a different pin resistance, or with series
 resistors on its Pmod pins, recompute R301 and R302 so that pin + series resistor +
-R301 ≈ 255 Ω; with 200 Ω in series the 220/110 Ω pair would give only about 0.3 Vpp
-into 75 Ω, below the 0.4 Vpp minimum (our estimate).
+R301 ≈ 255 Ω.
+
+**On the Cmod A7-35T** (200 Ω on every Pmod JA signal, Digilent's schematic, read
+2026-12-06): with 220/110 Ω the arm is 35 + 200 + 220 = 455 Ω, giving about 0.64 Vpp
+open circuit from an 89 Ω source, so about **0.29 Vpp into 75 Ω**, below the 0.4 Vpp
+minimum (our estimate, with a 35 Ω pin). Either R301 drops to about 20 Ω (the exact
+value once the Artix-7 pin's resistance is known from its IBIS model), which brings
+back 0.49 Vpp, or the board's signals go to the Cmod's DIP pins, which have no series
+resistors. Not decided yet
+([cmod-a7-transition.md](cmod-a7-transition.md#daughter-boards-on-the-cmod-a7)). With
+R301 ≈ 20 Ω the board must not go back on the MAX1000: there it would give about
+1.5 Vpp into 75 Ω from a 37 Ω source (our estimate).
 
 Calculated with the pin's own ≈ 35 Ω output resistance from the IBIS model, through
 T301 (our estimate, frequency-domain model at 1 MHz: magnetising inductance 2.5 mH,
