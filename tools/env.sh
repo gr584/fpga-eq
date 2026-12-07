@@ -7,5 +7,6 @@ _pkgs="$(cygpath -u "${LOCALAPPDATA:-$HOME/AppData/Local}")/Microsoft/WinGet/Pac
 for d in "$_pkgs"/astral-sh.uv_* "$_pkgs"/ghdl.ghdl.*/bin; do _add "$d"; done
 _add "/c/Program Files/NVC/bin"
 for d in /c/altera_lite/*/quartus/bin64; do _add "$d"; done
+for d in /c/AMDDesignTools/*/Vivado/bin; do _add "$d"; done
 export PATH
 unset -f _add; unset _pkgs d
