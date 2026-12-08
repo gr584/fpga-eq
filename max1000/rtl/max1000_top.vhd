@@ -175,7 +175,7 @@ begin
   u_core : entity work.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
-      G_INPUT => G_INPUT)
+      G_INPUT => G_INPUT, G_EQ_M10 => true)          -- the MAX1000's EQ (max1000/rtl/eq/)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => spdif_o, led => led);

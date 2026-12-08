@@ -1,14 +1,15 @@
-"""VUnit configuration for tb_selftest (MAX1000 board core: input selector, test
-generator, receiver + ASRC, both UART command ports, status records).
+"""VUnit configuration for tb_selftest (the board core rtl/system/eq_board_core.vhd:
+input selector, test generator, receiver + ASRC + EQ, both UART command ports, status
+records).
 
-The board RTL lives in max1000/rtl/ (board-specific), so it is added here; the parts it
-depends on (common, spdif, asrc, track, system, testgen) are added too when EQ_PARTS
-left them out. The post_check decodes uart.txt with the host's own parser
-(max1000/host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, one
-line per output sample, written by the testbench from inside the core), and checks:
+The parts it depends on (common, spdif, asrc, track, eq, system, testgen, and the
+MAX1000's EQ in max1000/rtl/eq) are added here when EQ_PARTS left them out. The
+post_check decodes uart.txt with the host's own parser (max1000/host/selftest_proto.py)
+and reads audio.txt (the core's 48 kHz output, one line per output sample, written by
+the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    no record drops or FIFO overflows, at least two records, format version 4;
+    no record drops or FIFO overflows, at least two records, format version 5;
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
     received channel-status fs code = the source's, no parity/coding errors, tracker
     period within 100 ppm of the NCO's exact period, command and per-port frame
@@ -21,10 +22,14 @@ line per output sample, written by the testbench from inside the core), and chec
   * `ports`: commands from both ports (simultaneous, interleaved, a bad checksum on
     port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
     after the command, and no other record flagged).
-  * `eq`: an EQ upload over the UART (a peak on tone A, a shelf and a peak on B, output
-    gains) goes live: the EQ fields of the record answering 'T' (bypass off, bank 1, the
-    upload's CRC, one commit); the incomplete upload after it rejected; each tone's level
-    = the quantized EQ's response at its frequency times the gain word, then with bypass
+  * `eq` (each board's EQ: the MAX1000's 16 biquads; the Cmod A7's, here with 8 biquads
+    so the upload is 256 words too, committed with clear and a 256-sample crossfade): an
+    EQ upload over the UART (a peak on tone A, a shelf and a peak on B, output gains)
+    goes live: the EQ fields of the record answering 'T' (MAX1000: bypass off, bank 1,
+    the upload's CRC, one commit; Cmod A7: still bank 0 with the change running, then
+    bank 1); the incomplete upload after it rejected (on the Cmod A7 already its start,
+    as the change still runs); the EQ kind and size in every record; each tone's level =
+    the quantized EQ's response at its frequency times the gain word, then with bypass
     on the gain word alone.
 """
 
@@ -34,7 +39,7 @@ from pathlib import Path
 import numpy as np
 
 from model import analysis as an
-from model import eq_iir
+from model import eq_iir, eq_iir_m10
 
 FS_OUT = 48000.0
 CLK_HZ = 98_304_000
@@ -352,39 +357,56 @@ def _check_ports(root: Path, g: dict):
 EQ_FILE = "eq_upload.txt"
 
 
-def _eq_settings(code: int, ppm: int):
-    """The 'eq' test's EQ, designed at the dual sine's two tones (code, ppm: the source),
-    and those tone frequencies (Hz, in 48 kHz output units)."""
+EQ_A7_FADE = 8          # the Cmod A7's commit: clear, crossfade over 2^8 samples (5.3 ms)
+
+
+def _eq_model(g: dict):
+    return eq_iir_m10 if g["G_EQ_M10"] else eq_iir
+
+
+def _eq_sl(g: dict) -> int:
+    return 4 if g["G_EQ_M10"] else g["G_EQ_STAGE_LOG2"]
+
+
+def _eq_settings(g: dict):
+    """The 'eq' test's EQ in the board's model, designed at the dual sine's two tones
+    (the source's rate code and ppm), and those tone frequencies (Hz, in 48 kHz output
+    units)."""
     from model import testgen_tables as tt  # noqa: PLC0415
+    m = _eq_model(g)
+    code, ppm = g["G_FS_CODE"], g["G_PPM"]
     d = tt.defaults(code)
     inc = _nco_inc(RATE_FS[code], ppm)
     f_a, f_b = (FS_OUT * k * inc / 2 ** 40 for k in (d["k_a"], d["k_b"]))
-    a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -6.0))],
-                         eq_iir.gain_word_db(-2.0))
-    b = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.low_shelf(300.0, 0.7, 4.0)),
-                          eq_iir.stage_words(eq_iir.peak(f_b, 1.0, 3.0))],
-                         eq_iir.gain_word_db(-4.0))
+    a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0))
+    b = m.ChannelEq([m.stage_words(m.low_shelf(300.0, 0.7, 4.0)),
+                     m.stage_words(m.peak(f_b, 1.0, 3.0))], m.gain_word_db(-4.0))
     return a, b, f_a, f_b
 
 
-def _resp_db(ch: eq_iir.ChannelEq, f: float, bypass: bool = False) -> float:
+def _eq_image(g: dict) -> list[int]:
+    a, b, _, _ = _eq_settings(g)
+    return _eq_model(g).bank_image(a, b, _eq_sl(g))
+
+
+def _resp_db(g: dict, ch, f: float, bypass: bool = False) -> float:
     """The EQ's gain at f in dB: the quantized stages (none with bypass) times the gain
     word."""
     from scipy.signal import freqz  # noqa: PLC0415
-    g = ch.gain / eq_iir.UNITY_GAIN
+    m = _eq_model(g)
+    gl = ch.gain / m.UNITY_GAIN
     for w in [] if bypass else ch.stages:
-        bq = eq_iir.words_biquad(w)
-        g *= abs(freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
-    return 20 * np.log10(g)
+        bq = m.words_biquad(w)
+        gl *= abs(freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
+    return 20 * np.log10(gl)
 
 
 def _eq_pre(g: dict):
     def pre(output_path: str) -> bool:
-        a, b, _, _ = _eq_settings(g["G_FS_CODE"], g["G_PPM"])
-        img = eq_iir.bank_image(a, b)
-        vals = [w - (1 << 32) if w & 1 << 31 else w for w in img]
-        crc = eq_iir.bank_crc(img)
-        vals.append(crc - (1 << 32) if crc & 1 << 31 else crc)
+        img = _eq_image(g)
+        start = 1 if g["G_EQ_M10"] else eq_iir.start_data(clear=True, fade=EQ_A7_FADE)
+        s32 = lambda v: v - (1 << 32) if v & 1 << 31 else v   # noqa: E731
+        vals = [start, len(img)] + [s32(w) for w in img] + [s32(_eq_model(g).bank_crc(img))]
         (Path(output_path) / EQ_FILE).write_bytes(("\n".join(map(str, vals)) + "\n").encode())
         return True
     return pre
@@ -394,26 +416,41 @@ def _check_eq(root: Path, g: dict):
     """'eq': status after the upload, the rejected commit, the tone levels."""
     def post(output_path: str) -> bool:
         pr, st, out, ok = _load(root, output_path)
-        a, b, f_a, f_b = _eq_settings(g["G_FS_CODE"], g["G_PPM"])
-        crc = eq_iir.bank_crc(eq_iir.bank_image(a, b))
+        m10 = g["G_EQ_M10"]
+        a, b, f_a, f_b = _eq_settings(g)
+        img = _eq_image(g)
+        crc = _eq_model(g).bank_crc(img)
+        nw = len(img)
         s = st[-1]
         req = [x for x in st if x.requested]
         ms = lambda x: x.out_count / FS_OUT * 1e3   # noqa: E731
         r = req[0] if req else None
-        # ok: I, Y, A, 256 D, X, T, A, D, Y = 264 (mod 256: 8); bad: the second X
+        # MAX1000: ok I, Y, A, the D's, X, T, A, D, Y; bad: the second X. Cmod A7: the
+        # crossfade still runs at the second A, so A, D, X are all rejected.
+        n_ok = nw + 8 if m10 else nw + 6
+        n_bad = 1 if m10 else 3
+        # the requested record comes right after the commit: on the MAX1000 the new bank
+        # is live; on the Cmod A7 the crossfade (2^EQ_A7_FADE samples) is still running
+        after = (r is not None and not r.eq_bypass and r.eq_crc == crc and r.eq_commits == 1
+                 and not r.eq_open
+                 and ((r.eq_bank == 1 and not r.eq_change) if m10 else (r.eq_bank == 0 and r.eq_change)))
         ok &= _report({
             "one record flagged as requested": len(req) == 1,
-            "after the upload: bypass off, bank 1, the upload's CRC, 1 commit, closed":
-                r is not None and not r.eq_bypass and r.eq_bank == 1 and r.eq_crc == crc
-                and r.eq_commits == 1 and not r.eq_open,
+            "after the upload: bypass off, the upload's CRC, 1 commit, closed, "
+            + ("bank 1" if m10 else "bank 0 with the change running"): after,
             "before the upload: bank 0, CRC 0, no commit": all(
                 x.eq_bank == 0 and x.eq_crc == 0 and x.eq_commits == 0
                 for x in st if r is not None and x.out_count < r.out_count - 800),
             "bypass on after reset": st[0].eq_bypass,
-            "final: bypass on, bank 1, the same CRC, still 1 commit": s.eq_bypass
-            and s.eq_bank == 1 and s.eq_crc == crc and s.eq_commits == 1 and not s.eq_open,
-            "commands 264 (8 mod 256) ok / 1 bad": s.cmd_ok == 8 and s.cmd_bad == 1,
-            "frames 265 (9 mod 256) on port 1": s.frames_p1 == 9 and s.frames_p2 == 0,
+            f"EQ kind {0 if m10 else 1}, 2^{_eq_sl(g)} biquads in every record": all(
+                x.eq_kind == (0 if m10 else 1) and x.eq_stage_log2 == _eq_sl(g) for x in st),
+            "final: bypass on, bank 1, the same CRC, still 1 commit, no change": s.eq_bypass
+            and s.eq_bank == 1 and s.eq_crc == crc and s.eq_commits == 1 and not s.eq_open
+            and not s.eq_change,
+            f"commands {n_ok} ({n_ok % 256} mod 256) ok / {n_bad} bad":
+                s.cmd_ok == n_ok % 256 and s.cmd_bad == n_bad,
+            f"frames {nw + 9} ({(nw + 9) % 256} mod 256) on port 1":
+                s.frames_p1 == (nw + 9) % 256 and s.frames_p2 == 0,
             "no drops/overflow": _no_drops(s),
             "final: input 3, locked, unmuted": s.input_sel == 3 and s.rx_locked
             and s.track_locked and not s.muted,
@@ -427,19 +464,21 @@ def _check_eq(root: Path, g: dict):
         w_byp = slice(_idx(g["G_EQ_T2_US"] + 2500), _idx(g["G_RUN_US"]))
         ok &= not (~out.good[w_eq]).any() and not (~out.good[w_byp]).any()
         cyc_a, cyc_b = f_a / FS_OUT, f_b / FS_OUT
-        ok &= _tone_ok(pr, out.a[w_eq], cyc_a, "EQ on: A", _resp_db(a, f_a), settle=0)
-        ok &= _tone_ok(pr, out.b[w_eq], cyc_b, "EQ on: B", _resp_db(b, f_b), settle=0)
-        ok &= _tone_ok(pr, out.a[w_byp], cyc_a, "bypass: A", _resp_db(a, f_a, True), settle=0)
-        ok &= _tone_ok(pr, out.b[w_byp], cyc_b, "bypass: B", _resp_db(b, f_b, True), settle=0)
+        ok &= _tone_ok(pr, out.a[w_eq], cyc_a, "EQ on: A", _resp_db(g, a, f_a), settle=0)
+        ok &= _tone_ok(pr, out.b[w_eq], cyc_b, "EQ on: B", _resp_db(g, b, f_b), settle=0)
+        ok &= _tone_ok(pr, out.a[w_byp], cyc_a, "bypass: A", _resp_db(g, a, f_a, True), settle=0)
+        ok &= _tone_ok(pr, out.b[w_byp], cyc_b, "bypass: B", _resp_db(g, b, f_b, True), settle=0)
         return bool(ok)
     return post
 
 
 def configure(vu, lib, root):
     root = Path(root)
-    # dependencies when EQ_PARTS left them out (the board core is in rtl/system)
-    for part in ("common", "spdif", "asrc", "track", "eq", "system", "testgen"):
-        d = root / "rtl" / part
+    # dependencies when EQ_PARTS left them out (the board core is in rtl/system; the
+    # MAX1000's EQ in max1000/rtl/eq)
+    dirs = [root / "rtl" / part for part in
+            ("common", "spdif", "asrc", "track", "eq", "system", "testgen")]
+    for d in dirs + [root / "max1000" / "rtl" / "eq"]:
         have = lib.get_source_files(str(d / "*.vhd"), allow_empty=True)
         if not have:
             lib.add_source_files(d / "*.vhd")
@@ -477,7 +516,9 @@ def configure(vu, lib, root):
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))
-    g_eq = dict(G_FS_CODE=2, G_PPM=150, G_EQ_T1_US=3000, G_EQ_T2_US=30000, G_RUN_US=36000)
-    tb.test("eq").add_config(
-        name="44100Hz_upload_commit_bypass", generics=g_eq,
-        pre_config=_eq_pre(g_eq), post_check=_check_eq(root, g_eq))
+    for m10 in (False, True):
+        g_eq = dict(G_FS_CODE=2, G_PPM=150, G_EQ_T1_US=3000, G_EQ_T2_US=30000, G_RUN_US=36000,
+                    G_EQ_M10=m10, G_EQ_STAGE_LOG2=3)
+        tb.test("eq").add_config(
+            name="44100Hz_upload_commit_bypass" + ("_m10" if m10 else "_a7"), generics=g_eq,
+            pre_config=_eq_pre(g_eq), post_check=_check_eq(root, g_eq))

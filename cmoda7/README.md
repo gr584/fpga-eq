@@ -3,16 +3,20 @@
 **Status 2026-12-06: builds, not run on hardware.** The board is ordered and not in hand.
 This is clock step 1 of the plan in
 [docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md): the board's 12 MHz, no
-oscillator, and the same design as the MAX1000, so the Cmod can repeat the MAX1000's
-tests unchanged. Board facts, pin plan, clock plan and the daughter-board checks are in
-that document.
+oscillator, and the MAX1000's design except for the EQ, so the Cmod can repeat the
+MAX1000's tests (`selftest.py` finds the EQ's kind in the status record). Board facts,
+pin plan, clock plan and the daughter-board checks are in that document.
 
 Board: Digilent Cmod A7-35T, AMD Artix-7 **xc7a35tcpg236-1**, Vivado 2026.2 (free tier,
 see CLAUDE.md). One bitstream, the same core as the MAX1000's:
 [`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (input selector,
 internal source and test generator, `eq_rx_asrc` with the IIR EQ, two UART command
 ports, status records). Commands, record format and tests are documented once, in
-[max1000/README.md](../max1000/README.md#test-generator-and-uart-link).
+[max1000/README.md](../max1000/README.md#test-generator-and-uart-link). The IIR EQ is
+the Cmod A7's own since 2026-12-06 ([`rtl/eq/`](../rtl/eq/),
+[docs/eq-iir-design.md](../docs/eq-iir-design.md): 32 biquads per channel, 48-bit
+coefficients, crossfaded changes, 1024-word uploads); the MAX1000 keeps its smaller
+one.
 
 ## Files
 
@@ -83,23 +87,27 @@ MAX1000's; `--port COMx` overrides.
 
 ## Results
 
-Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06:
+Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06, with the Cmod A7's own IIR EQ
+(`eq_block`: 32 biquads, crossfades):
 
 | Resource | Used | Available | |
 |---|---|---|---|
-| Slice LUTs | 4,753 | 20,800 | 23 % (647 as LUT RAM: the IIR EQ's memories) |
-| Slice registers | 4,525 | 41,600 | 11 % |
-| Block RAM tiles (36 Kb) | 5 | 50 | 10 % |
-| DSP48E1 | 8 | 90 | 9 % |
+| Slice LUTs | 4,462 | 20,800 | 21 % (122 as LUT RAM); the EQ 756 |
+| Slice registers | 5,167 | 41,600 | 12 %; the EQ 978 |
+| Block RAM tiles (36 Kb) | 9.5 | 50 | 19 %; the EQ 4.5 |
+| DSP48E1 | 16 | 90 | 18 %; the EQ 12 |
 | Bonded IOB | 15 | 106 | |
 | MMCME2_ADV, BUFGCTRL | 1, 1 | 5, 32 | |
 
-Timing at 98.3077 MHz: **setup slack +2.157 ns** (fmax about 123 MHz), hold +0.019 ns,
-all constraints met. The reset register is replicated (`max_fanout` 128 in the top):
+Timing at 98.3077 MHz: **setup slack +2.287 ns**, hold +0.021 ns, all constraints met;
+the build takes about 4 minutes. (The same day's first build, still with the MAX1000's
+EQ: 4,753 LUTs, 647 of them LUT RAM for that EQ's memories, 4,525 registers, 5 block
+RAM tiles, 8 DSP48E1, setup +2.157 ns.) The reset register is replicated (`max_fanout` 128 in the top):
 with one register driving several thousand flip-flops the worst path was its 8 ns of
 routing and the setup slack only +0.87 ns.
 
-Notes from the build: Vivado puts the IIR EQ's coefficient and state memories in LUT
-RAM, not block RAM, because it folds their read registers into the DSP slices; no
-attribute in the RTL is needed for Vivado
-([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#43-rtl-attributes)).
+Notes from the build: the Cmod A7's EQ has both memories in block RAM; the MAX1000's
+EQ, when it was in this build, had them in LUT RAM, because Vivado folded their read
+registers into the DSP slices
+([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#43-rtl-attributes)). No
+attribute in the RTL is needed for Vivado.

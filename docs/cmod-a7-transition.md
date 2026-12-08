@@ -86,10 +86,16 @@ device stays free for the FIR.
 
 ## 3. What carries over unchanged
 
-- **The portable cores** in `rtl/` (`spdif`, `asrc`, `track`, `system`, `eq`, `testgen`,
+- **The portable cores** in `rtl/` (`spdif`, `asrc`, `track`, `system`, `testgen`,
   `common`): plain VHDL-2008 with inferred RAM, ROM and multipliers. Only three
   Quartus-specific attributes are in them, which Vivado ignores
   ([4.3](#43-rtl-attributes)).
+- **Except the IIR EQ (2026-12-06, user decision):** the Cmod A7 gets its own, redesigned
+  for quality with the A7's fabric (`rtl/eq/`, [eq-iir-design.md](eq-iir-design.md):
+  crossfaded changes, 48-bit coefficients, +24 dB headroom, 32 biquads). The MAX1000's
+  stays on the MAX1000 (`max1000/rtl/eq/`, [max1000-eq-iir.md](max1000-eq-iir.md)).
+  Both have the same command letters and block ports; `eq_board_core`'s `G_EQ_M10`
+  picks one, and status byte 62 tells the host which.
 - **The Python models and tests** (`model/`) and the **VUnit testbenches** (`sim/`):
   they do not depend on the board.
 - **The command protocol, status records and host tools** (`selftest.py`, `juli.py`):
@@ -167,21 +173,26 @@ core): **no Vivado attributes are needed.**
 | `rtl/testgen/testgen.vhd` | `romstyle` / `ramstyle` "M9K" | none: the sine and exponent ROMs land in block RAM by themselves; the 256 × 23 constants ROM and the 16 × 26 pink-noise RAM stay in LUTs, which is the better choice on the Artix |
 | `rtl/asrc/asrc_coef_rom.vhd` | `max_depth` 512 | none: both read ports' 4096 × 18 ROM lands in block RAM |
 
-- **The IIR EQ's memories** (`cmem` 512 × 32, `nmem` 256 × 47) become LUT RAM
-  (152 RAM64M, about 600 LUTs), not block RAM as on the MAX 10. Vivado folds both read
-  registers (`c_q`/`c_q2`, `n_q`/`n_q2`) into the DSP slices' A/B input registers,
-  which leaves the memories with an unregistered read that only LUT RAM has; a
-  `ram_style "block"` attribute is then rejected as infeasible (Synth 8-6849). Left
-  as it is: 600 of 20,800 LUTs, and the timing estimate is comfortable.
+- **The MAX1000's IIR EQ's memories** (`cmem` 512 × 32, `nmem` 256 × 47) became LUT
+  RAM (152 RAM64M, about 600 LUTs) when that EQ was built for the Cmod: Vivado folds
+  both read registers into the DSP slices' A/B input registers, which leaves the
+  memories with an unregistered read that only LUT RAM has; a `ram_style "block"`
+  attribute is then rejected as infeasible (Synth 8-6849). The Cmod A7's own EQ
+  (2026-12-06) does not have this: both its memories (1024 × 48 and 1024 × 92) land in
+  block RAM (4.5 tiles), because its operands pass a multiplexer and a register of
+  their own after the RAM's output register.
 - The four "ROM address register has an initial value" warnings (Synth 8-6040) only
   mean those address registers stay outside the block RAM.
 - The MAX1000's `INTERNAL_FLASH_UPDATE_MODE` setting has no Artix-7 counterpart and is
   not needed (block RAM contents come with the bitstream).
 
 **Vivado synthesis of the board core** (`eq_board_core` with every `rtl/` part, out of
-context, 2026-12-06): 4,813 LUTs (23 %), 4,489 flip-flops (11 %), 5 block RAM tiles
-(10 %), 8 DSP48E1 (9 %); worst setup slack at 98.3077 MHz **+3.3 ns** (post-synthesis
-estimate, no placement). No errors, no critical warnings, no RTL changes needed.
+context, 2026-12-06, still with the MAX1000's EQ): 4,813 LUTs (23 %), 4,489 flip-flops
+(11 %), 5 block RAM tiles (10 %), 8 DSP48E1 (9 %); worst setup slack at 98.3077 MHz
+**+3.3 ns** (post-synthesis estimate, no placement). No errors, no critical warnings, no
+RTL changes needed. With the Cmod A7's own EQ the placed and routed build uses 4,462
+LUTs, 9.5 block RAM tiles and 16 DSP48E1, setup slack +2.29 ns
+([cmoda7/README.md](../cmoda7/README.md#results)).
 
 ### 4.4 I/O behaviour that differs
 
@@ -321,7 +332,7 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
     (8 at 98.3 MHz; the receiver needs at least 6, `C_PAIR_MIN`); the tracker's
     start-up window of 512–4095 clocks per input sample covers 944 (96 kHz) to 2832
     (32 kHz); 1888 clocks per output sample leave room for the datapath and EQ (about
-    730 clocks) and set the FIR budget.
+    1,000 clocks with the Cmod A7's EQ, 667 of them the EQ's) and set the FIR budget.
   - Not planned: a 181.25 MHz core (CLKOUT1 = 8, `OUT_DIV` 3776). The output rate is
     the same, but a 32 kHz input would be 5664 clocks per sample, outside the
     tracker's start-up window, and timing closure would be harder.
@@ -429,7 +440,8 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
     pins: [Daughter boards](#daughter-boards-on-the-cmod-a7)) with the Artix-7 pin's
     IBIS resistance, and redo the misplug and crosstalk models for JA.
 11. Coax board on JA row 2, output into the Juli@: `selftest.py` with audio, then the
-    EQ test (`--eq`). Then the optical board on row 1, loopback, VT1708S input.
+    EQ test (`--eq`; the Cmod A7's EQ: 1024-word uploads and crossfades, found from the
+    status record). Then the optical board on row 1, loopback, VT1708S input.
 12. A carrier for the Cmod (48-pin DIP in sockets on perfboard; the board is
     0.7 × 2.75 inch with 100 mil pitch (manual); the row spacing is measured in step 7)
     and the XIAO on `pio26` and `pio27` when its firmware exists, powered as decided

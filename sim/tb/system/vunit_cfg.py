@@ -1,17 +1,19 @@
 """VUnit configurations for the end-to-end system testbench tb_eq_system.
 
 S/PDIF source (testbench spdif_tx, own clock) -> eq_rx_asrc (98.304 MHz) -> logged
-output stream and spdif_o. The EQ in eq_rx_asrc runs with its start contents (identity,
-unity gain) except in the `eq` configuration, which loads one stage (a -6 dB peak at
-1 kHz, Q 0.7) and a gain of 0.5 into both channels: there the expected level is the
-quantized filter's response at the tone frequency (from model/eq_iir.py) instead of the
-source's, and the analysis starts EQ_SETTLE outputs after the unmute: the unmute is a
-hard step (the source's sine starts mid-wave), and the filter rings on it for a few
-dozen outputs, as any filter would. The post_check analyses the logs (out.txt,
+output stream and spdif_o. The EQ in eq_rx_asrc (the Cmod A7's; G_EQ_M10: the
+MAX1000's) stays in bypass after reset except in the `eq` configurations, which upload
+one stage (a -6 dB peak at 1 kHz, Q 0.7) and a gain of 0.5 into both channels through
+the EQ commands and switch the bypass off: there the expected level is the quantized
+filter's response at the tone frequency (from model/eq_iir.py or model/eq_iir_m10.py)
+instead of the source's, and the analysis starts EQ_SETTLE outputs after the unmute:
+the unmute is a hard step (the source's sine starts mid-wave), and the filter rings on
+it for a few dozen outputs, as any filter would. The post_check analyses the logs (out.txt,
 spdif_o.txt):
 
   * muting: every output produced while muted is zero (muted at this output and the
-    previous one: the EQ outputs a sample 397 clocks after the ASRC computed it, so a
+    previous one: the EQ outputs a sample 397 or 667 clocks after the ASRC computed
+    it, so a
     mute that starts in between is logged with the last unmuted sample); output is
     muted before the first lock and after the line dies (unplug) or the rate changes;
   * after lock (+ SETTLE outputs): THD+N <= -90 dB per channel over 1024 outputs
@@ -35,7 +37,7 @@ from pathlib import Path
 import numpy as np
 
 from model import analysis as an
-from model import eq_iir
+from model import eq_iir, eq_iir_m10
 from model import spdif
 
 FS_OUT = 48000.0                     # clk / 2048 with clk = 98.304 MHz exactly
@@ -63,18 +65,43 @@ def _load(out: Path):
                 trk=d[:, 5], phase=d[:, 6], nonaudio=d[:, 7])
 
 
-# The `eq` configuration: stage 0 of both channels and the gain word.
-EQ_STAGE = eq_iir.stage_words(eq_iir.peak(1000.0, 0.7, -6.0))
-EQ_GAIN = eq_iir.gain_word(0.5)
+# The `eq` configurations: stage 0 of both channels and the gain word, in each board's
+# EQ (model module per G_EQ_M10).
+EQ_FILE = "eq_upload.txt"
 EQ_SETTLE = 200      # outputs skipped after the unmute (pole radius 0.876: 0.876^200 ~ 3e-12)
 
 
-def _eq_gain(f: float) -> float:
+def _eq_model(m10: bool):
+    return eq_iir_m10 if m10 else eq_iir
+
+
+def _eq_channel(m10: bool):
+    m = _eq_model(m10)
+    return m.ChannelEq([m.stage_words(m.peak(1000.0, 0.7, -6.0))], m.gain_word(0.5))
+
+
+def _eq_gain(f: float, m10: bool) -> float:
     """Linear gain of the `eq` configuration's EQ at f (quantized words, exact)."""
     from scipy.signal import freqz
-    bq = eq_iir.words_biquad(EQ_STAGE)
+    m = _eq_model(m10)
+    ch = _eq_channel(m10)
+    bq = m.words_biquad(ch.stages[0])
     _, h = freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)
-    return float(abs(h[0])) * EQ_GAIN / eq_iir.UNITY_GAIN
+    return float(abs(h[0])) * ch.gain / m.UNITY_GAIN
+
+
+def _eq_pre(m10: bool):
+    """Writes the upload for tb_eq_system's p_eq: start data, word count, words, CRC,
+    bypass data (0: off); 32-bit values as signed integers."""
+    def pre(output_path: str) -> bool:
+        m = _eq_model(m10)
+        img = m.bank_image(_eq_channel(m10), _eq_channel(m10))
+        s32 = [w - (1 << 32) if w & 0x80000000 else w for w in img]
+        crc = m.bank_crc(img)
+        vals = [1, len(img), *s32, crc - (1 << 32) if crc & 0x80000000 else crc, 0]
+        (Path(output_path) / EQ_FILE).write_text("\n".join(map(str, vals)) + "\n")
+        return True
+    return pre
 
 
 def _check_tone(y: np.ndarray, ch: str, f_exp: float, n_click: int, g: float = 1.0) -> bool:
@@ -182,7 +209,7 @@ def _check_spdif_out(out: Path, d: dict) -> bool:
     return ok
 
 
-def _check(test: str, ppm_last: float, eq: bool = False):
+def _check(test: str, ppm_last: float, eq: bool = False, m10: bool = False):
     def post(output_path: str) -> bool:
         out = Path(output_path)
         d = _load(out)
@@ -191,7 +218,7 @@ def _check(test: str, ppm_last: float, eq: bool = False):
         live = (d["rxl"] == 1) & (d["trk"] == 1) & (d["mute"] == 0)
         # 1) muted outputs are zero
         # mute at this output's clock and at the previous output: the output comes from
-        # the EQ, 397 clocks after the ASRC computed it, so a mute that starts in
+        # the EQ, 397 or 667 clocks after the ASRC computed it, so a mute that starts in
         # between is logged with a sample computed before it (one output of grace)
         mp = np.concatenate([[1], d["mute"][:-1]])
         m = (d["mute"] == 1) & (d["mute_prev"] == 1) & (mp == 1)
@@ -246,7 +273,7 @@ def _check(test: str, ppm_last: float, eq: bool = False):
         print(f"analysed lock at output {k0}; {n - k0} outputs after it")
         for ch, key, f0 in (("A", "a", TONES[0]), ("B", "b", TONES[1])):
             f_exp = f0 * (1 + ppm_last * 1e-6)
-            ok &= _check_tone(d[key][k0:], ch, f_exp, n - k0, _eq_gain(f_exp) if eq else 1.0)
+            ok &= _check_tone(d[key][k0:], ch, f_exp, n - k0, _eq_gain(f_exp, m10) if eq else 1.0)
         ok &= _check_spdif_out(out, d)
         return bool(ok)
     return post
@@ -351,12 +378,15 @@ def configure(vu, lib, root):
         name="44100Hz_+200ppm_hw_gears",
         generics=dict(G_FS_HZ=44100, G_PPM=200, G_N_OUT=n_out, G_KP_LAST=13, G_DWELL_OFS=2),
         post_check=_check("tone", 200))
-    # The EQ in the path: one stage and the gain word loaded (see the module docstring).
-    tb.test("tone").add_config(
-        name="48000Hz_+200ppm_eq",
-        generics=dict(G_FS_HZ=48000, G_PPM=200, G_N_OUT=n_out + EQ_SETTLE, **FAST,
-                      **{f"G_EQ_W{k}": w for k, w in enumerate(EQ_STAGE)}, G_EQ_GAIN=EQ_GAIN),
-        post_check=_check("tone", 200, eq=True))
+    # The EQ in the path: one stage and the gain word uploaded (see the module
+    # docstring), in the Cmod A7's EQ and in the MAX1000's.
+    for m10 in (False, True):
+        tb.test("tone").add_config(
+            name="48000Hz_+200ppm_eq" + ("_m10" if m10 else ""),
+            generics=dict(G_FS_HZ=48000, G_PPM=200, G_N_OUT=n_out + EQ_SETTLE, **FAST,
+                          G_EQ_M10=m10, G_EQ_FILE=EQ_FILE),
+            pre_config=_eq_pre(m10),
+            post_check=_check("tone", 200, eq=True, m10=m10))
     tb.test("unplug").add_config(
         name="48000Hz_+100ppm",
         generics=dict(G_FS_HZ=48000, G_PPM=100, G_N_OUT=n_short, **FAST),

@@ -1,24 +1,29 @@
--- Bit-exact replay of a model vector file through the IIR EQ engine (eq_iir).
+-- Bit-exact replay of a model vector file through the Cmod A7's IIR EQ engine (eq_iir).
 --
--- File (written by model.eq_iir.write_vectors in the VUnit pre_config, see vunit_cfg.py),
--- one operation per line, decimal integers:
---   0 <addr> <word>                     coefficient write while the engine is idle
---   1 <addr> <word>                     coefficient write during the next sample's
---                                       computation (at a random clock while busy;
---                                       always to the bank that sample does not use)
---   2 <a> <b> <bank> <byp> <clr> <ya> <yb>
---                                       sample: in_valid with in_a = a, in_b = b and the
---                                       bank / bypass / clear inputs; expect out_a = ya,
---                                       out_b = yb at out_valid
---   3                                   reset: rst for 2 clocks
+-- File (written by model.eq_iir.write_vectors in the VUnit pre_config, see
+-- vunit_cfg.py), one operation per line, decimal integers; a 48-bit word is given as
+-- hi (bits 47..32, signed) and lo (bits 31..0 as a signed 32-bit integer):
+--   0 addr hi lo                coefficient write while the engine is idle
+--   1 addr hi lo                coefficient write during the next sample's computation
+--                               (at a random clock while busy)
+--   2 a b ya yb bank byp chg    sample: in_valid with in_a = a, in_b = b; expect out_a =
+--                               ya, out_b = yb at out_valid, and cur_bank = bank,
+--                               cur_byp = byp, sw_busy = chg after the in_valid clock
+--   3                           reset: rst for 2 clocks
+--   4 sw byp clr warm fade late ok   change request: sw_req with sw_bank = sw, sw_byp =
+--                               byp, ... at a random clock in the idle gap before the
+--                               next sample, or (late = 1) on the clock of its in_valid.
+--                               ok = 0: the engine is busy and must ignore it (sw_busy =
+--                               '1' on that clock)
+--   5 sw byp clr warm fade ok   the same, at a random clock during the computation of
+--                               the sample on the line before (still before the next
+--                               in_valid)
 --
--- Per sample the testbench also checks:
---   * out_valid comes exactly LAT = (2N + 4) * 11 + 1 clocks after in_valid, busy is '1'
---     from the clock after in_valid up to out_valid;
---   * in_a / in_b are only needed for 14 clocks: after that they are set to other values;
---   * G_POKE: in_valid pulses while busy (with other inputs) are ignored;
---   * out_valid never pulses at any other time (monitor).
--- Between samples the engine idles 0..G_GAP clocks (random).
+-- Per sample the testbench also checks: out_valid comes exactly LAT = 20N + 27 clocks
+-- after in_valid; busy is '1' from the clock after in_valid up to the clock before
+-- out_valid; in_a / in_b are needed only on the in_valid clock (they change right
+-- after); G_POKE: in_valid pulses while busy are ignored; out_valid never pulses at
+-- any other time. Between samples the engine idles 0..G_GAP clocks (random).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -34,47 +39,59 @@ entity tb_eq_iir is
   generic (
     runner_cfg   : string;
     output_path  : string;
-    G_FILE       : string   := "eq_vectors.txt";
-    G_STAGE_LOG2 : positive := 4;
-    G_GAP        : natural  := 20;      -- max idle clocks between samples
-    G_POKE       : boolean  := true;    -- pulse in_valid while busy (must be ignored)
-    G_SEED       : positive := 1
+    G_FILE       : string    := "eq_vectors.txt";
+    G_STAGE_LOG2 : positive  := 5;
+    G_BYP_RST    : boolean   := true;   -- eq_iir's G_BYPASS_RST
+    G_GAP        : natural   := 20;     -- max idle clocks between samples
+    G_POKE       : boolean   := true;   -- pulse in_valid while busy (must be ignored)
+    G_SEED       : positive  := 1
   );
 end entity;
 
 architecture tb of tb_eq_iir is
-  constant N      : natural := 2**G_STAGE_LOG2;
-  constant OP_LEN : natural := 11;
-  constant HOLD   : natural := OP_LEN + 3;  -- clocks in_a / in_b must hold after in_valid
+  constant N   : natural := 2**G_STAGE_LOG2;
+  constant LAT : natural := 20 * N + 27;
+
+  function b2sl(b : boolean) return std_logic is
+  begin
+    if b then return '1'; else return '0'; end if;
+  end function;
 
   signal clk       : std_logic := '0';
   signal rst       : std_logic := '1';
   signal in_valid  : std_logic := '0';
   signal in_a      : sample_t := (others => '0');
   signal in_b      : sample_t := (others => '0');
-  signal bank      : std_logic := '0';
-  signal bypass    : std_logic := '0';
-  signal clear     : std_logic := '0';
+  signal sw_req    : std_logic := '0';
+  signal sw_bank   : std_logic := '0';
+  signal sw_byp    : std_logic := '0';
+  signal sw_clear  : std_logic := '0';
+  signal sw_warm   : unsigned(15 downto 0) := (others => '0');
+  signal sw_fade   : unsigned(3 downto 0) := (others => '0');
+  signal sw_busy   : std_logic;
+  signal cur_bank  : std_logic;
+  signal cur_byp   : std_logic;
   signal cw_en     : std_logic := '0';
   signal cw_addr   : unsigned(G_STAGE_LOG2 + 4 downto 0) := (others => '0');
-  signal cw_data   : std_logic_vector(31 downto 0) := (others => '0');
+  signal cw_data   : std_logic_vector(47 downto 0) := (others => '0');
   signal busy      : std_logic;
   signal out_valid : std_logic;
   signal out_a     : sample_t;
   signal out_b     : sample_t;
 
   signal done      : boolean := false;
-  signal n_ovld    : natural := 0;       -- out_valid pulses seen (monitor)
+  signal n_ovld    : natural := 0;
 begin
   clk <= not clk after 5 ns when not done;
 
   dut : entity work.eq_iir
-    generic map (G_STAGE_LOG2 => G_STAGE_LOG2)
+    generic map (G_STAGE_LOG2 => G_STAGE_LOG2, G_BYPASS_RST => b2sl(G_BYP_RST))
     port map (
       clk => clk, rst => rst, in_valid => in_valid, in_a => in_a, in_b => in_b,
-      bank => bank, bypass => bypass, clear => clear, cw_en => cw_en, cw_addr => cw_addr,
-      cw_data => cw_data, busy => busy, out_valid => out_valid, out_a => out_a,
-      out_b => out_b);
+      sw_req => sw_req, sw_bank => sw_bank, sw_byp => sw_byp, sw_clear => sw_clear,
+      sw_warm => sw_warm, sw_fade => sw_fade, sw_busy => sw_busy, cur_bank => cur_bank,
+      cur_byp => cur_byp, cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
+      busy => busy, out_valid => out_valid, out_a => out_a, out_b => out_b);
 
   p_mon : process (clk)
   begin
@@ -86,28 +103,33 @@ begin
   end process;
 
   p_main : process
-    file f         : text;
-    variable l     : line;
-    variable op    : integer;
-    variable a, b  : integer;
-    variable bk, bp: integer;
-    variable cl    : integer;
-    variable ya, yb: integer;
-    variable addr  : integer;
-    variable word  : integer;
-    variable s1, s2: positive := G_SEED;
-    variable rnd   : real;
-    variable n_smp : natural := 0;
-    variable n_err : natural := 0;
-    variable lat   : natural;
-    variable t     : natural;
-    variable t_wr  : natural;
-    variable t_pk  : natural;
-    variable pend  : boolean := false;
-    variable p_adr : integer := 0;
-    variable p_wrd : integer := 0;
-    variable n_pk  : natural := 0;
-    variable n_wb  : natural := 0;
+    file f          : text;
+    variable l      : line;
+    variable nl     : line;                -- look-ahead line (op 5 after a sample)
+    variable have_nl : boolean := false;
+    variable op     : integer;
+    variable a, b   : integer;
+    variable ya, yb : integer;
+    variable ebk, eby, ech : integer;
+    variable addr, hi, lo : integer;
+    variable s1, s2 : positive := G_SEED;
+    variable rnd    : real;
+    variable n_smp  : natural := 0;
+    variable n_err  : natural := 0;
+    variable t      : natural;
+    variable t_wr   : natural;
+    variable t_pk   : natural;
+    variable t_rq   : natural;
+    -- a pending write (op 1), a request for the computation (look-ahead), a late one
+    variable wb_p   : boolean := false;
+    variable wb_a   : integer := 0;
+    variable wb_d   : std_logic_vector(47 downto 0);
+    variable rq_p   : boolean := false;    -- issue during the next sample's computation
+    variable lt_p   : boolean := false;    -- issue on the next in_valid clock
+    variable rq     : integer_vector(0 to 6);    -- a request in the gap
+    variable rq_l   : integer_vector(0 to 6);    -- the late one (next in_valid)
+    variable rq_d   : integer_vector(0 to 6);    -- the one during the sample
+    variable n_pk, n_wb, n_rq, n_rqc, n_lt, n_ign : natural := 0;
 
     impure function urand(n : positive) return natural is   -- 0 .. n-1
     begin
@@ -120,11 +142,48 @@ begin
       wait until rising_edge(clk);
     end procedure;
 
-    procedure write_word(ad : integer; wd : integer) is
+    function word48(h, w : integer) return std_logic_vector is
     begin
-      cw_en   <= '1';
-      cw_addr <= to_unsigned(ad, cw_addr'length);
-      cw_data <= std_logic_vector(to_signed(wd, 32));
+      return std_logic_vector(to_signed(h, 16)) & std_logic_vector(to_signed(w, 32));
+    end function;
+
+    procedure read_req(variable ln : inout line; variable r : out integer_vector) is
+      variable v : integer;
+    begin
+      for i in 0 to 6 loop
+        read(ln, v);
+        r(i) := v;
+      end loop;
+    end procedure;
+
+    -- drive sw_* for request r on this clock (sw_req = '1'); the expected verdict r(6)
+    procedure drive_req(r : integer_vector) is
+    begin
+      sw_req   <= '1';
+      sw_bank  <= '1' when r(0) = 1 else '0';
+      sw_byp   <= '1' when r(1) = 1 else '0';
+      sw_clear <= '1' when r(2) = 1 else '0';
+      sw_warm  <= to_unsigned(r(3), 16);
+      sw_fade  <= to_unsigned(r(4), 4);
+    end procedure;
+
+    procedure check_take(r : integer_vector; msg : string) is
+    begin
+      -- on the sw_req clock: the engine takes it unless it is busy
+      check_equal(sw_busy, r(6) = 0, msg & ": sw_busy on the request clock");
+      if r(6) = 0 then
+        n_ign := n_ign + 1;
+      end if;
+    end procedure;
+
+    procedure end_req is
+    begin
+      sw_req   <= '0';
+      sw_bank  <= not sw_bank;                  -- only sampled with sw_req
+      sw_byp   <= not sw_byp;
+      sw_clear <= not sw_clear;
+      sw_warm  <= not sw_warm;
+      sw_fade  <= sw_fade + 5;
     end procedure;
   begin
     test_runner_setup(runner, runner_cfg);
@@ -133,50 +192,105 @@ begin
     rst <= '0';
     tick;
 
-    while not endfile(f) loop
-      readline(f, l);
+    loop
+      if have_nl then
+        l := nl;
+        have_nl := false;
+      else
+        exit when endfile(f);
+        readline(f, l);
+      end if;
       read(l, op);
       case op is
         when 0 =>
-          read(l, addr); read(l, word);
-          write_word(addr, word);
+          read(l, addr); read(l, hi); read(l, lo);
+          cw_en   <= '1';
+          cw_addr <= to_unsigned(addr, cw_addr'length);
+          cw_data <= word48(hi, lo);
           tick;
           cw_en <= '0';
 
         when 1 =>
-          read(l, addr); read(l, word);
-          check(not pend, "two pending writes in a row (file error)");
-          pend  := true;
-          p_adr := addr;
-          p_wrd := word;
+          read(l, addr); read(l, hi); read(l, lo);
+          check(not wb_p, "two pending writes in a row (file error)");
+          wb_p := true;
+          wb_a := addr;
+          wb_d := word48(hi, lo);
+
+        when 4 =>
+          read_req(l, rq);
+          if rq(5) = 1 then
+            lt_p := true;                          -- with the next in_valid
+            rq_l := rq;
+          else
+            -- now, in the idle gap, at a random clock
+            for i in 1 to urand(4) loop
+              tick;
+            end loop;
+            drive_req(rq);
+            check_take(rq, "request (gap)");
+            tick;
+            end_req;
+            n_rq := n_rq + 1;
+          end if;
 
         when 2 =>
-          read(l, a); read(l, b); read(l, bk); read(l, bp); read(l, cl); read(l, ya); read(l, yb);
-          lat := (2 * N + 4) * OP_LEN + 1;
+          read(l, a); read(l, b); read(l, ya); read(l, yb);
+          read(l, ebk); read(l, eby); read(l, ech);
+          -- look ahead: op 5 on the next line goes in during this sample's computation
+          if not endfile(f) then
+            readline(f, nl);
+            have_nl := true;
+            if nl'length > 0 and nl.all(nl'low) = '5' then
+              read(nl, op);
+              for i in 0 to 4 loop
+                read(nl, rq_d(i));
+              end loop;
+              rq_d(5) := 0;
+              read(nl, rq_d(6));
+              rq_p    := true;
+              have_nl := false;
+            end if;
+          end if;
+
           check_equal(busy, '0', "busy before a sample");
           in_a     <= to_signed(a, SAMPLE_W);
           in_b     <= to_signed(b, SAMPLE_W);
-          if bk = 1 then bank <= '1'; else bank <= '0'; end if;
-          if bp = 1 then bypass <= '1'; else bypass <= '0'; end if;
-          if cl = 1 then clear <= '1'; else clear <= '0'; end if;
           in_valid <= '1';
-          t_wr := 1 + urand(lat - 2);       -- clock of the pending write (1 .. lat-2)
-          t_pk := 1 + urand(lat - 2);       -- clock of the ignored in_valid
+          if lt_p then
+            drive_req(rq_l);
+            check_take(rq_l, "request (on the in_valid clock of sample "
+                             & integer'image(n_smp) & ")");
+            n_lt := n_lt + 1;
+          end if;
+          t_wr := 2 + urand(LAT - 3);       -- clocks of the pending write, poke, request
+          t_pk := 1 + urand(LAT - 2);
+          t_rq := 2 + urand(LAT - 3);
           tick;
+          if lt_p then
+            end_req;
+            lt_p := false;
+          end if;
           in_valid <= '0';
-          -- scramble bank / bypass / clear at once (they are sampled with in_valid)
-          bank   <= not bank;
-          bypass <= not bypass;
-          clear  <= not clear;
+          in_a     <= not in_a;               -- registered with in_valid
+          in_b     <= in_b + 12345;
           t := 1;
           loop
-            if t = HOLD + 1 then             -- inputs no longer needed
-              in_a <= not in_a;
-              in_b <= in_b + 12345;
+            if t = 2 then                    -- the values registered at in_valid
+              check_equal(cur_bank, ebk = 1, "cur_bank, sample " & integer'image(n_smp));
+              check_equal(cur_byp, eby = 1, "cur_byp, sample " & integer'image(n_smp));
+              check_equal(sw_busy, ech = 1, "sw_busy, sample " & integer'image(n_smp));
             end if;
-            if pend and t = t_wr then
-              write_word(p_adr, p_wrd);
-              n_wb := n_wb + 1;
+            if wb_p and t = t_wr then
+              cw_en   <= '1';
+              cw_addr <= to_unsigned(wb_a, cw_addr'length);
+              cw_data <= wb_d;
+              n_wb    := n_wb + 1;
+            end if;
+            if rq_p and t = t_rq then
+              drive_req(rq_d);
+              check_take(rq_d, "request (during sample " & integer'image(n_smp) & ")");
+              n_rqc := n_rqc + 1;
             end if;
             if G_POKE and t = t_pk and urand(4) = 0 then
               in_valid <= '1';
@@ -185,15 +299,20 @@ begin
             tick;
             cw_en    <= '0';
             in_valid <= '0';
-            if t < lat then
+            if rq_p and t = t_rq then
+              end_req;
+              rq_p := false;
+            end if;
+            if t < LAT then
               check_equal(busy, '1', "busy during the computation, clock " & integer'image(t));
               check_equal(out_valid, '0', "early out_valid, clock " & integer'image(t));
             end if;
-            exit when t = lat;
+            exit when t = LAT;
             t := t + 1;
           end loop;
-          pend := false;
-          check_equal(out_valid, '1', "out_valid " & integer'image(lat) & " clocks after in_valid");
+          wb_p := false;
+          check_equal(out_valid, '1', "out_valid " & integer'image(LAT) & " clocks after in_valid");
+          check_equal(busy, '0', "busy at out_valid");
           if out_a /= to_signed(ya, SAMPLE_W) or out_b /= to_signed(yb, SAMPLE_W) then
             n_err := n_err + 1;
             if n_err <= 10 then
@@ -203,8 +322,6 @@ begin
             end if;
           end if;
           n_smp := n_smp + 1;
-          tick;
-          check_equal(busy, '0', "busy after out_valid");
           for i in 1 to urand(G_GAP + 1) loop
             tick;
           end loop;
@@ -224,7 +341,9 @@ begin
     check_equal(n_ovld, n_smp, "out_valid pulses = samples");
     check_equal(n_err, 0, "samples that differ from the model");
     info(integer'image(n_smp) & " samples, " & integer'image(n_wb) & " writes while busy, " &
-         integer'image(n_pk) & " ignored in_valid pulses");
+         integer'image(n_rq) & " requests in a gap, " & integer'image(n_rqc) &
+         " during a sample, " & integer'image(n_lt) & " on an in_valid clock (" &
+         integer'image(n_ign) & " ignored), " & integer'image(n_pk) & " ignored in_valid pulses");
     done <= true;
     test_runner_cleanup(runner);
   end process;

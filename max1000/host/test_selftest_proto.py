@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the MAX1000 UART ports (status v4, helpers).
+"""Tests of the host protocol of the board core's UART ports (status v5, helpers).
 
     uv run pytest max1000/host/test_selftest_proto.py
 
@@ -16,7 +16,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parents[1]))
 
 import selftest_proto as pr  # noqa: E402
-from model import eq_iir  # noqa: E402
+from model import eq_iir, eq_iir_m10  # noqa: E402
 from model import testgen_model as tm  # noqa: E402
 from model import testgen_tables as tt  # noqa: E402
 
@@ -49,9 +49,9 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN_STATUS == 62 and pr.ST_VERSION == 4
-    st = _packet(pr.T_STATUS, 3, bytes(62))
-    bad = bytearray(_packet(pr.T_STATUS, 4, bytes(62)))
+    assert pr.LEN_STATUS == 63 and pr.ST_VERSION == 5
+    st = _packet(pr.T_STATUS, 3, bytes(63))
+    bad = bytearray(_packet(pr.T_STATUS, 4, bytes(63)))
     bad[20] ^= 1
     v1 = bytearray(42)
     v1[0], v1[37] = 0b11, 1                         # locked; format version 1
@@ -61,21 +61,26 @@ def test_parser_resync_and_crc():
     v3 = bytearray(57)
     v3[0], v3[37] = 0b1, 3                           # rx locked; format version 3
     old3 = _packet(pr.T_STATUS, 8, bytes(v3))
-    stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + old3 + st
+    v4 = bytearray(62)
+    v4[37], v4[61] = 4, 9                            # format version 4: the MAX1000's EQ
+    old4 = _packet(pr.T_STATUS, 9, bytes(v4))
+    stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + old3 + old4 + st
     p = pr.Parser()
     out = []
     for i in range(0, len(stream), 37):              # arbitrary chunking
         out += p.feed(stream[i:i + 37])
-    assert [x.seq for x in out] == [3, 5, 8, 3]
+    assert [x.seq for x in out] == [3, 5, 8, 9, 3]
     assert p.crc_errors == 1
     assert p.skipped >= len(aud) + len(odd)
     assert out[0].version == 0 and out[1].version == 1     # the caller reports v1
     assert out[1].rx_locked and out[1].track_locked and out[1].input_sel == 0
     assert out[2].version == 3 and out[2].eq_crc == 0 and out[2].eq_commits == 0
+    assert out[3].version == 4 and out[3].eq_commits == 9
+    assert (out[3].eq_kind, out[3].eq_stage_log2, out[3].eq_change) == (pr.EQ_KIND_M10, 4, False)
 
 
 def test_status_fields():
-    p = bytearray(62)
+    p = bytearray(63)
     p[0] = 0b0001_1011            # rx locked, tracker locked, source on, requested
     p[1] = (5 << 4) | 5
     p[2:6] = (2048 << 16).to_bytes(4, "little")
@@ -84,7 +89,7 @@ def test_status_fields():
     p[25:27] = (43).to_bytes(2, "little")
     p[27:29] = (65).to_bytes(2, "little")
     p[14], p[15] = 17, 250         # frames from port 1 / port 2
-    p[37] = 4
+    p[37] = 5
     p[38:42] = (98_307_692).to_bytes(4, "little")
     p[42] = 0b0010_0011            # input 3, activity on J6-7 only
     p[43] = 0b0001_0100            # pink, channel A only
@@ -96,7 +101,10 @@ def test_status_fields():
     p[56] = 200
     p[57:61] = (0xCBF43926).to_bytes(4, "little")
     p[61] = 7
+    p[62] = 0b0001_1101            # the Cmod A7's EQ, 32 biquads, a change running
     s = pr.Status.parse(0, bytes(p))
+    assert (s.eq_kind, s.eq_stage_log2, s.eq_change) == (pr.EQ_KIND_A7, 5, True)
+    assert "eq A7/32" in s.line() and "CHANGE" in s.line()
     assert not s.eq_bypass and s.eq_bank == 0 and not s.eq_open
     assert s.eq_crc == 0xCBF43926 and s.eq_commits == 7
     for b0, byp, bank, opn in ((0x20, True, 0, False), (0x40, False, 1, False),
@@ -108,7 +116,7 @@ def test_status_fields():
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert s.frames_p1 == 17 and s.frames_p2 == 250
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
-    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 4
+    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 5
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     assert s.k_a == 43 and s.k_b == 65
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
@@ -126,22 +134,27 @@ def test_eq_upload_frames():
     assert pr.eq_crc([]) == 0
     # each word goes in as its little-endian bytes
     assert pr.eq_crc([0x34333231]) == zlib.crc32(b"1234")
-    a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(63, 4, -5))], eq_iir.gain_word_db(-3))
-    img = eq_iir.bank_image(a, eq_iir.ChannelEq())
-    assert len(img) == pr.EQ_BANK_WORDS
-    assert pr.eq_crc(img) == eq_iir.bank_crc(img)
-    fr = pr.eq_upload(img, clear=True)
-    assert len(fr) == 7 * (pr.EQ_BANK_WORDS + 2)
-    assert fr[:7] == pr.command("A", 1)
-    assert fr[7:14] == pr.command("D", img[0])
-    assert fr[-7:] == pr.command("X", eq_iir.bank_crc(img))
-    assert pr.eq_upload(img)[:7] == pr.command("A", 0)
-    try:
-        pr.eq_upload(img[:-1])
-    except ValueError:
-        pass
-    else:
-        raise AssertionError("a short upload must be refused")
+    for kind, m, sl, nw in ((pr.EQ_KIND_M10, eq_iir_m10, 4, 256),
+                            (pr.EQ_KIND_A7, eq_iir, 5, 1024)):
+        assert pr.eq_model(kind) is m and pr.eq_bank_words(kind, sl) == nw
+        a = m.ChannelEq([m.stage_words(m.peak(63, 4, -5))], m.gain_word_db(-3))
+        img = m.bank_image(a, m.ChannelEq(), sl)
+        assert len(img) == nw
+        assert pr.eq_crc(img) == m.bank_crc(img)
+        fr = pr.eq_upload(img, 1, nw)
+        assert len(fr) == 7 * (nw + 2)
+        assert fr[:7] == pr.command("A", 1)
+        assert fr[7:14] == pr.command("D", img[0])
+        assert fr[-7:] == pr.command("X", m.bank_crc(img))
+        assert pr.eq_upload(img)[:7] == pr.command("A", 0)
+        try:
+            pr.eq_upload(img[:-1], 0, nw)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a short upload must be refused")
+    d = eq_iir.start_data(clear=True, fade=8, warm=3)
+    assert pr.eq_upload([0], d)[:7] == pr.command("A", 1 | 8 << 4 | 3 << 16)
 
 
 def test_helpers_match_model():

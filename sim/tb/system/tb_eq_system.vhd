@@ -1,8 +1,11 @@
 -- End-to-end test of eq_rx_asrc: S/PDIF in -> rx -> ASRC -> EQ -> tx -> S/PDIF out.
 --
--- EQ: during reset the testbench writes G_EQ_W0..4 into stage 0 and G_EQ_GAIN into
--- the gain word of both channels in bank 0 (defaults: identity, unity gain, i.e. the
--- EQ's start contents, so the output equals the ASRC's); bank 0, no bypass, no clear.
+-- EQ (G_EQ_M10: the MAX1000's or the Cmod A7's): without G_EQ_FILE it stays as after
+-- reset, in bypass, so the output equals the ASRC's. With G_EQ_FILE the testbench
+-- loads it through its commands right after reset (long before the first lock; each
+-- command waits for the change flag to drop): 'A' with the file's first number, one
+-- 'D' per word (the count is the second number), 'X' with the CRC, 'Y' with the last
+-- number; every verdict must be ok.
 --
 -- A testbench spdif_tx on its own clock (128 * fs * (1 + ppm), ui_tick = '1') sends
 -- a -1 dBFS sine on each channel (A: 1000 Hz, B: 997 Hz, different phases; the
@@ -65,13 +68,9 @@ entity tb_eq_system is
     -- asrc_track gear schedule (simulation: fast)
     G_KP_LAST   : natural := 10;
     G_DWELL_OFS : natural := 1;
-    -- EQ stage 0 words (b0, b1, b2, -a1, -a2, Q3.29) and gain word (unity 2^20)
-    G_EQ_W0     : integer := 2**29;
-    G_EQ_W1     : integer := 0;
-    G_EQ_W2     : integer := 0;
-    G_EQ_W3     : integer := 0;
-    G_EQ_W4     : integer := 0;
-    G_EQ_GAIN   : integer := 2**20
+    -- EQ: which one, and an upload to load (output_path & G_EQ_FILE; "" = none)
+    G_EQ_M10    : boolean := false;
+    G_EQ_FILE   : string := ""
   );
 end entity;
 
@@ -104,9 +103,10 @@ architecture tb of tb_eq_system is
   signal spdif_o       : std_logic;
   signal out_valid     : std_logic;
   signal out_a, out_b  : sample_t;
-  signal eq_cw_en      : std_logic := '0';
-  signal eq_cw_addr    : unsigned(8 downto 0) := (others => '0');
-  signal eq_cw_data    : std_logic_vector(31 downto 0) := (others => '0');
+  signal eq_start, eq_word, eq_commit, eq_set_byp : std_logic := '0';
+  signal eq_data       : std_logic_vector(31 downto 0) := (others => '0');
+  signal eq_busy, eq_ok, eq_bad : std_logic;
+  signal eq_change     : std_logic;
   signal out_tick      : std_logic;
   signal ui_tick       : std_logic;
   signal rx_locked     : std_logic;
@@ -245,33 +245,59 @@ begin
   -- DUT
   ---------------------------------------------------------------------------
   dut : entity eq.eq_rx_asrc
-    generic map (G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS)
+    generic map (G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_EQ_M10 => G_EQ_M10)
     port map (
       clk => clk, rst => rst, spdif_i => line_in, spdif_o => spdif_o,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => out_tick, ui_tick => ui_tick,
       rx_locked => rx_locked, rate => rate, track_locked => track_locked, muted => muted,
       nonaudio => nonaudio,
-      eq_cw_en => eq_cw_en, eq_cw_addr => eq_cw_addr, eq_cw_data => eq_cw_data);
+      eq_start => eq_start, eq_word => eq_word, eq_commit => eq_commit,
+      eq_set_byp => eq_set_byp, eq_data => eq_data, eq_busy => eq_busy, eq_ok => eq_ok,
+      eq_bad => eq_bad, eq_st_change => eq_change);
 
   ---------------------------------------------------------------------------
-  -- EQ load (during reset): stage 0 and the gain word of both channels, bank 0.
-  -- Address = bank & ch & stage(4) & k(3).
+  -- EQ load (right after reset, before the first lock): the upload in G_EQ_FILE
+  -- (start data, word count, the words, the CRC, the bypass data), each verdict ok.
+  -- Each command waits until the EQ has no change running (the Cmod A7's rejects
+  -- start and bypass while its bank switch runs; the MAX1000's never has one).
   ---------------------------------------------------------------------------
   p_eq : process
-    type words_t is array (0 to 5) of integer;
-    constant W : words_t := (G_EQ_W0, G_EQ_W1, G_EQ_W2, G_EQ_W3, G_EQ_W4, G_EQ_GAIN);
-  begin
-    wait until rising_edge(clk);
-    for ch in 0 to 1 loop
-      for k in 0 to 5 loop
-        eq_cw_en   <= '1';
-        eq_cw_addr <= to_unsigned(ch * 128 + k, 9);
-        eq_cw_data <= std_logic_vector(to_signed(W(k), 32));
+    file f       : text;
+    variable l   : line;
+    variable v   : integer;
+    variable n_w : integer;
+
+    procedure send(signal s : out std_logic; d : integer; msg : string) is
+    begin
+      while eq_busy = '1' or eq_change = '1' loop
         wait until rising_edge(clk);
       end loop;
-    end loop;
-    eq_cw_en <= '0';
+      eq_data <= std_logic_vector(to_signed(d, 32));
+      s <= '1';
+      wait until rising_edge(clk);
+      s <= '0';
+      wait until rising_edge(clk);
+      check_equal(eq_ok, '1', "EQ load: " & msg);
+    end procedure;
+  begin
+    if G_EQ_FILE /= "" then
+      wait until rising_edge(clk) and rst = '0';
+      file_open(f, output_path & G_EQ_FILE, read_mode);
+      readline(f, l); read(l, v);
+      send(eq_start, v, "start");
+      readline(f, l); read(l, n_w);
+      for i in 1 to n_w loop
+        readline(f, l); read(l, v);
+        send(eq_word, v, "word " & integer'image(i));
+      end loop;
+      readline(f, l); read(l, v);
+      send(eq_commit, v, "commit");
+      readline(f, l); read(l, v);
+      send(eq_set_byp, v, "bypass");
+      file_close(f);
+      info("EQ loaded: " & integer'image(n_w) & " words");
+    end if;
     wait;
   end process;
 

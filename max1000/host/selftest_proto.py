@@ -1,7 +1,8 @@
-"""Protocol of the board core's UART ports (rtl/system/eq_board_core.vhd).
+"""Protocol of the board core's UART ports (rtl/system/eq_board_core.vhd), on both boards
+(MAX1000 and Cmod A7).
 
 Two command ports with equal rights: the USB UART (FT2232H, the PC) and the control port
-(MKR J2-3 / J2-4, the XIAO ESP32C6). Both run 8N1 at one baud rate (1 Mbaud) and both
+(MAX1000: MKR J2-3 / J2-4; Cmod A7: DIP 26 / 27; the XIAO ESP32C6). Both run 8N1 at one baud rate (1 Mbaud) and both
 receive the same bytes: one transmitter drives both TX pins.
 
 FPGA -> hosts packets:
@@ -10,10 +11,10 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-    'T' (0x54) status, len 62, format version 4 (see Status.parse); sent every 4096
+    'T' (0x54) status, len 63, format version 5 (see Status.parse); sent every 4096
                outputs (85 ms) and after each 'T' command (then flagged `requested`).
-               Version 1 (len 42), 2 and 3 (len 57) records are parsed too, so the host
-               can report the version mismatch.
+               Version 1 (len 42), 2 and 3 (len 57) and 4 (len 62) records are parsed
+               too, so the host can report the version mismatch.
 
 Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
 version 3 has none: the audio is checked on a recording of the S/PDIF output
@@ -41,15 +42,22 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'E' d = lo | hi << 16 (edges()): sweep edges, Q5.11 log2 of the phase increment,
         28672 <= lo < hi <= 63487 (sweep_q11())
     'K' d <= 3: channels on (bit 0 A, bit 1 B; an off channel sends 0)
-  EQ (rtl/eq/eq_ctl.vhd; eq_upload() builds the frames):
+  EQ (eq_upload() builds the frames). Each board has its own EQ, and the status record
+  says which (eq_kind, eq_stage_log2): the MAX1000's (kind 0, max1000/rtl/eq/,
+  docs/max1000-eq-iir.md, model.eq_iir_m10) and the Cmod A7's (kind 1, rtl/eq/,
+  docs/eq-iir-design.md, model.eq_iir); eq_model() and eq_bank_words() follow it.
     'A' start an upload into the bank not in use; d0 bit 0 = restart the filters (clear)
-        when it goes live
-    'D' d = the next coefficient word; a whole bank is EQ_BANK_WORDS words in address
-        order (model.eq_iir.bank_image); rejected (and the upload closed) without an
-        open upload or beyond the bank
+        when it goes live. Cmod A7: d bits 7..4 = crossfade code (2^code samples), bits
+        31..16 = warm-up (x 16 samples) (model.eq_iir.start_data); 'A' is rejected while
+        a change runs (eq_change)
+    'D' d = the next coefficient word; a whole bank is eq_bank_words() words in address
+        order (bank_image() of the board's model); rejected (and the upload closed)
+        without an open upload or beyond the bank
     'X' d = CRC-32 (zlib) of the words: the upload goes live if it is complete and the
-        CRC matches, otherwise it is rejected and nothing changes
-    'Y' d0 bit 0 = EQ bypass (the output is the input times the gain word; on after reset)
+        CRC matches (Cmod A7: and no change runs), otherwise it is rejected and nothing
+        changes
+    'Y' d0 bit 0 = EQ bypass (the output is the input times the gain word; on after
+        reset). Cmod A7: d bits 7..4 = crossfade code; rejected while a change runs
 """
 
 from __future__ import annotations
@@ -61,12 +69,13 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-LEN_STATUS = 62
+LEN_STATUS = 63
+LEN_STATUS_V4 = 62      # format version 4 (no EQ kind byte)
 LEN_STATUS_V3 = 57      # format versions 2 and 3
 LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
-LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V3, LEN_STATUS_V1)}
-ST_VERSION = 4
-EQ_BANK_WORDS = 256     # words in one EQ coefficient bank (16 stages per channel)
+LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1)}
+ST_VERSION = 5
+EQ_KIND_M10, EQ_KIND_A7 = 0, 1          # status eq_kind: the MAX1000's EQ, the Cmod A7's
 BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
@@ -122,11 +131,30 @@ def eq_crc(words) -> int:
     return zlib.crc32(b"".join((w & 0xFFFFFFFF).to_bytes(4, "little") for w in words))
 
 
-def eq_upload(words, clear: bool = False) -> bytes:
-    """The frames that load a whole EQ bank and commit it: 'A', one 'D' per word, 'X'."""
-    if len(words) != EQ_BANK_WORDS:
-        raise ValueError(f"an upload is {EQ_BANK_WORDS} words, got {len(words)}")
-    return (command("A", int(clear)) + b"".join(command("D", w) for w in words)
+def eq_model(kind: int):
+    """The model module of an EQ kind (status eq_kind)."""
+    if kind == EQ_KIND_A7:
+        from model import eq_iir  # noqa: PLC0415
+        return eq_iir
+    if kind == EQ_KIND_M10:
+        from model import eq_iir_m10  # noqa: PLC0415
+        return eq_iir_m10
+    raise ValueError(f"unknown EQ kind {kind}")
+
+
+def eq_bank_words(kind: int, stage_log2: int) -> int:
+    """Words in one upload: 2 x 8 per stage and channel on the Cmod A7 (two words per
+    48-bit coefficient), 8 on the MAX1000."""
+    return 1 << (stage_log2 + (5 if kind == EQ_KIND_A7 else 4))
+
+
+def eq_upload(words, start: int = 0, n_words: int | None = None) -> bytes:
+    """The frames that load a whole EQ bank and commit it: 'A' with data `start` (bit 0
+    = clear; Cmod A7: model.eq_iir.start_data), one 'D' per word, 'X'. n_words: the
+    bank size the board expects (eq_bank_words), checked if given."""
+    if n_words is not None and len(words) != n_words:
+        raise ValueError(f"an upload is {n_words} words, got {len(words)}")
+    return (command("A", int(start)) + b"".join(command("D", w) for w in words)
             + command("X", eq_crc(words)))
 
 
@@ -175,14 +203,19 @@ class Status:
     eq_open: bool          # an EQ upload is open
     eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
     eq_commits: int        # EQ commits accepted, mod 256
+    eq_stage_log2: int     # log2 of the EQ's biquads per channel (format 5; 4 before)
+    eq_kind: int           # EQ_KIND_M10 (the MAX1000's, also before format 5), EQ_KIND_A7
+    eq_change: bool        # a crossfaded change is pending or running (Cmod A7)
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse a status payload. Older records are parsed with the version 4 layout
-        (missing bytes read as 0): version 1 (42 bytes: bytes 0..41 as in version 4),
-        version 2 (byte 0 b5..4 the stream mode, bytes 14..15 audio drops) and version 3
-        (57 bytes, no EQ fields); `version` tells the caller."""
+        """Parse a status payload. Older records are parsed with the version 5 layout
+        (missing bytes read as 0): version 1 (42 bytes: bytes 0..41 as in version 5),
+        version 2 (byte 0 b5..4 the stream mode, bytes 14..15 audio drops), version 3
+        (57 bytes, no EQ fields) and version 4 (62 bytes: the MAX1000's EQ, no byte 62);
+        `version` tells the caller."""
         f, r = p[0], p[1]
+        e = p[62] if len(p) > 62 else 4            # before version 5: the MAX1000's EQ
         if len(p) < LEN_STATUS:
             p = bytes(p) + bytes(LEN_STATUS - len(p))
         return cls(
@@ -214,6 +247,7 @@ class Status:
             eq_bypass=bool(f & 0x20), eq_bank=(f >> 6) & 1, eq_open=bool(f & 0x80),
             eq_crc=struct.unpack_from("<I", p, 57)[0],
             eq_commits=p[61],
+            eq_stage_log2=e & 7, eq_kind=(e >> 3) & 1, eq_change=bool(e & 0x10),
         )
 
     @property
@@ -257,9 +291,10 @@ class Status:
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "
                 f"drop {self.status_drops} ovf {self.fifo_ovf} "
                 f"cmd {self.cmd_ok}/{self.cmd_bad} frames {self.frames_p1}/{self.frames_p2} "
-                f"out {self.out_count} eq {'BYPASS' if self.eq_bypass else 'on'} "
+                f"out {self.out_count} eq {'A7' if self.eq_kind else 'M10'}/"
+                f"{1 << self.eq_stage_log2} {'BYPASS' if self.eq_bypass else 'on'} "
                 f"bank {self.eq_bank} crc {self.eq_crc:08x} commits {self.eq_commits}"
-                + (" open" if self.eq_open else "")
+                + (" open" if self.eq_open else "") + (" CHANGE" if self.eq_change else "")
                 + (" (requested)" if self.requested else ""))
 
 

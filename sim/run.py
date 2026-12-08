@@ -7,7 +7,8 @@ Usage (from the repo root):
     EQ_PARTS=spdif uv run python sim/run.py       # compile only rtl/spdif + common
     uv run python sim/run.py -o sim/vunit_out/x   # separate output dir (parallel runs)
 
-All portable RTL lives in rtl/ (library `eq`), testbenches in sim/tb/.
+All portable RTL lives in rtl/ (library `eq`), testbenches in sim/tb/; the MAX1000's
+IIR EQ (max1000/rtl/eq/) is compiled into the same library.
 """
 
 import glob
@@ -43,18 +44,21 @@ from vunit import VUnit  # noqa: E402
 vu = VUnit.from_argv(compile_builtins=False)
 vu.add_vhdl_builtins()
 
-# Design parts = subfolders of rtl/ and sim/tb/. EQ_PARTS="spdif,track" compiles only
-# those (plus `common`), so a half-finished part elsewhere can't break the build.
-# rtl/system (eq_rx_asrc and the board core) uses every other part: its RTL (not the
+# Design parts = subfolders of rtl/ and sim/tb/, plus the board-specific RTL parts in
+# BOARD_RTL. EQ_PARTS="spdif,track" compiles only those (plus `common`), so a
+# half-finished part elsewhere can't break the build. rtl/system (eq_rx_asrc and the
+# board core) uses every other part, both boards' EQs included: its RTL (not the
 # testbenches) comes along whenever `system` is selected.
-RTL_DEPS = {"system": ("spdif", "asrc", "track", "eq", "testgen")}
+BOARD_RTL = {"eq_m10": ROOT / "max1000" / "rtl" / "eq"}     # the MAX1000's IIR EQ
+RTL_DEPS = {"system": ("spdif", "asrc", "track", "eq", "eq_m10", "testgen")}
 parts_env = os.environ.get("EQ_PARTS", "").strip()
 if parts_env:
     parts = {"common", *(p.strip() for p in parts_env.split(",") if p.strip())}
     rtl_parts = parts | {d for p in parts for d in RTL_DEPS.get(p, ())}
-    dirs = [ROOT / "rtl" / p for p in sorted(rtl_parts)] + [ROOT / "sim" / "tb" / p for p in sorted(parts)]
+    dirs = ([BOARD_RTL.get(p, ROOT / "rtl" / p) for p in sorted(rtl_parts)]
+            + [ROOT / "sim" / "tb" / p for p in sorted(parts)])
 else:
-    dirs = [ROOT / "rtl", ROOT / "sim" / "tb"]
+    dirs = [ROOT / "rtl", *BOARD_RTL.values(), ROOT / "sim" / "tb"]
 
 lib = vu.add_library("eq")
 for d in dirs:

@@ -1,75 +1,65 @@
--- Stereo IIR EQ: a cascade of 2^G_STAGE_LOG2 biquads per channel, Direct Form I with
--- first-order error feedback, computed by one sequential multiply-accumulate engine.
+-- Stereo IIR EQ for the Cmod A7 (the MAX1000 has max1000/rtl/eq/eq_iir_m10.vhd): two
+-- coefficient banks of 2^G_STAGE_LOG2 biquads per channel, Direct Form I with
+-- first-order error feedback, click-free changes by crossfading between the banks.
 -- Spec: docs/eq-iir-design.md; bit-exact model: model/eq_iir.py (the model wins).
 --
 -- Formats (integers; a sample is 24-bit, full scale +/-2^23):
---   coefficient word  32-bit Q3.29, stage words k = 0..4: b0, b1, b2, -a1, -a2
---   gain word         word 5 of stage 0 of each channel: output = node * gain / 2^29
---                     (unity = 2^20)
---   node              35-bit, sample * 2^9 (+12 dB headroom), stored with the 12-bit
---                     remainder e of the result that made it (47-bit RAM word)
---   term              (coef * node) >> 17;  accumulator 52 bits
---   result            acc >> 12 saturated to 35 bits (a node) or 24 bits (an output);
---                     e = acc mod 2^12
+--   coefficient  48-bit Q4.44; stage words k = 0..4: b0, b1, b2, -a1, -a2; the gain word
+--                is word 5 of stage 0 of each channel (unity 2^44)
+--   node         48-bit, sample * 2^20 (+24 dB headroom), stored with the 44-bit
+--                remainder e of the sum that made it (92-bit node RAM word)
+--   stage        acc = e(node s+1, n-1) + five exact 48 x 48 products (98-bit
+--                accumulator); node s+1 <- acc >> 44 saturated to 48 bits,
+--                e <- acc mod 2^44
+--   output       acc = 2^63 + v_cur * w_cur + v_nxt * w_nxt; out <- acc >> 64 saturated
+--                to 24 bits; weights w = (gain * f) >> 16, f = 2^16 - g (cur), g (nxt)
 --
--- Work per input sample (in_valid), as a sequence of "ops" of OP_LEN = 11 clocks each:
---   IN A, IN B          node 0 <- sample << 9 (accumulator loaded with sample << 21)
---   ST A 0..N-1         stage s: acc = e(node s+1, n-1) + sum of 5 terms, in the order
---   ST B 0..N-1           -a1 * node s+1 [n-1], -a2 * node s+1 [n-2],
---                         b0 * node s [n], b1 * node s [n-1], b2 * node s [n-2];
---                       node s+1 [n] <- result, with its remainder
---   OUT A, OUT B        acc = 2^11 + gain * last node [n]; out_x <- result (24 bits)
--- With bypass = '1' OUT reads node 0, so the output is the input times the gain word
--- (exactly the input at unity gain). The stages run anyway, so their history stays in
--- step and bypass can be switched off without a transient. N = 2^G_STAGE_LOG2.
--- A sample takes (2N + 4) * 11 + 1 clocks from in_valid to out_valid (397 for N = 16).
+-- Both banks always run, each with its own history (node 0, the input, is shared): four
+-- streams (bank 0 ch A, bank 0 ch B, bank 1 ch A, bank 1 ch B). The output is the active
+-- side, or during a change a crossfade from the active side (cur) to the next one; a
+-- side is a bank and a tap (node N, or node 0 = bypass) times that bank's gain word.
 --
--- Clearing: a sample with clear = '1' (or the first one after rst) computes the stages
--- as if their history were zero: the terms of age 1 and 2 and the remainder are left
--- out of the accumulator (in the next sample the terms of age 2). Use it with a bank
--- switch that changes the filters a lot: a low-frequency resonator turns history that
--- belongs to another filter into an oscillation up to ~1/sin(w0) times larger.
+-- Changes (sw_req, one-clock strobe with sw_*, ignored while sw_busy): taken at the next
+-- in_valid at which no change is running (a change never starts in the sample in which
+-- the previous one ends), never on the clock of sw_req itself.
+--   sw_bank = '1'  switch to the other bank, same tap; its filters restart in the first
+--                  sample: sw_clear = '1' cleared (history terms and remainder count as
+--                  0: age 1 and 2 in that sample, age 2 in the next), '0' from the active
+--                  bank's history (the same terms are read from the active bank)
+--   sw_bank = '0'  same bank, tap = sw_byp (bypass change)
+--   then sw_warm * 16 samples with the output all cur, then g rises by 2^(16 - sw_fade)
+--   per sample (the output reaches the next side in 2^sw_fade samples); in the sample
+--   after g reached 2^16 the next side becomes cur (cur_bank, cur_byp) and sw_busy
+--   drops. After configuration and rst: bank 0, tap G_BYPASS_RST, no change, and the
+--   first sample clears both banks.
 --
--- Op timeline (clock c of the op; registers update at the end of the clock):
---   c = 0..4   term c: coefficient and node RAM read addresses (registered in the RAM)
---   c + 1      RAM data -> RAM output registers = multiplier operands (opc, opn; the
---              remainder of term 0 -> e_q)
---   c + 2      four 18 x 18 partial products -> pp_* (multiplier output registers)
---   c + 3      (coef * node) >> 17 from the partial products -> prd
---   c = 2      acc <- start value (IN: sample << 21; ST: e_q; OUT: 2^11)
---   c + 4      acc <- acc + prd (ST: c = 4..8 except cleared terms; OUT: c = 4 only)
---   c = 9      y <- saturated acc >> 12
---   c = 10     IN / ST: node RAM <- (acc mod 2^12, y) (acc holds from c = 9 to the next
---              op's c = 2); OUT: out_a or out_b <- y
--- An op's RAM write (c = 10) comes before the next op's first read (its c = 0).
+-- Work per sample: the clock of in_valid is clock 0.
+--   t = 1, 2        IN: node 0 of ch A, B <- sample << 20 (input registered at in_valid)
+--   t = 1 .. 4      W: gain words of (cur, A), (nxt, A), (cur, B), (nxt, B) read; the
+--                   weight multiplier makes w_r(0..3) by t = 9
+--   t = T_ST ..     ST: for each stage s, for each stream q, five terms on five clocks,
+--     + 20N - 1       one term per clock: -a1 * node s+1 [n-1] (with its remainder),
+--                   -a2 * node s+1 [n-2], b1 * node s [n-1], b2 * node s [n-2],
+--                   b0 * node s [n] (the previous stage's result, 20 clocks later)
+--   t = T_OUT .. +3 OUT: per channel v_cur * w_cur, v_nxt * w_nxt
+--   t = T_END       out_valid (LAT = 20N + 27 clocks after in_valid; 667 for N = 32)
+-- Term pipeline (issue at t): RAM address at t, RAM output register t + 1, operands
+-- t + 2, multiplier t + 3 .. t + 6, accumulator t + 7. After an op's last term: result
+-- and remainder registered at t + 8, node written (or output registered) at t + 9. A
+-- stream's next op reads that node at its last term, 20 clocks after the previous last
+-- term, so the write is always there 10 clocks early.
 --
--- The product is split so that each part fits one 18 x 18 multiplier and its output
--- register (a 32 x 35 product with its adder tree does not fit one 10.2 ns clock):
--- coef = ch * 2^17 + cl, node = nh * 2^17 + nl with cl, nl unsigned 17 bits; then
--- (coef * node) >> 17 = ch*nh * 2^17 + ch*nl + cl*nh + (cl*nl >> 17), exactly. As
--- cl*nl < 2^34, the first and last parts are a concatenation (no adder).
+-- Memories:
+--   coefficient RAM 2^(G + 5) x 48, address bank & ch & stage & k, written through cw_*
+--     (eq_ctl writes only the bank no output uses); after configuration every stage is
+--     identity (b0 = 1) and every gain unity, in both banks.
+--   node RAM 2^(G + 5) x 92, address bank & ch & node & slot; slot = (sample count - age)
+--     mod 4 (each node keeps its last four values); node 0 lives at bank 0 for both.
+--     Zero after configuration.
 --
--- Memories (inferred M9K):
---   coefficient RAM 2^(G_STAGE_LOG2 + 5) x 32, address bank & ch & stage & k; written
---     through cw_*; after configuration every stage is identity (b0 = 1) and every
---     gain unity, in both banks (init function, needs Quartus "SINGLE IMAGE WITH ERAM").
---   node RAM 2^(G_STAGE_LOG2 + 4) x 47, address ch & node & slot; slot = (sample count
---     - age) mod 4 (a ring of the last four values of each node). Zero after
---     configuration.
--- rst clears the control, the sample counter and out_a / out_b, and makes the next
--- sample a clearing one (the ring slots no longer line up); both RAMs keep their
--- contents.
---
--- Interface:
---   * in_valid starts a sample while the engine is idle (busy = '0'); in_valid while
---     busy is ignored. in_a / in_b must hold for 14 clocks after the in_valid clock
---     (in_a is read 3 clocks after it, in_b OP_LEN + 3). bank, bypass and clear are
---     sampled with in_valid.
---   * out_a changes OP_LEN clocks before out_b; both are final when out_valid pulses
---     (one clock) and hold until the next sample's OUT ops.
---   * cw_en writes cw_data to coefficient address cw_addr (bank & ch & stage & k), at
---     any time. A write to the bank in use while a sample is computed takes effect at
---     an undefined point of that sample: write the other bank, then switch `bank`.
+-- Interface: in_valid starts a sample while busy = '0' (ignored while busy); in_a and
+-- in_b are registered with it. out_a / out_b are final at out_valid and hold until the
+-- next sample's OUT; rst sets them to 0.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -78,7 +68,8 @@ use work.eq_pkg.all;
 
 entity eq_iir is
   generic (
-    G_STAGE_LOG2 : positive := 4          -- 2^G stages per channel
+    G_STAGE_LOG2 : positive  := 5;        -- 2^G stages per channel
+    G_BYPASS_RST : std_logic := '1'       -- tap of the active side after configuration, rst
   );
   port (
     clk       : in  std_logic;
@@ -86,12 +77,21 @@ entity eq_iir is
     in_valid  : in  std_logic;
     in_a      : in  sample_t;
     in_b      : in  sample_t;
-    bank      : in  std_logic;            -- coefficient bank used (sampled at in_valid)
-    bypass    : in  std_logic;            -- output = input * gain (sampled at in_valid)
-    clear     : in  std_logic;            -- restart the filters (sampled at in_valid)
+    -- change request (eq_ctl)
+    sw_req    : in  std_logic;            -- strobe, ignored while sw_busy
+    sw_bank   : in  std_logic;            -- '1' to the other bank, '0' same bank (bypass)
+    sw_byp    : in  std_logic;            -- the next tap for sw_bank = '0'
+    sw_clear  : in  std_logic;            -- sw_bank = '1': restart cleared, else handoff
+    sw_warm   : in  unsigned(15 downto 0);    -- warm-up, x 16 samples
+    sw_fade   : in  unsigned(3 downto 0);     -- crossfade over 2^sw_fade samples
+    sw_busy   : out std_logic;            -- a request is pending or a change running
+    cur_bank  : out std_logic;            -- the active side
+    cur_byp   : out std_logic;
+    -- coefficient writes
     cw_en     : in  std_logic;
     cw_addr   : in  unsigned(G_STAGE_LOG2 + 4 downto 0);
-    cw_data   : in  std_logic_vector(31 downto 0);
+    cw_data   : in  std_logic_vector(47 downto 0);
+    -- output
     busy      : out std_logic;
     out_valid : out std_logic;
     out_a     : out sample_t;
@@ -100,20 +100,26 @@ entity eq_iir is
 end entity;
 
 architecture rtl of eq_iir is
-  constant NST     : natural := 2**G_STAGE_LOG2;
-  constant CW      : natural := 32;               -- coefficient width
-  constant SW      : natural := 35;               -- node width
-  constant SS      : natural := 9;                -- node fraction bits below the sample LSB
-  constant EW      : natural := 12;               -- remainder width (= result shift)
-  constant DROP    : natural := 17;               -- product LSBs dropped
-  constant PW      : natural := CW + SW - DROP;   -- 50: product width after the drop
-  constant AW      : natural := 52;               -- accumulator width
-  constant OP_LEN  : natural := 11;
-  constant CA_W    : natural := G_STAGE_LOG2 + 5; -- coefficient address width
-  constant NA_W    : natural := G_STAGE_LOG2 + 4; -- node address width
-  constant K_GAIN  : natural := 5;
+  constant SL     : natural := G_STAGE_LOG2;
+  constant NST    : natural := 2**SL;
+  constant CW     : natural := 48;              -- coefficient width
+  constant CF     : natural := 44;              -- coefficient fraction bits
+  constant VW     : natural := 48;              -- node width
+  constant VF     : natural := 20;              -- node fraction bits below the sample LSB
+  constant EW     : natural := CF;              -- remainder width
+  constant PW     : natural := CW + VW;         -- 96
+  constant AW     : natural := 98;              -- accumulator
+  constant OSH    : natural := CF + VF;         -- 64: output shift
+  constant FADE_F : natural := 16;
+  constant CA_W   : natural := SL + 5;          -- bank, ch, stage, k (3)
+  constant NA_W   : natural := SL + 5;          -- bank, ch, node (SL + 1), slot (2)
+  constant K_GAIN : natural := 5;
+  constant T_ST   : natural := 5;
+  constant T_OUT  : natural := T_ST + 20 * NST + 9;
+  constant T_END  : natural := T_OUT + 13;
+  constant FULL   : unsigned(FADE_F downto 0) := (FADE_F => '1', others => '0');
 
-  -- coefficient RAM ----------------------------------------------------------------
+  -- coefficient RAM -----------------------------------------------------------------
   type cmem_t is array (0 to 2**CA_W - 1) of std_logic_vector(CW - 1 downto 0);
 
   function init_coef return cmem_t is
@@ -121,9 +127,9 @@ architecture rtl of eq_iir is
   begin
     for i in m'range loop
       if i mod 8 = 0 then                                   -- b0 of every stage = 1.0
-        m(i) := std_logic_vector(to_signed(2**29, CW));
+        m(i) := (CF => '1', others => '0');
       elsif i mod 8 = K_GAIN and (i / 8) mod NST = 0 then   -- gain words = unity
-        m(i) := std_logic_vector(to_signed(2**20, CW));
+        m(i) := (CF => '1', others => '0');
       end if;
     end loop;
     return m;
@@ -131,108 +137,234 @@ architecture rtl of eq_iir is
 
   signal cmem : cmem_t := init_coef;
   signal c_ra : natural range 0 to 2**CA_W - 1;
-  signal c_q  : std_logic_vector(CW - 1 downto 0);
+  signal c_q  : std_logic_vector(CW - 1 downto 0) := (others => '0');
   signal c_q2 : std_logic_vector(CW - 1 downto 0) := (others => '0');
 
   -- node RAM ----------------------------------------------------------------------
-  type nmem_t is array (0 to 2**NA_W - 1) of std_logic_vector(EW + SW - 1 downto 0);
+  type nmem_t is array (0 to 2**NA_W - 1) of std_logic_vector(EW + VW - 1 downto 0);
   signal nmem : nmem_t := (others => (others => '0'));
   signal n_ra : natural range 0 to 2**NA_W - 1;
   signal n_wa : natural range 0 to 2**NA_W - 1;
   signal n_we : std_logic;
-  signal n_q  : std_logic_vector(EW + SW - 1 downto 0);
-  signal n_q2 : std_logic_vector(EW + SW - 1 downto 0) := (others => '0');
+  signal n_wd : std_logic_vector(EW + VW - 1 downto 0);
+  signal n_q  : std_logic_vector(EW + VW - 1 downto 0) := (others => '0');
+  signal n_q2 : std_logic_vector(EW + VW - 1 downto 0) := (others => '0');
 
-  -- control -----------------------------------------------------------------------
-  type ph_t is (P_IDLE, P_IN, P_ST, P_OUT);
-  signal ph     : ph_t := P_IDLE;
-  signal ch     : std_logic := '0';
-  signal stg    : unsigned(G_STAGE_LOG2 - 1 downto 0) := (others => '0');
-  signal cyc    : natural range 0 to OP_LEN - 1 := 0;
-  signal slot   : unsigned(1 downto 0) := (others => '0');   -- sample count mod 4
-  signal bank_s : std_logic := '0';
-  signal byp_s  : std_logic := '0';
-  signal clr_pd : std_logic := '1';     -- clear the next sample (after config, rst)
-  signal z1     : std_logic := '0';     -- this sample: terms of age 1 + remainder = 0
-  signal z2     : std_logic := '0';     -- this sample: terms of age 2 = 0
+  -- sample control ------------------------------------------------------------------
+  signal run    : std_logic := '0';
+  signal t      : natural range 0 to T_END := 0;
+  signal kk     : natural range 0 to 4 := 0;        -- ST: term
+  signal qq     : unsigned(1 downto 0) := "00";     -- ST: stream (bank & ch)
+  signal ss     : unsigned(SL - 1 downto 0) := (others => '0');   -- ST: stage
+  signal slot   : unsigned(1 downto 0) := "00";     -- sample count mod 4
+  signal ina_r  : sample_t := (others => '0');
+  signal inb_r  : sample_t := (others => '0');
   signal ovld   : std_logic := '0';
 
-  -- datapath ----------------------------------------------------------------------
-  signal opc  : signed(CW - 1 downto 0);                     -- multiplier operands
-  signal opn  : signed(SW - 1 downto 0);
-  signal e_q  : unsigned(EW - 1 downto 0);                    -- e read with term 0
-  signal pp_hh : signed(32 downto 0) := (others => '0');      -- ch * nh (15 x 18)
-  signal pp_hl : signed(32 downto 0) := (others => '0');      -- ch * nl (15 x 18)
-  signal pp_lh : signed(35 downto 0) := (others => '0');      -- cl * nh (18 x 18)
-  signal pp_ll : signed(35 downto 0) := (others => '0');      -- cl * nl (18 x 18)
-  signal prd  : signed(PW - 1 downto 0) := (others => '0');
-  signal acc  : signed(AW - 1 downto 0) := (others => '0');
-  signal y    : signed(SW - 1 downto 0) := (others => '0');
-  signal oa   : sample_t := (others => '0');
-  signal ob   : sample_t := (others => '0');
+  -- changes ---------------------------------------------------------------------------
+  signal pend    : std_logic := '0';
+  signal p_bank  : std_logic := '0';
+  signal p_byp   : std_logic := '0';
+  signal p_clear : std_logic := '0';
+  signal p_warm  : unsigned(15 downto 0) := (others => '0');
+  signal p_fade  : unsigned(3 downto 0) := (others => '0');
+  signal trans   : std_logic := '0';
+  signal cur_b   : std_logic := '0';
+  signal cur_y   : std_logic := G_BYPASS_RST;
+  signal nxt_b   : std_logic := '0';
+  signal nxt_y   : std_logic := G_BYPASS_RST;
+  signal warm    : unsigned(19 downto 0) := (others => '0');
+  signal step    : unsigned(FADE_F downto 0) := FULL;
+  signal g       : unsigned(FADE_F downto 0) := (others => '0');
+  signal clr_pd  : std_logic := '1';
+  signal zc_p    : std_logic_vector(1 downto 0) := "00";     -- per bank: cleared before
+  signal xc_p    : std_logic_vector(1 downto 0) := "00";     -- handed off last sample
+  signal z1, z2  : std_logic_vector(1 downto 0) := "00";     -- this sample: age 1 / 2 = 0
+  signal x1, x2  : std_logic_vector(1 downto 0) := "00";     -- age 1 / 2 from other bank
 
-  signal is_st  : boolean;
-  signal is_out : boolean;
-  signal acc_ld : signed(AW - 1 downto 0);
+  -- weights -----------------------------------------------------------------------
+  type w_arr_t is array (0 to 3) of signed(CW - 1 downto 0);
+  signal w_r   : w_arr_t := (others => (others => '0'));     -- (cur A, nxt A, cur B, nxt B)
+  signal wg    : signed(CW - 1 downto 0) := (others => '0');
+  signal wf    : signed(FADE_F + 1 downto 0) := (others => '0');
+  signal wm1   : signed(CW + FADE_F + 1 downto 0) := (others => '0');
+  signal wm2   : signed(CW + FADE_F + 1 downto 0) := (others => '0');
+
+  -- term pipeline -----------------------------------------------------------------
+  type tctl_t is record
+    vld   : std_logic;                    -- a MAC term
+    first : std_logic;                    -- the op's first term (start value)
+    last  : std_logic;                    -- the op's last term (result)
+    use_p : std_logic;                    -- accumulate the product
+    use_e : std_logic;                    -- start from the remainder read with this term
+    isout : std_logic;                    -- an output op (else a stage)
+    wsel  : unsigned(1 downto 0);         -- output op: weight (ch & side)
+    dst   : unsigned(NA_W - 1 downto 0);  -- stage op: node write address
+  end record;
+  constant TCTL_0 : tctl_t := ('0', '0', '0', '0', '0', '0', "00", (others => '0'));
+  type tctl_arr_t is array (0 to 8) of tctl_t;
+  signal cd    : tctl_arr_t := (others => TCTL_0);   -- cd(i): term issued i + 1 clocks ago
+  signal iss   : tctl_t;
+
+  type e_arr_t is array (0 to 4) of std_logic_vector(EW - 1 downto 0);
+  signal e_d   : e_arr_t := (others => (others => '0'));
+  signal opc   : signed(CW - 1 downto 0) := (others => '0');
+  signal opn   : signed(VW - 1 downto 0) := (others => '0');
+  signal p1, p2, p3, p4 : signed(PW - 1 downto 0) := (others => '0');
+  signal acc   : signed(AW - 1 downto 0) := (others => '0');
+  signal y_r   : signed(VW - 1 downto 0) := (others => '0');
+  signal e_r   : std_logic_vector(EW - 1 downto 0) := (others => '0');
+  signal oa    : sample_t := (others => '0');
+  signal ob    : sample_t := (others => '0');
+
+  function bi(b : std_logic) return natural is            -- a bank bit as an index
+  begin
+    if b = '1' then return 1; else return 0; end if;
+  end function;
+
+  -- r saturated to w bits (r: any width > w, descending range)
+  function sat(r : signed; w : positive) return signed is
+    variable v   : signed(r'length - 1 downto 0) := r;
+    variable o   : signed(w - 1 downto 0);
+    variable ovf : boolean := false;
+  begin
+    for i in v'high - 1 downto w - 1 loop
+      if v(i) /= v(v'high) then
+        ovf := true;
+      end if;
+    end loop;
+    if ovf then
+      o := (others => not v(v'high));
+      o(w - 1) := v(v'high);
+    else
+      o := v(w - 1 downto 0);
+    end if;
+    return o;
+  end function;
 begin
-  is_st  <= ph = P_ST;
-  is_out <= ph = P_OUT;
-
   ---------------------------------------------------------------------------------
-  -- Read addresses (term cyc) and node write address
+  -- Term issue: read addresses and the control of the term issued this clock
   ---------------------------------------------------------------------------------
-  p_addr : process (all)
-    variable k    : unsigned(2 downto 0);
-    variable st_f : unsigned(G_STAGE_LOG2 - 1 downto 0);
-    variable nd   : unsigned(G_STAGE_LOG2 downto 0);
+  p_issue : process (all)
+    variable ci   : unsigned(2 downto 0);           -- coefficient index
+    variable nd   : unsigned(SL downto 0);          -- node
     variable age  : unsigned(1 downto 0);
+    variable b    : std_logic;                      -- the stream's bank
+    variable rb   : std_logic;                      -- the bank read
+    variable chn  : std_logic;
+    variable side : std_logic;
     variable ca   : unsigned(CA_W - 1 downto 0);
     variable na   : unsigned(NA_W - 1 downto 0);
+    variable c    : tctl_t;
+    variable wi   : natural range 0 to 3;
   begin
-    -- term order: -a1, -a2 (node s+1), b0, b1, b2 (node s)
-    case cyc is
-      when 0      => k := "011"; age := "01";
-      when 1      => k := "100"; age := "10";
-      when 2      => k := "000"; age := "00";
-      when 3      => k := "001"; age := "01";
-      when others => k := "010"; age := "10";
-    end case;
-    if cyc < 2 then
-      nd := resize(stg, G_STAGE_LOG2 + 1) + 1;
-    else
-      nd := resize(stg, G_STAGE_LOG2 + 1);
-    end if;
-    st_f := stg;
-    if is_out then                    -- gain word; last node (node 0 in bypass)
-      k    := to_unsigned(K_GAIN, 3);
-      st_f := (others => '0');
-      age  := "00";
-      if byp_s = '1' then
-        nd := (others => '0');
+    c    := TCTL_0;
+    ca   := (others => '0');
+    na   := (others => '0');
+    ci   := "000";
+    nd   := (others => '0');
+    age  := "00";
+    b    := '0';
+    rb   := '0';
+    chn  := '0';
+    side := '0';
+    wi   := 0;
+    if run = '1' and t >= 1 and t <= 4 then          -- W: the gain words
+      wi   := t - 1;
+      chn  := to_unsigned(wi, 2)(1);
+      side := to_unsigned(wi, 2)(0);
+      if side = '0' then b := cur_b; else b := nxt_b; end if;
+      ca := b & chn & to_unsigned(0, SL) & to_unsigned(K_GAIN, 3);
+    elsif run = '1' and t >= T_ST and t < T_ST + 20 * NST then   -- ST
+      b   := qq(1);
+      chn := qq(0);
+      case kk is
+        when 0      => ci := "011"; age := "01";
+        when 1      => ci := "100"; age := "10";
+        when 2      => ci := "001"; age := "01";
+        when 3      => ci := "010"; age := "10";
+        when others => ci := "000"; age := "00";
+      end case;
+      if kk <= 1 then
+        nd := resize(ss, SL + 1) + 1;
       else
-        nd := to_unsigned(NST, G_STAGE_LOG2 + 1);
+        nd := resize(ss, SL + 1);
       end if;
+      rb := b;
+      if age = "01" then
+        rb := b xor x1(bi(b));
+      elsif age = "10" then
+        rb := b xor x2(bi(b));
+      end if;
+      if nd = 0 then
+        rb := '0';                                   -- node 0 is shared
+      end if;
+      ca := b & chn & ss & ci;
+      na := rb & chn & nd & (slot - age);
+      c.vld   := '1';
+      if kk = 0 then
+        c.first := '1';
+        c.use_e := not z1(bi(b));
+      end if;
+      if kk = 4 then
+        c.last := '1';
+      end if;
+      c.use_p := '1';
+      if (age = "01" and z1(bi(b)) = '1') or (age = "10" and z2(bi(b)) = '1') then
+        c.use_p := '0';
+      end if;
+      c.dst   := b & chn & (resize(ss, SL + 1) + 1) & slot;
+    elsif run = '1' and t >= T_OUT and t <= T_OUT + 3 then       -- OUT
+      wi   := t - T_OUT;
+      chn  := to_unsigned(wi, 2)(1);
+      side := to_unsigned(wi, 2)(0);
+      if side = '0' then
+        b  := cur_b;
+        rb := cur_y;
+      else
+        b  := nxt_b;
+        rb := nxt_y;
+      end if;
+      if rb = '1' then                               -- bypass: node 0 (shared)
+        na := '0' & chn & to_unsigned(0, SL + 1) & slot;
+      else
+        na := b & chn & to_unsigned(NST, SL + 1) & slot;
+      end if;
+      c.vld   := '1';
+      c.first := not side;
+      c.last  := side;
+      c.use_p := '1';
+      c.isout := '1';
+      c.wsel  := to_unsigned(wi, 2);
     end if;
-    ca   := bank_s & ch & st_f & k;
-    na   := ch & nd & (slot - age);
     c_ra <= to_integer(ca);
     n_ra <= to_integer(na);
-
-    -- write: node 0 (IN) or node s+1 (ST), slot of sample n
-    if ph = P_IN then
-      nd := (others => '0');
-    else
-      nd := resize(stg, G_STAGE_LOG2 + 1) + 1;
-    end if;
-    na   := ch & nd & slot;
-    n_wa <= to_integer(na);
+    iss  <= c;
   end process;
 
-  n_we <= '1' when cyc = 10 and (ph = P_IN or ph = P_ST) else '0';
+  -- node writes: IN at t = 1, 2; stage results 9 clocks after an op's last term
+  p_wr : process (all)
+    variable d : signed(VW - 1 downto 0);
+  begin
+    if run = '1' and (t = 1 or t = 2) then
+      if t = 1 then
+        d := shift_left(resize(ina_r, VW), VF);
+      else
+        d := shift_left(resize(inb_r, VW), VF);
+      end if;
+      n_we <= '1';
+      n_wa <= to_integer(unsigned'('0' & to_unsigned(t - 1, 1) & to_unsigned(0, SL + 1)
+                                    & slot));
+      n_wd <= (EW - 1 downto 0 => '0') & std_logic_vector(d);
+    else
+      n_we <= cd(8).vld and cd(8).last and not cd(8).isout;
+      n_wa <= to_integer(cd(8).dst);
+      n_wd <= e_r & std_logic_vector(y_r);
+    end if;
+  end process;
 
   ---------------------------------------------------------------------------------
-  -- Memories (Quartus simple dual-port templates with the output register, read
-  -- latency 2: c_q2 / n_q2 are the M9K output registers and the multiplier operands)
+  -- Memories: simple dual port, read latency 2 (data register and output register)
   ---------------------------------------------------------------------------------
   p_cmem : process (clk)
   begin
@@ -249,97 +381,97 @@ begin
   begin
     if rising_edge(clk) then
       if n_we = '1' then
-        nmem(n_wa) <= std_logic_vector(acc(EW - 1 downto 0)) & std_logic_vector(y);
+        nmem(n_wa) <= n_wd;
       end if;
       n_q  <= nmem(n_ra);
       n_q2 <= n_q;
     end if;
   end process;
 
-  opc <= signed(c_q2);
-  opn <= signed(n_q2(SW - 1 downto 0));
-  e_q <= unsigned(n_q2(EW + SW - 1 downto SW));
-
-  ---------------------------------------------------------------------------------
-  -- Accumulator start value: IN sample << 21, ST remainder, OUT 2^11
-  ---------------------------------------------------------------------------------
-  p_ld : process (all)
-    variable v : signed(AW - 1 downto 0);
-  begin
-    v := (others => '0');
-    if ph = P_IN then
-      if ch = '0' then
-        v := shift_left(resize(in_a, AW), EW + SS);
-      else
-        v := shift_left(resize(in_b, AW), EW + SS);
-      end if;
-    elsif is_st then
-      if z1 = '0' then
-        v(EW - 1 downto 0) := signed(e_q);
-      end if;
-    else
-      v(EW - 1) := '1';
-    end if;
-    acc_ld <= v;
-  end process;
-
   ---------------------------------------------------------------------------------
   -- Datapath
   ---------------------------------------------------------------------------------
   p_dp : process (clk)
-    variable r   : signed(AW - EW - 1 downto 0);
-    variable ovf : boolean;
-    variable lim : signed(SW - 1 downto 0);
+    variable base : signed(AW - 1 downto 0);
+    variable prd  : signed(AW - 1 downto 0);
+    variable r    : signed(AW - 1 downto 0);
   begin
     if rising_edge(clk) then
-      pp_hh <= opc(CW - 1 downto DROP) * opn(SW - 1 downto DROP);
-      pp_hl <= opc(CW - 1 downto DROP) * signed('0' & opn(DROP - 1 downto 0));
-      pp_lh <= signed('0' & opc(DROP - 1 downto 0)) * opn(SW - 1 downto DROP);
-      pp_ll <= signed('0' & opc(DROP - 1 downto 0)) * signed('0' & opn(DROP - 1 downto 0));
-      prd   <= (pp_hh & pp_ll(33 downto DROP)) + resize(pp_hl, PW) + resize(pp_lh, PW);
+      cd <= iss & cd(0 to 7);
 
-      if cyc = 2 then
-        acc <= acc_ld;
-      elsif (is_st and (cyc = 6                                   -- age 0
-                        or ((cyc = 4 or cyc = 7) and z1 = '0')      -- age 1
-                        or ((cyc = 5 or cyc = 8) and z2 = '0')))    -- age 2
-            or (is_out and cyc = 4) then
-        acc <= acc + prd;
+      -- operands (t + 2): the coefficient, or for an output op its weight
+      if cd(1).isout = '1' then
+        opc <= w_r(to_integer(cd(1).wsel));
+      else
+        opc <= signed(c_q2);
       end if;
+      opn   <= signed(n_q2(VW - 1 downto 0));
+      e_d   <= n_q2(EW + VW - 1 downto VW) & e_d(0 to 3);
 
-      if cyc = 9 then
-        -- saturate to SW bits (a node) or SAMPLE_W bits (an output): overflow when a
-        -- bit at or above the limit's sign position differs from the sign; the limit
-        -- is -2^top or 2^top - 1, sign-extended to SW bits
-        r   := acc(AW - 1 downto EW);
-        ovf := false;
-        for i in r'high - 1 downto SAMPLE_W - 1 loop
-          if (i >= SW - 1 or is_out) and r(i) /= r(r'high) then
-            ovf := true;
+      -- multiplier (t + 3 .. t + 6), registers for the DSP pipeline
+      p1 <= opc * opn;
+      p2 <= p1;
+      p3 <= p2;
+      p4 <= p3;
+
+      -- accumulator (t + 7)
+      if cd(6).use_p = '1' then
+        prd := resize(p4, AW);
+      else
+        prd := (others => '0');
+      end if;
+      if cd(6).vld = '1' then
+        if cd(6).first = '1' then
+          base := (others => '0');
+          if cd(6).isout = '1' then
+            base(OSH - 1) := '1';                   -- round half up
+          elsif cd(6).use_e = '1' then
+            base(EW - 1 downto 0) := signed(e_d(4));
           end if;
-        end loop;
-        for i in 0 to SW - 1 loop
-          if i >= SW - 1 or (is_out and i >= SAMPLE_W - 1) then
-            lim(i) := r(r'high);
-          else
-            lim(i) := not r(r'high);
-          end if;
-        end loop;
-        if ovf then
-          y <= lim;
+          acc <= base + prd;
         else
-          y <= r(SW - 1 downto 0);
+          acc <= acc + prd;
         end if;
       end if;
 
-      if cyc = 10 and is_out then
-        if ch = '0' then
-          oa <= y(SAMPLE_W - 1 downto 0);
+      -- result (t_last + 8): a node with its remainder, or an output sample
+      if cd(7).vld = '1' and cd(7).last = '1' then
+        if cd(7).isout = '1' then
+          r   := shift_right(acc, OSH);
+          y_r <= resize(sat(r(AW - OSH - 1 downto 0), SAMPLE_W), VW);
         else
-          ob <= y(SAMPLE_W - 1 downto 0);
+          r   := shift_right(acc, CF);
+          y_r <= sat(r(AW - CF - 1 downto 0), VW);
+        end if;
+        e_r <= std_logic_vector(acc(EW - 1 downto 0));
+      end if;
+
+      -- output registers (t_last + 9)
+      if cd(8).vld = '1' and cd(8).last = '1' and cd(8).isout = '1' then
+        if cd(8).wsel(1) = '0' then
+          oa <= y_r(SAMPLE_W - 1 downto 0);
+        else
+          ob <= y_r(SAMPLE_W - 1 downto 0);
         end if;
       end if;
-      if rst = '1' then                 -- a transmitter fed from out_a / out_b sends 0
+
+      -- weights: gain word (read at t = 1..4, here at t = 3..6) x fade factor
+      if run = '1' and t >= 3 and t <= 6 then
+        wg <= signed(c_q2);
+        if to_unsigned(t - 3, 2)(0) = '0' then
+          wf <= signed(resize(FULL - g, FADE_F + 2));    -- cur
+        else
+          wf <= signed(resize(g, FADE_F + 2));           -- nxt
+        end if;
+      end if;
+      wm1 <= wg * wf;
+      wm2 <= wm1;
+      if run = '1' and t >= 6 and t <= 9 then
+        w_r(t - 6) <= wm2(CW + FADE_F - 1 downto FADE_F);
+      end if;
+
+      if rst = '1' then
+        cd <= (others => TCTL_0);
         oa <= (others => '0');
         ob <= (others => '0');
       end if;
@@ -347,71 +479,150 @@ begin
   end process;
 
   ---------------------------------------------------------------------------------
-  -- Op sequencer
+  -- Sample sequencer and changes
   ---------------------------------------------------------------------------------
   p_ctl : process (clk)
+    variable v_trans : std_logic;
+    variable v_cb, v_cy, v_nb, v_ny : std_logic;
+    variable v_warm  : unsigned(19 downto 0);
+    variable v_step  : unsigned(FADE_F downto 0);
+    variable v_g     : unsigned(FADE_F downto 0);
+    variable start   : boolean;
+    variable zc, xc  : std_logic_vector(1 downto 0);
   begin
     if rising_edge(clk) then
       ovld <= '0';
-      if ph = P_IDLE then
-        cyc <= 0;
-        if in_valid = '1' then
-          ph     <= P_IN;
-          ch     <= '0';
-          bank_s <= bank;
-          byp_s  <= bypass;
-          z1     <= clear or clr_pd;
-          z2     <= clear or clr_pd or z1;
-          clr_pd <= '0';
-        end if;
-      elsif cyc /= OP_LEN - 1 then
-        cyc <= cyc + 1;
-      else
-        cyc <= 0;
-        case ph is
-          when P_IN =>
-            if ch = '0' then
-              ch <= '1';
-            else
-              ch  <= '0';
-              stg <= (others => '0');
-              ph  <= P_ST;
-            end if;
-          when P_ST =>
-            if stg /= NST - 1 then
-              stg <= stg + 1;
-            elsif ch = '0' then
-              ch  <= '1';
-              stg <= (others => '0');
-            else
-              ch <= '0';
-              ph <= P_OUT;
-            end if;
-          when others =>                                 -- P_OUT
-            if ch = '0' then
-              ch <= '1';
-            else
-              ch   <= '0';
-              ph   <= P_IDLE;
-              ovld <= '1';
-              slot <= slot + 1;
-            end if;
-        end case;
+
+      -- a request waits for the next sample (ignored while one is pending or running)
+      if sw_req = '1' and pend = '0' and trans = '0' then
+        pend    <= '1';
+        p_bank  <= sw_bank;
+        p_byp   <= sw_byp;
+        p_clear <= sw_clear;
+        p_warm  <= sw_warm;
+        p_fade  <= sw_fade;
       end if;
+
+      if run = '0' then
+        if in_valid = '1' then
+          run   <= '1';
+          t     <= 1;
+          ina_r <= in_a;
+          inb_r <= in_b;
+
+          v_trans := trans;
+          v_cb    := cur_b;
+          v_cy    := cur_y;
+          v_nb    := nxt_b;
+          v_ny    := nxt_y;
+          v_warm  := warm;
+          v_step  := step;
+          v_g     := g;
+          if trans = '1' and g = FULL then         -- the change is over
+            v_cb    := nxt_b;
+            v_cy    := nxt_y;
+            v_trans := '0';
+            v_g     := (others => '0');
+          end if;
+          start := trans = '0' and pend = '1';
+          if start then
+            pend    <= '0';
+            v_trans := '1';
+            if p_bank = '1' then
+              v_nb := not v_cb;
+              v_ny := v_cy;
+            else
+              v_nb := v_cb;
+              v_ny := p_byp;
+            end if;
+            v_warm := p_warm & "0000";
+            v_step := shift_right(FULL, to_integer(p_fade));
+            v_g    := (others => '0');
+          end if;
+          if v_trans = '0' then
+            v_nb := v_cb;
+            v_ny := v_cy;
+          elsif v_warm /= 0 then
+            v_warm := v_warm - 1;
+          else
+            v_g := v_g + v_step;
+          end if;
+          for bk in 0 to 1 loop
+            zc(bk) := clr_pd;
+            xc(bk) := '0';
+            if start and p_bank = '1' and bi(v_nb) = bk then
+              if p_clear = '1' then
+                zc(bk) := '1';
+              else
+                xc(bk) := '1';
+              end if;
+            end if;
+          end loop;
+          z1     <= zc;
+          z2     <= zc or zc_p;
+          zc_p   <= zc;
+          x1     <= xc;
+          x2     <= xc or xc_p;
+          xc_p   <= xc;
+          clr_pd <= '0';
+          trans  <= v_trans;
+          cur_b  <= v_cb;
+          cur_y  <= v_cy;
+          nxt_b  <= v_nb;
+          nxt_y  <= v_ny;
+          warm   <= v_warm;
+          step   <= v_step;
+          g      <= v_g;
+        end if;
+      else
+        t <= t + 1;
+        -- stage term counters: valid from T_ST
+        if t = T_ST - 1 then
+          kk <= 0;
+          qq <= "00";
+          ss <= (others => '0');
+        elsif kk = 4 then
+          kk <= 0;
+          qq <= qq + 1;
+          if qq = 3 then
+            ss <= ss + 1;
+          end if;
+        else
+          kk <= kk + 1;
+        end if;
+        if t = T_END - 1 then
+          run  <= '0';
+          t    <= 0;
+          ovld <= '1';
+          slot <= slot + 1;
+        end if;
+      end if;
+
       if rst = '1' then
-        ph   <= P_IDLE;
-        ch   <= '0';
-        stg  <= (others => '0');
-        cyc  <= 0;
-        slot <= (others => '0');
-        ovld <= '0';
+        run    <= '0';
+        t      <= 0;
+        ovld   <= '0';
+        slot   <= (others => '0');
+        pend   <= '0';
+        trans  <= '0';
+        cur_b  <= '0';
+        cur_y  <= G_BYPASS_RST;
+        nxt_b  <= '0';
+        nxt_y  <= G_BYPASS_RST;
+        warm   <= (others => '0');
+        g      <= (others => '0');
         clr_pd <= '1';
+        zc_p   <= "00";
+        xc_p   <= "00";
       end if;
     end if;
   end process;
 
-  busy      <= '0' when ph = P_IDLE else '1';
+  busy      <= run;
   out_valid <= ovld;
   out_a     <= oa;
   out_b     <= ob;
+  sw_busy   <= pend or trans;
+  cur_bank  <= cur_b;
+  cur_byp   <= cur_y;
 end architecture;

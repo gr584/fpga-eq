@@ -36,8 +36,8 @@ package selftest_pkg is
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 62;                         -- record = 5 + 62 + 2 = 69 bytes
-  constant ST_VERSION : natural := 4;
+  constant LEN_STATUS : natural := 63;                         -- record = 5 + 63 + 2 = 70 bytes
+  constant ST_VERSION : natural := 5;
 
   -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";
@@ -48,12 +48,13 @@ package selftest_pkg is
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line
   constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 J6-1, 2 J6-7, 3 generator
-  -- EQ (rtl/eq/eq_ctl.vhd): an upload is A, then one D per word of the whole bank in
-  -- address order (256 words), then X with the CRC-32 of the words
-  constant CMD_EQ_START  : std_logic_vector(7 downto 0) := x"41";  -- 'A' d0 bit 0 = clear when it goes live
+  -- EQ (rtl/eq/eq_ctl.vhd on the Cmod A7, max1000/rtl/eq/eq_ctl_m10.vhd on the MAX1000):
+  -- an upload is A, then one D per word of the whole bank in address order (1024 words
+  -- on the Cmod A7, 256 on the MAX1000), then X with the CRC-32 of the words
+  constant CMD_EQ_START  : std_logic_vector(7 downto 0) := x"41";  -- 'A' d0 bit 0 = clear; A7: d7..4 fade, d31..16 warm-up
   constant CMD_EQ_WORD   : std_logic_vector(7 downto 0) := x"44";  -- 'D' d = one coefficient word
   constant CMD_EQ_COMMIT : std_logic_vector(7 downto 0) := x"58";  -- 'X' d = CRC-32 of the upload
-  constant CMD_EQ_BYPASS : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d0 bit 0 = bypass (on after reset)
+  constant CMD_EQ_BYPASS : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d0 bit 0 = bypass (on after reset); A7: d7..4 fade
   -- Any other letter goes to the test-signal generator (testgen_pkg: W F L S E K).
 
 end package;

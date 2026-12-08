@@ -57,7 +57,10 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     B, output gains) goes live with clear (status: CRC, bank, commit counter, bypass off),
     and each tone's level equals the quantized EQ's response times the gain word; with
     bypass the gain word alone; a small edit committed without clear; then flat again.
-    The status checks also run with --no-audio.
+    The status checks also run with --no-audio. The board's EQ comes from the status
+    record (EqBoard): the MAX1000's (256-word uploads, bank switch at once) or the Cmod
+    A7's (1024 words; commits with a 64-sample crossfade, waiting for each change to
+    end).
 Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass on, so
 an EQ left loaded by an earlier run doesn't change the levels.
 
@@ -94,7 +97,6 @@ sys.path.insert(0, str(HERE.parents[1]))
 import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
-from model import eq_iir  # noqa: E402
 
 # Per board: the USB UART's FTDI serial number (port B of the FT2232H) and where its
 # bitstream comes from. The Cmod's serial is not known until the board is in hand: until
@@ -427,35 +429,75 @@ def robustness(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     return ok0
 
 
-FLAT = (eq_iir.ChannelEq(), eq_iir.ChannelEq())      # identity filters, unity gain
+class EqBoard:
+    """The board's EQ, from a status record (eq_kind, eq_stage_log2): its model module,
+    size and upload length, and how this test commits on it. The MAX1000's EQ switches
+    banks at once; on the Cmod A7 the test commits with a short crossfade (CHANGE_FADE)
+    and waits for the change to end."""
+
+    CHANGE_FADE = 6                 # Cmod A7: crossfade over 2^6 samples (1.3 ms)
+
+    def __init__(self, st: pr.Status):
+        self.kind = st.eq_kind
+        self.m = pr.eq_model(st.eq_kind)
+        self.sl = st.eq_stage_log2
+        self.nw = pr.eq_bank_words(st.eq_kind, st.eq_stage_log2)
+        self.a7 = st.eq_kind == pr.EQ_KIND_A7
+
+    def flat(self):
+        return self.m.ChannelEq(), self.m.ChannelEq()   # identity filters, unity gain
+
+    def start_data(self, clear: bool) -> int:
+        if self.a7:
+            return self.m.start_data(clear=clear, fade=self.CHANGE_FADE)
+        return int(clear)
 
 
-def eq_upload(link: Link, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq,
-              clear: bool) -> tuple[int, pr.Status | None]:
-    """Load (a, b) into the bank not in use and commit it ('A', 256 'D', 'X'): about
-    18 ms at 1 Mbaud. Returns the upload's CRC and a status record requested after it."""
-    img = eq_iir.bank_image(a, b)
-    link.send_raw(pr.eq_upload(img, clear))
-    link.pump(0.03)
-    return eq_iir.bank_crc(img), link.request()
+def eq_wait(link: Link, timeout: float = 1.0) -> pr.Status | None:
+    """A status record requested once no EQ change (crossfade) runs any more."""
+    t0 = time.monotonic()
+    st = link.request()
+    while st is not None and st.eq_change and time.monotonic() - t0 < timeout:
+        link.pump(0.005)
+        st = link.request()
+    return st
 
 
-def eq_reset(link: Link) -> bool:
+def eq_upload(link: Link, eq: EqBoard, a, b, clear: bool) -> tuple[int, pr.Status | None]:
+    """Load (a, b) into the bank not in use and commit it ('A', the 'D's, 'X'): 18 ms
+    (MAX1000, 256 words) or 72 ms (Cmod A7, 1024 words) at 1 Mbaud. Returns the
+    upload's CRC and a status record requested after the change is over."""
+    img = eq.m.bank_image(a, b, eq.sl)
+    link.send_raw(pr.eq_upload(img, eq.start_data(clear), eq.nw))
+    link.pump(eq.nw * 7 * 10 / pr.BAUD + 0.01)
+    return eq.m.bank_crc(img), eq_wait(link)
+
+
+def eq_bypass(link: Link, eq: EqBoard, on: bool) -> None:
+    """'Y' (at once, also on the Cmod A7), then wait for the change to end."""
+    link.send("Y", int(on))
+    link.pump(0.005)
+    if eq.a7:
+        eq_wait(link)
+
+
+def eq_reset(link: Link, eq: EqBoard) -> bool:
     """A flat EQ (identity, unity gain) live, with clear, and bypass on."""
-    crc, st = eq_upload(link, *FLAT, clear=True)
-    link.send("Y", 1)
+    crc, st = eq_upload(link, eq, *eq.flat(), clear=True)
+    eq_bypass(link, eq, True)
     link.pump(0.02)
     st = link.request()
-    ok = st is not None and st.eq_crc == crc and st.eq_bypass and not st.eq_open
+    ok = (st is not None and st.eq_crc == crc and st.eq_bypass and not st.eq_open
+          and not st.eq_change)
     print(f"  EQ flat, bypass on: {'ok' if ok else 'FAIL'}" + (f" ({st.line()})" if st else ""))
     return ok
 
 
-def _eq_db(ch: eq_iir.ChannelEq, f: float, bypass: bool = False) -> float:
+def _eq_db(eq: EqBoard, ch, f: float, bypass: bool = False) -> float:
     """The EQ's gain at f, dB: the quantized stages (none with bypass) times the gain word."""
-    g = ch.gain / eq_iir.UNITY_GAIN
+    g = ch.gain / eq.m.UNITY_GAIN
     for w in [] if bypass else ch.stages:
-        bq = eq_iir.words_biquad(w)
+        bq = eq.m.words_biquad(w)
         g *= abs(signal.freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
     return 20 * np.log10(g)
 
@@ -470,15 +512,17 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
         check(cond, what)
         ok0 &= bool(cond)
 
-    st0 = link.request() or link.status
+    st0 = eq_wait(link) or link.status
+    eq = EqBoard(st0)
+    m = eq.m
+    print(f"  EQ: {'the Cmod A7' if eq.a7 else 'the MAX1000'}'s, {1 << eq.sl} biquads per "
+          f"channel, {eq.nw} words per upload")
     f_a, f_b = (FS_OUT * st0.tone_cycles_per_output(k) for k in (st0.k_a, st0.k_b))
-    eq_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -6.0))],
-                            eq_iir.gain_word_db(-2.0))
-    eq_b = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.low_shelf(300.0, 0.7, 4.0)),
-                             eq_iir.stage_words(eq_iir.peak(f_b, 1.0, 3.0))],
-                            eq_iir.gain_word_db(-4.0))
+    eq_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0))
+    eq_b = m.ChannelEq([m.stage_words(m.low_shelf(300.0, 0.7, 4.0)),
+                        m.stage_words(m.peak(f_b, 1.0, 3.0))], m.gain_word_db(-4.0))
 
-    def levels(what: str, a: eq_iir.ChannelEq, b: eq_iir.ChannelEq, bypass: bool) -> None:
+    def levels(what: str, a, b, bypass: bool) -> None:
         """Capture 1 s and check both tones against the EQ (a, b)."""
         link.pump(CMD_SETTLE)
         cap = capture(link, rec, 1.0)
@@ -492,7 +536,7 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
             if len(x) < 4096:
                 chk(False, f"{what}: {ch}: only {len(x)} recorded samples")
                 continue
-            exp = _eq_db(e, f_exp, bypass)
+            exp = _eq_db(eq, e, f_exp, bypass)
             f, amp, _, _, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
             lvl = 20 * np.log10(amp / pr.SINE_AMP)
             thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
@@ -512,8 +556,8 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
         + (f" (rejected commands +{(st.cmd_bad - st0.cmd_bad) & 0xFF})" if st else ""))
 
     # 2) the EQ, live with clear, bypass off
-    link.send("Y", 0)
-    crc, st = eq_upload(link, eq_a, eq_b, clear=True)
+    eq_bypass(link, eq, False)
+    crc, st = eq_upload(link, eq, eq_a, eq_b, clear=True)
     chk(st is not None and st.eq_crc == crc and st.eq_bank != st0.eq_bank
         and st.eq_commits == (st0.eq_commits + 1) & 0xFF and not st.eq_bypass
         and not st.eq_open and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1,
@@ -522,19 +566,19 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     if rec is not None:
         levels("EQ on", eq_a, eq_b, False)
         # 3) bypass: the gain words only
-        link.send("Y", 1)
+        eq_bypass(link, eq, True)
         levels("EQ bypass", eq_a, eq_b, True)
-        # 4) a small edit (A's peak 1 dB less deep) without clear
-        link.send("Y", 0)
-        edit_a = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(f_a, 2.0, -5.0))], eq_a.gain)
-        crc, st = eq_upload(link, edit_a, eq_b, clear=False)
-        chk(st is not None and st.eq_crc == crc and not st.eq_bypass,
+        # 4) a small edit (A's peak 1 dB less deep) without clear (Cmod A7: handoff)
+        eq_bypass(link, eq, False)
+        edit_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -5.0))], eq_a.gain)
+        crc, st = eq_upload(link, eq, edit_a, eq_b, clear=False)
+        chk(st is not None and st.eq_crc == crc and not st.eq_bypass and not st.eq_change,
             "EQ: small edit committed without clear")
         levels("EQ edited", edit_a, eq_b, False)
     else:
         print("  (--no-audio: no EQ level checks)")
     # 5) flat again, bypass on
-    chk(eq_reset(link), "EQ: flat again, bypass on")
+    chk(eq_reset(link, eq), "EQ: flat again, bypass on")
     return ok0
 
 
@@ -908,7 +952,7 @@ def main() -> int:
         if st is None or st.input_sel != pr.INPUT_GEN:
             print("FAIL: input 3 not selected (no requested status record with input 3)")
             return 1
-        if not eq_reset(link):
+        if not eq_reset(link, EqBoard(eq_wait(link) or st)):
             return 1
 
         results = {}

@@ -114,8 +114,9 @@ supports. Not planned for now.
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 69 bytes every 85 ms (about 810 B/s), a full biquad bank for both channels
-  1 KB as data (258 frames: 18 ms), a 4096-tap stereo FIR about 24 KB as data, about
+  record is 70 bytes every 85 ms (about 820 B/s), a full biquad bank for both channels
+  1 KB as data on the MAX1000 (258 frames: 18 ms) and 4 KB on the Cmod A7 (1026 frames:
+  72 ms), a 4096-tap stereo FIR about 24 KB as data, about
   42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick allows up to about
   3 Mbaud at 98.3 MHz; the FT2232H makes 1, 2 and 3 Mbaud exactly. Raise it only if FIR
@@ -123,7 +124,7 @@ supports. Not planned for now.
 - **Same framing as the USB link**
   ([max1000/README.md](../max1000/README.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 4; since format 3 the audio stream is gone from the UART),
+  status records only (format 5; since format 3 the audio stream is gone from the UART),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 85 ms anyway (so the XIAO sees
@@ -163,42 +164,55 @@ USB port, equal rights, usable at the same time
   Not yet on hardware: nothing is wired to J2-3/J2-4.
 
 **Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
-**shadow** (commands write it). The commands and their rules are in
-[eq-iir-design.md, Commands](eq-iir-design.md#commands), the frame formats in
+**shadow** (commands write it). Each board has its own EQ behind the same commands
+(since 2026-12-06): the MAX1000's ([max1000-eq-iir.md](max1000-eq-iir.md#commands):
+16 biquads, 32-bit words, instant switches) and the Cmod A7's
+([eq-iir-design.md](eq-iir-design.md#4-commands): 32 biquads, 48-bit coefficients,
+crossfaded changes). Status byte 62 says which one a board has (kind and size), so the
+XIAO can serve both. The frame formats are in
 [max1000/README.md](../max1000/README.md#commands):
 
 | Command | Data | Effect |
 |---|---|---|
-| `A` start | d0 bit 0 = clear | opens an upload into the shadow bank |
-| `D` word | one 32-bit word | the next word of the bank (256 in address order) |
-| `X` commit | CRC-32 (zlib) of the 256 words | if complete and the CRC matches: the shadow goes live (with clear if `A` asked for it); otherwise rejected, nothing changes |
-| `Y` bypass | 0 / 1 | EQ bypass (on after configuration and reset) |
+| `A` start | d0 bit 0 = clear; Cmod A7: bits 7..4 fade code, bits 31..16 warm-up | opens an upload into the shadow bank (Cmod A7: rejected while a change runs) |
+| `D` word | one 32-bit word | the next word of the bank, in address order: 256 (MAX1000) or 1024 (Cmod A7, two per coefficient) |
+| `X` commit | CRC-32 (zlib) of the words | if complete and the CRC matches: the shadow goes live (with clear if `A` asked for it; Cmod A7: after the warm-up, crossfaded); otherwise rejected, nothing changes |
+| `Y` bypass | bit 0 = on; Cmod A7: bits 7..4 fade code | EQ bypass (on after configuration and reset) |
 
-- **Whole banks only** (decided 2026-12-05): the sender always writes all 256 words
-  (18 ms at 1 Mbaud), so no copy engine is needed, and the CRC of the live upload
-  identifies the whole active bank.
+- **Whole banks only** (decided 2026-12-05): the sender always writes the whole bank
+  (18 ms at 1 Mbaud on the MAX1000, 72 ms on the Cmod A7), so no copy engine is needed,
+  and the CRC of the live upload identifies the whole active bank.
 - The CRC in `X` means an interrupted upload, a lost frame or writes from both ports at
   once can never go live half-done: the commit is rejected and the sender starts again.
-- **Clicks:** a bank swap between two samples changes the filters at once. Small
-  changes are inaudible and keep the filters' history (commit without clear). Large
-  ones need the clear (decided 2026-12-05,
-  [eq-iir-design.md](eq-iir-design.md#bank-switches-bypass-clear)): with the old
+- **Clicks:** on the MAX1000 a bank swap between two samples changes the filters at
+  once. Small changes are inaudible and keep the filters' history (commit without
+  clear). Large ones need the clear (decided 2026-12-05,
+  [max1000-eq-iir.md](max1000-eq-iir.md#bank-switches-bypass-clear)): with the old
   history, a low-frequency resonator can ring at full scale. A clear still starts the
-  filters with a step; a fade (ramp the output down over a few ms, swap with clear,
-  ramp up) would hide it, and is not built.
+  filters with a transient. **The Cmod A7's EQ removes it** (2026-12-06,
+  [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)): both
+  banks always run; a commit restarts the new bank (cleared, or from the old bank's
+  history), lets it settle unheard for a warm-up, then crossfades to it; bypass
+  crossfades too. The XIAO picks the warm-up from the new filters' slowest pole
+  (`model.eq_iir.warm_code()`) and a fade of about 20 ms: a preset switch then deviates
+  by −104 dBFS from the ideal transition instead of −19 dBFS. While a change runs, `A`,
+  `X` and `Y` are rejected (status byte 62 b4): the XIAO waits for it to end.
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
-  per channel, unity 2^20), applied after the cascade, whose nodes have +12 dB headroom.
-- **Status record** (format version 4): bypass, active bank, "upload open", the active
-  bank's CRC, a commit counter, and the existing counters for accepted and rejected
-  commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
+  per channel; unity 2^20 on the MAX1000, 2^44 on the Cmod A7), applied after the
+  cascade, whose nodes have +12 dB (MAX1000) or +24 dB (Cmod A7) of headroom.
+- **Status record** (format version 5): bypass, active bank, "upload open", the active
+  bank's CRC, a commit counter, the EQ's kind and size and "change running" (byte 62),
+  and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
   reloads).
 - **Precedence:** none. Both ports have equal rights, last command wins. The XIAO
   follows changes made over USB or with the button (the input select, for example)
   through the status record, and the web page shows them.
-- **Word formats:** settled by the EQ core ([eq-iir-design.md](eq-iir-design.md)):
-  32-bit Q3.29 coefficient words, 5 per stage (`b0, b1, b2, −a1, −a2`), 16 stages per
-  channel, one gain word per channel.
+- **Word formats:** settled by each EQ core: MAX1000 32-bit Q3.29 coefficient words,
+  5 per stage (`b0, b1, b2, −a1, −a2`), 16 stages per channel, one gain word per channel
+  ([max1000-eq-iir.md](max1000-eq-iir.md)); Cmod A7 the same layout with 48-bit Q4.44
+  coefficients, each sent as two words, and 32 stages per channel
+  ([eq-iir-design.md](eq-iir-design.md#2-number-formats)).
 
 **Room in the 10M08:** with the EQ and its commands the build uses 7,809 of 8,064 LEs
 (97 %, 2026-12-05, README, Results); 255 are left. If something else does not fit:
@@ -335,12 +349,15 @@ console.
 
 1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
    of this document), and the commands above on the **existing** USB UART; tested
-   from Python. No XIAO needed. Done 2026-12-05 ([eq-iir-design.md](eq-iir-design.md)).
+   from Python. No XIAO needed. Done 2026-12-05 for the MAX1000
+   ([max1000-eq-iir.md](max1000-eq-iir.md)); the Cmod A7's redesigned EQ with crossfades
+   2026-12-06 ([eq-iir-design.md](eq-iir-design.md)), in simulation.
 2. **Second UART port** and arbiter; pins in the build; VUnit. Done 2026-12-04 (before
    step 1, together with removing the UART audio stream).
-3. **Filter design in the Python model**, golden vectors. The design and quantization
-   functions exist (`model/eq_iir.py`, 2026-12-05); the golden vectors for the ESP32
-   don't yet.
+3. **Filter design in the Python model**, golden vectors. The design functions
+   (`model/biquad.py`) and each EQ's quantization (`model/eq_iir.py` for the Cmod A7,
+   `model/eq_iir_m10.py` for the MAX1000) exist; the golden vectors for the ESP32 don't
+   yet.
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
    design checked against the golden vectors. Install ESP-IDF then.
 5. **Web page**, tested over the network.
@@ -350,8 +367,10 @@ console.
 
 ## 13. Open questions
 
-- Fade on commit: needed, and how long? (The stage count, the coefficient format and
-  the commands are settled.)
+- Fade on commit: settled for the Cmod A7 (built 2026-12-06: warm-up and crossfade,
+  [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)); the
+  MAX1000 keeps its instant switch. Open: the firmware's exact choice of warm-up depth
+  (40 dB for edits, 80 dB for presets is the suggestion) and fade length.
 - Wi-Fi in the final place good enough, or a W5500 for wired LAN? External antenna if
   the box is metal.
 - Where the XIAO sits in the final box, and one 5 V supply for both boards.

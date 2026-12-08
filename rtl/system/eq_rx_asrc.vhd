@@ -1,12 +1,15 @@
 -- S/PDIF receiver + ASRC + IIR EQ + S/PDIF transmitter: the system glue of
 -- docs/rx-asrc-design.md and docs/eq-iir-design.md.
 --
---   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> eq_iir -> out_valid/out_a/out_b
---                                                                 -> spdif_tx -> spdif_o
--- The EQ's coefficient banks are loaded through the eq_* ports; after configuration
--- they hold identity filters and unity gain, so the EQ passes the signal unchanged
--- until something is loaded (the eq_* inputs default to that: bank 0, no bypass,
--- no clear, no writes).
+--   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> EQ -> out_valid/out_a/out_b
+--                                                             -> spdif_tx -> spdif_o
+-- The EQ is the board's (G_EQ_M10): the Cmod A7's eq_block (rtl/eq/, crossfaded changes,
+-- docs/eq-iir-design.md) or the MAX1000's eq_block_m10 (max1000/rtl/eq/,
+-- docs/max1000-eq-iir.md). Both have the same ports, the EQ commands (eq_start 'A',
+-- eq_word 'D', eq_commit 'X', eq_set_byp 'Y') and status; they are instantiated as
+-- components, so a board's build needs only its own EQ's files. After configuration
+-- and reset the EQ is in bypass (the output is the input, bit for bit) and both banks
+-- hold identity filters and unity gain; the eq_* command inputs default to idle.
 --
 -- Everything runs on clk (~98.304 MHz). Generated here:
 --   * timebase: free-running 32-bit clock counter for spdif_rx and asrc_track.
@@ -35,8 +38,9 @@
 --     concealed or paused PCM too, and muting per sample would click.
 --
 -- Output stream: out_valid/out_a/out_b = the EQ's output: one strobe per out_tick,
--- 397 clocks after the datapath's (which comes ~150..330 clocks after out_tick), so at
--- most ~730 clocks after out_tick. spdif_tx takes the EQ's output registers at its
+-- EQ_LAT clocks after the datapath's (which comes ~150..330 clocks after out_tick):
+-- 397 (MAX1000) or 20N + 27 = 667 (Cmod A7, N = 32), so at most ~1000 clocks after
+-- out_tick. spdif_tx takes the EQ's output registers at its
 -- next frame start (sample_req = the out_tick clock), i.e. one output period of
 -- latency; they never change near an out_tick. The tracker issues rd_valid on every
 -- out_tick, locked or not, so the datapath delivers a (zero while muted) sample every
@@ -57,20 +61,29 @@ entity eq_rx_asrc is
     G_KP_LAST   : natural := 13;
     G_DWELL_OFS : natural := 2;
     G_LOCK_KP   : natural := 6;
-    G_EQ_STAGE_LOG2 : positive := 4     -- 2^G biquads per channel
+    G_EQ_M10    : boolean := false;     -- true: the MAX1000's EQ (eq_block_m10)
+    G_EQ_STAGE_LOG2 : positive := 5     -- the Cmod A7's EQ: 2^G biquads per channel
   );
   port (
     clk, rst     : in  std_logic;
     spdif_i      : in  std_logic;     -- asynchronous S/PDIF input pin
     spdif_o      : out std_logic;     -- S/PDIF output, 48 kHz (registered)
-    -- EQ (eq_iir): coefficient writes and per-sample controls
-    eq_bank      : in  std_logic := '0';          -- coefficient bank in use
-    eq_bypass    : in  std_logic := '0';          -- output = input * gain word
-    eq_clear     : in  std_logic := '0';          -- restart the filters (one sample)
-    eq_cw_en     : in  std_logic := '0';
-    eq_cw_addr   : in  unsigned(G_EQ_STAGE_LOG2 + 4 downto 0) := (others => '0');
-    eq_cw_data   : in  std_logic_vector(31 downto 0) := (others => '0');
-    eq_busy      : out std_logic;                 -- the EQ is computing a sample (eq_ctl)
+    -- EQ commands (one-clock strobes, one at a time, none while eq_busy; eq_data held
+    -- while eq_busy) and status
+    eq_start     : in  std_logic := '0';
+    eq_word      : in  std_logic := '0';
+    eq_commit    : in  std_logic := '0';
+    eq_set_byp   : in  std_logic := '0';
+    eq_data      : in  std_logic_vector(31 downto 0) := (others => '0');
+    eq_busy      : out std_logic;                 -- a word's CRC update runs
+    eq_ok        : out std_logic;                 -- verdict, one clock after the strobe
+    eq_bad       : out std_logic;
+    eq_st_bypass : out std_logic;                 -- the active side: bypass, bank
+    eq_st_bank   : out std_logic;
+    eq_st_open   : out std_logic;                 -- an upload is open
+    eq_st_change : out std_logic;                 -- a change is pending or running (A7)
+    eq_st_crc    : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
+    eq_st_commits : out unsigned(7 downto 0);
     -- output stream after the EQ (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;
@@ -140,10 +153,61 @@ architecture rtl of eq_rx_asrc is
   signal cs_v      : std_logic;
   signal cs_b      : std_logic_vector(39 downto 0);
 
-  -- EQ output (registers in eq_iir, held between samples: the transmitter's input)
+  -- EQ output (registers in the EQ, held between samples: the transmitter's input)
   signal eq_valid  : std_logic;
   signal eq_a      : sample_t;
   signal eq_b      : sample_t;
+
+  -- the two boards' EQs (one port list; components, so only one needs to exist)
+  component eq_block is
+    generic (G_STAGE_LOG2 : positive := 5);
+    port (
+      clk, rst   : in  std_logic;
+      start      : in  std_logic;
+      word       : in  std_logic;
+      commit     : in  std_logic;
+      set_byp    : in  std_logic;
+      data       : in  std_logic_vector(31 downto 0);
+      busy       : out std_logic;
+      ok, bad    : out std_logic;
+      in_valid   : in  std_logic;
+      in_a       : in  sample_t;
+      in_b       : in  sample_t;
+      out_valid  : out std_logic;
+      out_a      : out sample_t;
+      out_b      : out sample_t;
+      st_bypass  : out std_logic;
+      st_bank    : out std_logic;
+      st_open    : out std_logic;
+      st_change  : out std_logic;
+      st_crc     : out std_logic_vector(31 downto 0);
+      st_commits : out unsigned(7 downto 0));
+  end component;
+
+  component eq_block_m10 is
+    generic (G_STAGE_LOG2 : positive := 4);
+    port (
+      clk, rst   : in  std_logic;
+      start      : in  std_logic;
+      word       : in  std_logic;
+      commit     : in  std_logic;
+      set_byp    : in  std_logic;
+      data       : in  std_logic_vector(31 downto 0);
+      busy       : out std_logic;
+      ok, bad    : out std_logic;
+      in_valid   : in  std_logic;
+      in_a       : in  sample_t;
+      in_b       : in  sample_t;
+      out_valid  : out std_logic;
+      out_a      : out sample_t;
+      out_b      : out sample_t;
+      st_bypass  : out std_logic;
+      st_bank    : out std_logic;
+      st_open    : out std_logic;
+      st_change  : out std_logic;
+      st_crc     : out std_logic_vector(31 downto 0);
+      st_commits : out unsigned(7 downto 0));
+  end component;
 
   function supported(r : rate_t) return boolean is
   begin
@@ -266,14 +330,28 @@ begin
   ---------------------------------------------------------------------------
   -- EQ
   ---------------------------------------------------------------------------
-  u_eq : entity work.eq_iir
-    generic map (G_STAGE_LOG2 => G_EQ_STAGE_LOG2)
-    port map (
-      clk => clk, rst => rst,
-      in_valid => dp_valid, in_a => dp_a, in_b => dp_b,   -- held until the next dp_valid
-      bank => eq_bank, bypass => eq_bypass, clear => eq_clear,
-      cw_en => eq_cw_en, cw_addr => eq_cw_addr, cw_data => eq_cw_data,
-      busy => eq_busy, out_valid => eq_valid, out_a => eq_a, out_b => eq_b);
+  eq_a7 : if not G_EQ_M10 generate
+    u_eq : eq_block
+      generic map (G_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+      port map (
+        clk => clk, rst => rst, start => eq_start, word => eq_word, commit => eq_commit,
+        set_byp => eq_set_byp, data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
+        in_valid => dp_valid, in_a => dp_a, in_b => dp_b,
+        out_valid => eq_valid, out_a => eq_a, out_b => eq_b,
+        st_bypass => eq_st_bypass, st_bank => eq_st_bank, st_open => eq_st_open,
+        st_change => eq_st_change, st_crc => eq_st_crc, st_commits => eq_st_commits);
+  end generate;
+
+  eq_m10 : if G_EQ_M10 generate
+    u_eq : eq_block_m10
+      port map (
+        clk => clk, rst => rst, start => eq_start, word => eq_word, commit => eq_commit,
+        set_byp => eq_set_byp, data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
+        in_valid => dp_valid, in_a => dp_a, in_b => dp_b,   -- held until the next dp_valid
+        out_valid => eq_valid, out_a => eq_a, out_b => eq_b,
+        st_bypass => eq_st_bypass, st_bank => eq_st_bank, st_open => eq_st_open,
+        st_change => eq_st_change, st_crc => eq_st_crc, st_commits => eq_st_commits);
+  end generate;
 
   ---------------------------------------------------------------------------
   -- Transmitter (48 kHz, clocked by the same divider)

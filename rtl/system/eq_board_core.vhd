@@ -6,9 +6,8 @@
 --   spdif_in1 (J6-1) --2FF--+                         +--> activity bits (status)
 --   spdif_in2 (J6-7) --2FF--+--> input selector ------+--> eq_rx_asrc --> spdif_out (48 kHz,
 --   internal source --------+    (1 / 2 / 3, gap)            ^              both J6 rows)
---     (NCO + spdif_tx + testgen)                             | banks, bypass, clear
---                                                          eq_ctl
---                                                            ^ A D X Y
+--     (NCO + spdif_tx + testgen)                             | EQ commands A D X Y
+--                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
 --   ctl_rxd (XIAO) --> command port 2 --+--> arbiter --> command decoder        (top: both
 --                                                                               TX pins)
@@ -39,15 +38,17 @@
 -- output must mute), inject one 2-clock glitch on the source line (a coding violation:
 -- must be concealed), ask for a status record now ('T'), set the generator (letters it
 -- handles are forwarded to it), and load the EQ: 'A' starts an upload of a whole
--- coefficient bank (256 'D' words) into the bank not in use, 'X' commits it if its
--- CRC-32 matches (then it goes live, with a filter restart if 'A' asked for one), 'Y'
--- sets the bypass (on after reset); rtl/eq/eq_ctl.vhd.
+-- coefficient bank ('D' words) into the bank not in use, 'X' commits it if its CRC-32
+-- matches (then it goes live: on the Cmod A7 crossfaded, with the restart, warm-up and
+-- fade that 'A' asked for), 'Y' sets the bypass (on after reset). The EQ is the board's
+-- (G_EQ_M10): the Cmod A7's rtl/eq/eq_block.vhd (docs/eq-iir-design.md) or the
+-- MAX1000's max1000/rtl/eq/eq_block_m10.vhd (docs/max1000-eq-iir.md), inside eq_rx_asrc.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 62 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 63 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). A record is written
--- into a byte FIFO in 69 clocks, so its fields are one snapshot; it is skipped whole
+-- into a byte FIFO in 70 clocks, so its fields are one snapshot; it is skipped whole
 -- (status drop counter +1) if the FIFO lacks room. (Format versions 1 and 2 also
 -- carried the 48 kHz output as audio packets; since version 3 the audio is checked on a
 -- recording of the S/PDIF output.)
@@ -73,7 +74,9 @@ entity eq_board_core is
     G_KP_LAST     : natural := 13;    -- asrc_track gears (hardware defaults)
     G_DWELL_OFS   : natural := 2;
     G_LOCK_KP     : natural := 6;
-    G_PINK        : boolean := true   -- false: the generator has no pink noise
+    G_PINK        : boolean := true;  -- false: the generator has no pink noise
+    G_EQ_M10      : boolean := false; -- true: the MAX1000's EQ (16 biquads, Q3.29, no fades)
+    G_EQ_STAGE_LOG2 : positive := 5   -- the Cmod A7's EQ: 2^n biquads per channel
   );
   port (
     clk, rst  : in  std_logic;
@@ -158,17 +161,18 @@ architecture rtl of eq_board_core is
   signal cs_bits      : std_logic_vector(39 downto 0);
   signal period       : unsigned(31 downto 0);
 
-  -- EQ control (rtl/eq/eq_ctl.vhd): commands A D X Y
+  -- EQ commands A D X Y (the EQ is in eq_rx_asrc)
+  -- status byte 62: the EQ's kind (0 = the MAX1000's, 1 = the Cmod A7's) and log2 of
+  -- its biquads per channel (the upload is 2^(n + 4) words, x 2 on the Cmod A7)
+  constant EQ_KIND    : natural := 1 - boolean'pos(G_EQ_M10);
+  constant EQ_SL      : natural := 4 * boolean'pos(G_EQ_M10)
+                                   + G_EQ_STAGE_LOG2 * (1 - boolean'pos(G_EQ_M10));
   signal e_start, e_word, e_commit, e_byp : std_logic;   -- decoded strobes (with c_go)
   signal e_busy       : std_logic;
   signal e_ok, e_bad  : std_logic;
-  signal eq_busy      : std_logic;
   signal eq_bank      : std_logic;
   signal eq_bypass    : std_logic;
-  signal eq_clear     : std_logic;
-  signal eq_cw_en     : std_logic;
-  signal eq_cw_addr   : unsigned(8 downto 0);
-  signal eq_cw_data   : std_logic_vector(31 downto 0);
+  signal eq_change    : std_logic;
   signal eq_crc       : std_logic_vector(31 downto 0);
   signal eq_commits   : unsigned(7 downto 0);
   signal eq_open      : std_logic;
@@ -231,7 +235,7 @@ architecture rtl of eq_board_core is
 
   -- byte FIFO (256 x 8, one M9K: three records) -> UART
   constant FIFO_BYTES    : natural := 256;
-  constant ST_PKT_BYTES  : natural := LEN_STATUS + 7;   -- 69
+  constant ST_PKT_BYTES  : natural := LEN_STATUS + 7;   -- 70
   -- `used` (wp - rp) lags the packetizer by up to 2 bytes (s1_we -> f_we -> wp), so a
   -- packet starts only if it fits with those 2 bytes counted.
   constant PIPE_LAG      : natural := 2;
@@ -280,9 +284,9 @@ begin
 
   -- Arbiter: a frame is taken only while the decoder is free (no frame being decoded,
   -- no forwarded command waiting for the generator, which can take up to ~400 clocks,
-  -- no EQ word in work: its CRC and its write, up to ~400 clocks), port 1 first. A
-  -- waiting frame stays in its port: the port's next frame is at least two byte times
-  -- (20 us at 1 Mbaud) away.
+  -- no EQ word in work: its CRC, 32 clocks, and on the MAX1000 its write, up to ~400
+  -- clocks), port 1 first. A waiting frame stays in its port: the port's next frame is
+  -- at least two byte times (20 us at 1 Mbaud) away.
   dec_free <= not c_go and not tg_valid and not e_busy;
   p1_take  <= p1_vld and dec_free;
   p2_take  <= p2_vld and dec_free and not p1_vld;
@@ -368,7 +372,7 @@ begin
           end if;
         elsif c_cmd = CMD_EQ_START or c_cmd = CMD_EQ_WORD or c_cmd = CMD_EQ_COMMIT
               or c_cmd = CMD_EQ_BYPASS then
-          null;                           -- eq_ctl (e_* strobes), verdict on e_ok / e_bad
+          null;                           -- the EQ (e_* strobes), verdict on e_ok / e_bad
         else
           tg_valid <= '1';                -- generator letters (and unknown ones: it rejects them)
         end if;
@@ -519,12 +523,13 @@ begin
   u_sys : entity work.eq_rx_asrc
     generic map (
       G_CLK_HZ => G_CLK_HZ, G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
-      G_LOCK_KP => G_LOCK_KP)
+      G_LOCK_KP => G_LOCK_KP, G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
     port map (
       clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out,
-      eq_bank => eq_bank, eq_bypass => eq_bypass, eq_clear => eq_clear,
-      eq_cw_en => eq_cw_en, eq_cw_addr => eq_cw_addr, eq_cw_data => eq_cw_data,
-      eq_busy => eq_busy,
+      eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_byp => e_byp,
+      eq_data => c_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad,
+      eq_st_bypass => eq_bypass, eq_st_bank => eq_bank, eq_st_open => eq_open,
+      eq_st_change => eq_change, eq_st_crc => eq_crc, eq_st_commits => eq_commits,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => open, ui_tick => open,
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
@@ -532,22 +537,13 @@ begin
       rx_cs_valid => cs_valid, rx_cs_bits => cs_bits, track_period => period);
 
   ---------------------------------------------------------------------------
-  -- EQ control: coefficient uploads into the shadow bank, checked commit, bypass.
-  -- The strobes come with c_go; c_dat holds while e_busy (the arbiter takes no frame).
+  -- EQ commands: coefficient uploads into the shadow bank, checked commit, bypass. The
+  -- strobes come with c_go; c_dat holds while e_busy (the arbiter takes no frame).
   ---------------------------------------------------------------------------
   e_start  <= c_go when c_cmd = CMD_EQ_START  else '0';
   e_word   <= c_go when c_cmd = CMD_EQ_WORD   else '0';
   e_commit <= c_go when c_cmd = CMD_EQ_COMMIT else '0';
   e_byp    <= c_go when c_cmd = CMD_EQ_BYPASS else '0';
-
-  u_eqc : entity work.eq_ctl
-    generic map (G_STAGE_LOG2 => 4)
-    port map (
-      clk => clk, rst => rst, start => e_start, word => e_word, commit => e_commit,
-      set_byp => e_byp, data => c_dat, busy => e_busy, ok => e_ok, bad => e_bad,
-      eng_busy => eq_busy, bank => eq_bank, bypass => eq_bypass, clear => eq_clear,
-      cw_en => eq_cw_en, cw_addr => eq_cw_addr, cw_data => eq_cw_data,
-      st_crc => eq_crc, st_commits => eq_commits, st_open => eq_open);
 
   ---------------------------------------------------------------------------
   -- Monitor counters
@@ -585,7 +581,7 @@ begin
     end if;
   end process;
 
-  -- Status record v4 (little-endian fields):
+  -- Status record v5 (little-endian fields):
   --   0     flags: b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on,
   --         b4 this record answers a 'T' command, b5 EQ bypass, b6 EQ active bank,
   --         b7 an EQ upload is open
@@ -608,6 +604,8 @@ begin
   --   54..55 sweep hi (Q5.11)         56 sweeps started (mod 256)
   --   57..60 EQ: CRC-32 of the active bank's upload (0: none since reset)
   --   61    EQ commits accepted (mod 256)
+  --   62    EQ: b2..0 log2 of the biquads per channel, b3 kind (0 = the MAX1000's, 1 =
+  --         the Cmod A7's), b4 a change (crossfade) is pending or running
   p_star : process (all)
     variable a : st_arr_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -653,6 +651,8 @@ begin
     a(44) := '0' & std_logic_vector(g_atten);
     a(56) := std_logic_vector(g_count);
     a(61) := std_logic_vector(eq_commits);
+    a(62) := "000" & eq_change & std_logic_vector(to_unsigned(EQ_KIND, 1))
+             & std_logic_vector(to_unsigned(EQ_SL, 3));
     st_arr <= a;
   end process;
 

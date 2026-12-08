@@ -1,8 +1,8 @@
--- Testbench of the EQ command layer rtl/eq/eq_ctl.vhd.
+-- Testbench of the MAX1000's EQ command layer max1000/rtl/eq/eq_ctl_m10.vhd.
 --
 -- The command sequence and the expected verdicts and status come from a vector file
--- written by the model (model/eq_iir.py EqCtl; sim/tb/eq/vunit_cfg.py), one command per
--- line (32-bit values as signed integers):
+-- written by the model (model/eq_iir_m10.py EqCtl; sim/tb/eq_m10/vunit_cfg.py), one
+-- command per line (32-bit values as signed integers):
 --
 --   1 clear             start an upload (expect ok)
 --   2 word ok           one word; ok = 1: expect ok and a write of `word` to the shadow
@@ -21,7 +21,7 @@
 -- `data` until the next one.
 --
 -- An engine stand-in samples `bank` and `clear` at its in_valid every ENG_P clocks and is
--- busy for BUSY_N clocks from the next one, as eq_iir, and checks the clear protocol
+-- busy for BUSY_N clocks from the next one, as eq_iir_m10, and checks the clear protocol
 -- (p_eng). Every write must come while the engine is idle, at the expected address and
 -- data; a monitor checks that no write goes to the active bank or to the bank of a
 -- running sample.
@@ -36,7 +36,7 @@ context vunit_lib.vunit_context;
 
 library eq;
 
-entity tb_eq_ctl is
+entity tb_eq_ctl_m10 is
   generic (
     runner_cfg   : string;
     output_path  : string;
@@ -46,7 +46,7 @@ entity tb_eq_ctl is
   );
 end entity;
 
-architecture tb of tb_eq_ctl is
+architecture tb of tb_eq_ctl_m10 is
   constant AW       : natural := G_STAGE_LOG2 + 4;
   constant ENG_P    : natural := 97;
   constant BUSY_N : natural := 30;
@@ -73,7 +73,7 @@ architecture tb of tb_eq_ctl is
 begin
   clk <= not clk after 5 ns when not done;
 
-  dut : entity eq.eq_ctl
+  dut : entity eq.eq_ctl_m10
     generic map (G_STAGE_LOG2 => G_STAGE_LOG2)
     port map (
       clk => clk, rst => rst, start => start, word => word, commit => commit,

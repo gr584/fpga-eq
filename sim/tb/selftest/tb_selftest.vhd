@@ -38,10 +38,11 @@
 --              (port 2) half a byte later; at G_P_T3_US 'N' 0 (port 1) and a frame with a
 --              bad checksum (port 2) at the same time; 'T' on port 2 at G_P_T4_US and on
 --              port 1 at G_P_T5_US (status records on request)
---   eq         'I' 3; at G_EQ_T1_US 'Y' 0 (bypass off) and an EQ upload with clear from
---              G_EQ_FILE (written by the pre_config: 256 words, then the CRC): 'A' 1,
---              256 'D', 'X'; then 'T'; then a short upload whose commit must be rejected
---              ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US
+--   eq         'I' 3; at G_EQ_T1_US 'Y' 0 (bypass off) and an EQ upload from G_EQ_FILE
+--              (written by the pre_config: the 'A' data, the word count, the words, the
+--              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
+--              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_M10 selects the
+--              board's EQ, G_EQ_STAGE_LOG2 the Cmod A7's size
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -97,6 +98,8 @@ entity tb_selftest is
     G_P_T5_US   : natural := 11500;
     -- EQ commands ('eq')
     G_EQ_FILE   : string := "eq_upload.txt";
+    G_EQ_M10    : boolean := true;
+    G_EQ_STAGE_LOG2 : positive := 5;
     G_EQ_T1_US  : natural := 3000;
     G_EQ_T2_US  : natural := 30000
   );
@@ -139,7 +142,8 @@ begin
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
-      G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6)
+      G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
+      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led);
@@ -370,6 +374,7 @@ begin
     file fe     : text;
     variable le : line;
     variable w  : integer;
+    variable n_w : natural;
   begin
     test_runner_setup(runner, runner_cfg);
     rst <= '1';
@@ -442,9 +447,13 @@ begin
       elsif run("eq") then
         wait_until_us(G_EQ_T1_US);
         send_cmd('Y', 0);
-        send_cmd('A', 1);
         file_open(fe, output_path & G_EQ_FILE, read_mode);
-        for i in 0 to 255 loop
+        readline(fe, le);
+        read(le, w);
+        send_cmd('A', std_logic_vector(to_signed(w, 32)));
+        readline(fe, le);
+        read(le, n_w);
+        for i in 1 to n_w loop
           readline(fe, le);
           read(le, w);
           send_cmd('D', std_logic_vector(to_signed(w, 32)));
