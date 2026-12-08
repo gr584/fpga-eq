@@ -1,0 +1,16 @@
+menu "EQ controller"
+
+    config EQ_HOSTNAME
+        string "Network host name"
+        default "eq"
+        help
+            Name the XIAO gives the router in its DHCP request.
+
+    config EQ_EXTERNAL_ANTENNA
+        bool "Use the external antenna (U.FL)"
+        default n
+        help
+            The XIAO ESP32C6 has a ceramic antenna on the board and a U.FL connector
+            for an external one; GPIO14 selects between them. Off: the ceramic antenna.
+
+endmenu

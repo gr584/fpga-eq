@@ -1,0 +1,7 @@
+build/
+sdkconfig
+sdkconfig.old
+managed_components/
+
+# Wi-Fi credentials: local only, never committed (template: wifi_secrets.h.example)
+main/wifi_secrets.h

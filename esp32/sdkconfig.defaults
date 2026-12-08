@@ -1,0 +1,9 @@
+# Committed build settings; sdkconfig itself is generated and git-ignored.
+CONFIG_IDF_TARGET="esp32c6"
+
+# XIAO ESP32C6: ESP32-C6FH4, 4 MB flash in the package (esptool, 2026-12-07)
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Console and logs on the USB-C port (USB Serial/JTAG, COM4 on the dev PC), not on
+# UART0 (GPIO16/17, pads D6/D7), which stay quiet apart from the boot ROM's log.
+CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
