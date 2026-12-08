@@ -3,11 +3,18 @@
  * Step 1: join the Wi-Fi and stay on it. The user LED blinks while the XIAO has no
  * address and stays on once it has one; the state is logged on the USB-C console
  * 5 s after boot and then every minute.
+ *
+ * An app installed by an OTA update starts on trial (rollback is on in the bootloader):
+ * it marks itself valid once the Wi-Fi has an address, so an update that cannot get on
+ * the network is undone at the next reset.
  */
+#include <stdbool.h>
+
 #include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_netif.h"
+#include "esp_ota_ops.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
@@ -21,9 +28,24 @@
 
 static const char *TAG = "main";
 
+static bool app_on_trial(void)
+{
+    esp_ota_img_states_t state;
+    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
+           state == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
+static void log_app(void)
+{
+    const esp_partition_t *p = esp_ota_get_running_partition();
+    ESP_LOGI(TAG, "EQ controller %s, running from %s (0x%06lx)%s",
+             esp_app_get_description()->version, p->label, (unsigned long)p->address,
+             app_on_trial() ? ", on trial until the Wi-Fi is up" : "");
+}
+
 void app_main(void)
 {
-    ESP_LOGI(TAG, "EQ controller %s", esp_app_get_description()->version);
+    log_app();
     board_init();
 
     /* The Wi-Fi driver needs NVS (calibration data) even with credentials in RAM. */
@@ -38,10 +60,19 @@ void app_main(void)
 
     wifi_start();
 
+    bool trial = app_on_trial();
     for (unsigned tick = 1;; tick++) {
         board_led(wifi_connected() || (tick & 1));
+        if (trial && wifi_connected()) {
+            ESP_ERROR_CHECK(esp_ota_mark_app_valid_cancel_rollback());
+            ESP_LOGI(TAG, "Wi-Fi is up: this app is now marked valid");
+            trial = false;
+        }
         /* Also once soon after boot: after a reset the PC reopens the USB port too late
          * to see the start-up messages. */
+        if (tick == STATUS_FIRST_MS / TICK_MS) {
+            log_app();
+        }
         if (tick == STATUS_FIRST_MS / TICK_MS || tick % (STATUS_EVERY_MS / TICK_MS) == 0) {
             wifi_log_status();
         }

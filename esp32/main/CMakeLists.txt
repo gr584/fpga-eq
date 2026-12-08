@@ -1,7 +1,8 @@
 idf_component_register(
     SRCS "main.c" "board.c" "wifi.c"
     INCLUDE_DIRS "."
-    PRIV_REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_driver_gpio esp_timer esp_app_format
+    PRIV_REQUIRES esp_wifi esp_netif esp_event nvs_flash esp_driver_gpio esp_timer esp_app_format app_update esp_partition
+                 espcoredump  # not called, but MINIMAL_BUILD leaves it out otherwise
 )
 
 # Wi-Fi credentials come from main/wifi_secrets.h, which git ignores. Without it the

@@ -235,7 +235,9 @@ upgrade boards in CLAUDE.md.
   WebSocket); FPGA link (UART1, sends commands, parses status records, keeps the latest
   status); preset store; filter design.
 - **Storage** (4 MB flash): two OTA app slots, NVS for settings and Wi-Fi credentials,
-  a file system for the web page and the presets (JSON, plus FIR taps later).
+  a file system for the web page and the presets (JSON, plus FIR taps later). Built
+  2026-12-07 ([esp32/partitions.csv](../esp32/partitions.csv)): two 1.5 MB app slots,
+  24 KB NVS, 832 KB LittleFS, 64 KB core dump; rollback on in the bootloader.
 - **Start-up:** connect Wi-Fi; read a status record (`T`); if the FPGA's active checksum is not
   that of the active preset, upload the preset, commit, then clear bypass. The same
   check runs whenever a status record shows a checksum change the XIAO did not make

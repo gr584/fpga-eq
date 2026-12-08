@@ -5,7 +5,8 @@ Design: [docs/control-design.md](../docs/control-design.md); hardware:
 [docs/control-board.md](../docs/control-board.md).
 
 **Status (2026-12-07): step 1.** The XIAO joins the Wi-Fi, gets an address by DHCP,
-reconnects after any loss and logs its state. No web page, API or FPGA link yet.
+reconnects after any loss and logs its state. The flash has its final layout (two OTA
+slots, storage, core dump). No web page, API, OTA updates or FPGA link yet.
 
 ## Wi-Fi credentials
 
@@ -30,6 +31,28 @@ The console is the USB-C port (USB Serial/JTAG). A reset also resets that port, 
 terminal reopened afterwards misses the first second of messages; the firmware logs its
 state 5 s after boot and every minute after that, for example
 `wifi: status: 192.168.1.23 on "home", channel 6, signal -52 dBm`.
+
+`sdkconfig` is generated from `sdkconfig.defaults` only when it does not exist: after
+changing `sdkconfig.defaults`, delete `sdkconfig` before building.
+
+## Flash layout
+
+[partitions.csv](partitions.csv), 4 MB:
+
+| Partition | Offset | Size | Use |
+|---|---|---|---|
+| nvs | 0x9000 | 24 KB | settings, Wi-Fi calibration |
+| otadata | 0xF000 | 8 KB | which app slot boots |
+| phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
+| ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app, two slots for updates over Wi-Fi |
+| storage | 0x320000 | 832 KB | LittleFS: web page, presets (FIR taps later) |
+| coredump | 0x3F0000 | 64 KB | the last crash (`idf.py coredump-info`) |
+
+Only a USB flash can change this table, not an OTA update; after a change, flash with
+`idf.py -p COM4 erase-flash flash`. Rollback is on in the bootloader: an app that an OTA
+update installed runs on trial and marks itself valid once the Wi-Fi has an address;
+otherwise the next reset goes back to the previous app. The app (step 1) is 917 KB,
+60 % of a slot.
 
 ## On the board
 

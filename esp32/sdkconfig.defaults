@@ -4,6 +4,18 @@ CONFIG_IDF_TARGET="esp32c6"
 # XIAO ESP32C6: ESP32-C6FH4, 4 MB flash in the package (esptool, 2026-12-07)
 CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
 
+# partitions.csv: two 1.5 MB OTA slots, LittleFS storage, core dump
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
+
+# A new app that an OTA update installed must mark itself valid (main.c does once the
+# Wi-Fi has an address), or the bootloader goes back to the previous one at the next
+# reset. This lives in the bootloader, which OTA never replaces: set it now.
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# On a crash, save a core dump to the coredump partition (idf.py coredump-info).
+CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
+
 # Console and logs on the USB-C port (USB Serial/JTAG, COM4 on the dev PC), not on
 # UART0 (GPIO16/17, pads D6/D7), which stay quiet apart from the boot ROM's log.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y
