@@ -252,6 +252,7 @@ JSON over HTTP on port 80, plus one WebSocket. A sketch; names will change.
 | `PUT /api/input` | `{"input": 1}`: 1 = J6 row 1, 2 = row 2, 3 = test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
 | `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
+| `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
 | `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off; gain in dB |
 | `GET /api/presets`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply` | stored presets |
@@ -274,7 +275,12 @@ Parametric settings (example):
 ```
 
 Filter types: peak, low and high shelf, low and high pass, notch, all-pass (the RBJ
-"Audio EQ Cookbook" set). With `"link": true` the R list is ignored and L applies to
+"Audio EQ Cookbook" set), and `biquad`: raw coefficients for 48 kHz,
+`{"type": "biquad", "b0": …, "b1": …, "b2": …, "a1": …, "a2": …, "on": true}`, in the
+model's sign convention (H(z) = (b0 + b1 z⁻¹ + b2 z⁻²) / (1 + a1 z⁻¹ + a2 z⁻²), as
+`model/biquad.py`'s `Biquad`; not miniDSP's, see [9](#9-measurement-and-rew)). The
+REW import makes these, and they can sit in one list with designed bands (a REW set plus
+a shelf of one's own). With `"link": true` the R list is ignored and L applies to
 both channels. Requests are checked (frequency range, Q, gain limits, number of stages)
 and rejected with a reason before anything reaches the FPGA.
 
@@ -303,6 +309,11 @@ against the same model's sample-by-sample output, as the other cores are.
   returns, so the plot is what the FPGA does; a warning when the summed boost can clip
   against the preamp.
 - Presets: save, load, rename, delete, export / import as a JSON file.
+- **Import from REW:** pick a REW coefficient file (miniDSP format) and the channel
+  (L, R or both); the page sends it to `POST /api/eq/import/rew`, shows the bands it
+  read and their response, and adds them to the channel's list on confirmation
+  ([9](#9-measurement-and-rew)). Next to the button: which REW equaliser settings make
+  48 kHz files.
 - Status: input and lock, rate, mute, errors; input select (1, 2, generator).
 - Changes are sent after a short pause in dragging (for example 150 ms), not on every
   mouse move.
@@ -312,9 +323,59 @@ against the same model's sample-by-sample output, as the other cores are.
 - REW runs on a PC with the UMIK (REW API on localhost:4735, per the conversation
   record). A Python script on that PC reads REW's measurement or filter results and
   sends them to `PUT /api/eq` or `PUT /api/eq/coefficients`.
-- REW can export its EQ filters as text (frequency, gain, Q per filter); importing that
-  file in the web page is a small addition (**unverified**: check REW's export format).
+- REW can also export its EQ filters as text (type, frequency, gain, Q per filter:
+  "Export filter settings as text"), but its **coefficient** file is the better way
+  in (below): it needs no filter design on the XIAO, and REW's own filter types (which
+  are not all RBJ's) arrive exactly.
 - FIR correction later: designed on the PC (Python), uploaded as taps.
+
+**REW import, miniDSP coefficient format** (planned, 2026-12-07). REW's EQ window has
+"Save filter coefficients to file", which writes the biquad coefficients of the current
+filters "in a format suitable for use with the miniDSP software" (REW help, equaliser
+page, read 2026-12-07). The web page imports that file:
+
+- **Sign convention:** "the a1 and a2 coefficients are negated in the miniDSP format"
+  (REW help). miniDSP's a1, a2 are therefore our stored words −a1, −a2 (the FPGA keeps
+  `b0, b1, b2, −a1, −a2`), and the importer turns them into the model's convention:
+  `Biquad(b0, b1, b2, -a1_file, -a2_file)`. Getting this wrong mirrors every pole and
+  makes most filters unstable, so the stability check below catches it.
+- **Sample rate:** the file carries none, and our EQ runs at **48 kHz**. Coefficients
+  made for 96 kHz play every filter at half its frequency, with no error anywhere. The
+  REW equaliser setting decides the rate (REW help, read 2026-12-07):
+
+  | REW equaliser setting | Rate | Filters | Use |
+  |---|---|---|---|
+  | Generic (export format: miniDSP) | the measurement's (48 kHz with the UMIK at 48 kHz) | 20 | **yes**, the default: most filters; check the measurement's rate |
+  | MiniDSP Flex with Dirac Live | 48 kHz | 10 | yes |
+  | MiniDSP C-DSP 8x12 DL | 48 kHz | 10 | yes |
+  | MiniDSP 48 kHz plug-ins | 48 kHz | 6 | yes |
+  | MiniDSP 2x4 HD, Flex, nanoAVR, 96 kHz plug-ins | 96 kHz | 10, 10, 10, 5 | **no** |
+  | MiniDSP C-DSP 8x12 | 192 kHz | 10 | **no** |
+
+  The API takes `fs` and refuses anything but 48000, so the user has to say which rate
+  the file was made for. The page names the settings to use, and the response plot
+  (drawn from the imported coefficients at 48 kHz) shows wrong-rate files as the REW
+  curve shifted down an octave.
+- **Layout (unverified):** REW's help does not show the file. Expected, from miniDSP's
+  "advanced biquad" input: per filter a `biquadN,` line, then `b0=…,`, `b1=…,`,
+  `b2=…,`, `a1=…,`, `a2=…` lines, decimal numbers. The parser is lenient: `name=value`
+  pairs separated by commas, white space or line ends, grouped by the `biquadN`
+  headers. A real REW export becomes the test fixture before the parser is written
+  ([13](#13-open-questions)).
+- **Checks** before anything is accepted: every biquad has all five numbers; identity
+  stages (b0 = 1, the rest 0, as REW writes unused filters, **unverified**) are dropped;
+  each stage is stable (|a2| < 1 and |a1| < 1 + a2); every coefficient is in the EQ's
+  range (Cmod A7 ±8, MAX1000 ±4: a boost above about +12 dB can exceed the
+  MAX1000's); the stages fit next to the channel's other bands (32 per channel on the
+  Cmod A7, 16 on the MAX1000, from status byte 62). A file that fails one is refused
+  whole, with the reason.
+- **What it does not carry:** REW's preamp or overall gain; the page's preamp stays as
+  it is, and its clipping warning covers the imported boosts too.
+- **Where it runs:** on the XIAO (parse and check), as the rest of the filter
+  handling; the quantization is the same code as for designed bands, checked against
+  the model. The Python model gets the reference parser (planned, `model/rew_import.py`)
+  with golden vectors (file in, `Biquad`s and quantized words out), and the PC scripts
+  can use it to send a REW file through `PUT /api/eq/coefficients` without the page.
 
 ## 10. Security
 
@@ -376,6 +437,10 @@ console.
 - Where the XIAO sits in the final box, and one 5 V supply for both boards.
 - Whether the web page also controls the test generator (useful for measurements) or
   only the input select.
+- REW import: the exact layout of REW's miniDSP coefficient file and how it writes
+  unused filters. Save one real export (Generic equaliser, 48 kHz, a few filters of
+  each type) into the repo as the parser's test fixture, and check its response
+  against REW's plot.
 
 ## Sources
 
@@ -390,5 +455,12 @@ console.
   document; the items taken from them are marked **unverified**.
 - [max1000/README.md](../max1000/README.md): the command and record format, the
   resource use of the build.
+- REW help, read 2026-12-07: "Equaliser"
+  <https://www.roomeqwizard.com/help/help/html/equaliser.html> (equaliser settings,
+  their sample rates and filter counts, the negated a1 and a2, the export formats miniDSP
+  and SigmaStudio) and "EQ window"
+  <https://www.roomeqwizard.com/help/help/html/eqwindow.html> ("Save filter
+  coefficients to file", "Export filter settings as text"). Neither shows the
+  coefficient file's layout.
 - [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md): REW API, UMIK, FIR
   latency.
