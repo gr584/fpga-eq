@@ -553,6 +553,25 @@ tone is 6–7 dB lower against the same noise floor), −109.7 to −110.6 dB on
 muted, no zero run, no unlock. The other checks gave the figures above (dual sine THD+N
 −107.4 to −108.0 dB). Afterwards the host loads the flat EQ with bypass on.
 
+**After the EQ moved to `max1000/rtl/eq/` (2026-12-07),** the 2026-12-06 rebuild of
+[Results](#results) (status format 5, `eq_block_m10` inside `eq_rx_asrc`) programmed
+into SRAM, `selftest.py --eq` at the current rate (44.1 kHz +150 ppm source): **every
+check passed**. Every status record reports the EQ as `M10/16` (byte 62: the MAX1000's
+EQ, 16 biquads), and the host took its model and upload size from that. The incomplete
+upload was rejected with nothing changed; the tones (1001.41 Hz on A, 1496.73 Hz on B):
+
+| | A | B |
+|---|---|---|
+| EQ on (expected −8.000 / −0.990 dB) | −7.9939 dB | −0.9929 dB |
+| Bypass (expected −2.000 / −4.000 dB) | −1.9939 dB | −4.0028 dB |
+| Edited without clear (expected −7.000 dB) | −6.9939 dB | −0.9929 dB |
+
+The same offsets as on 2026-12-05 (within 0.007 dB of the model). THD+N −101.9 to
+−102.9 dB on A, −110.4 / −110.5 dB on B, −107.7 / −107.9 dB with bypass; never muted,
+no zero run, no CRC errors or drops, tracker period −0.00 ppm from the NCO's. The
+generator checks (sine, routing, silence, white, pink, sweep) passed as before. So the
+move and the shared block interface changed nothing on the board.
+
 (Old self-test build, dual sine; still the reference for input 3 with `W` 0.) MAX1000
 with only the USB cable, `selftest.py`, 2–20 s captures, hardware gear schedule, 1 s
 settling after lock:

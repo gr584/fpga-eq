@@ -273,7 +273,9 @@ After the input stops, the output decays to exactly 0; no limit cycles were foun
   an upload through the block's command ports.
 - **Hardware (`selftest.py`, `--eq`):** an incomplete upload rejected; a real EQ live
   with clear; bypass; a small edit without clear; flat again. Tone levels on the Juli@
-  recording within 0.007 dB of the model.
+  recording within 0.007 dB of the model (2026-12-05; again on 2026-12-07 after the move
+  to `max1000/rtl/eq/` with status format 5, the same levels to 0.0001 dB:
+  [max1000/README.md](../max1000/README.md#hardware-results-2026-11-30)).
 
 ## Next steps
 
