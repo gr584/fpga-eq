@@ -6,8 +6,10 @@ Seeed Studio XIAO ESP32C6 that talks to the FPGA over a UART.
 Status 2026-12-05: the FPGA side is **built**: the second command port (2026-12-04,
 tested in simulation) and the EQ commands (2026-12-05, tested in simulation and from the
 PC over USB on the board; [section 4](#4-fpga-side)). Everything else is **planned**: no
-firmware, no wiring, and no ESP32 toolchain is installed. The board is in hand but not
-connected. The wiring is in
+firmware and no wiring. Since 2026-12-07 ESP-IDF v6.1.1 is installed (Windows for
+builds and flashing, WSL for the Linux host target) and the XIAO is on the PC's USB
+(an ESP32-C6 with 4 MB flash, read with esptool), not yet connected to the FPGA. The
+wiring is in
 [control-board.md](control-board.md).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own
@@ -224,8 +226,8 @@ upgrade boards in CLAUDE.md.
 **Planned.** Proposed home: `esp32/` in this repo (firmware) with the web page in
 `esp32/web/`.
 
-- **Toolchain: ESP-IDF** (Espressif's framework, open source, CMake, runs on Linux
-  and Windows; our recommendation). It has everything needed: Wi-Fi station, mDNS,
+- **Toolchain: ESP-IDF v6.1.1** (Espressif's framework, open source, CMake, runs on Linux
+  and Windows; installed 2026-12-07, see CLAUDE.md "Tools"). It has everything needed: Wi-Fi station, mDNS,
   HTTP server with WebSocket, NVS key-value storage, a LittleFS/SPIFFS file system,
   OTA updates, and a Linux host target for unit tests of plain C code. The Arduino core
   for the ESP32-C6 would also work, but makes host testing and partitioning harder.
