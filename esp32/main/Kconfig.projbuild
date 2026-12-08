@@ -13,4 +13,31 @@ menu "EQ controller"
             The XIAO ESP32C6 has a ceramic antenna on the board and a U.FL connector
             for an external one; GPIO14 selects between them. Off: the ceramic antenna.
 
+    choice EQ_FPGA_LINK
+        prompt "FPGA link"
+        default EQ_FPGA_LINK_MOCK
+        help
+            Where the commands go and the status records come from.
+
+        config EQ_FPGA_LINK_UART
+            bool "UART1 to the FPGA (D4 TX, D5 RX, 1 Mbaud)"
+        config EQ_FPGA_LINK_MOCK
+            bool "Mock FPGA in software (nothing wired)"
+    endchoice
+
+    config EQ_FPGA_MOCK_A7
+        bool "Mock FPGA has the Cmod A7's EQ"
+        depends on EQ_FPGA_LINK_MOCK
+        default n
+        help
+            Off: the MAX1000's EQ (16 biquads, 256-word uploads). On: the Cmod A7's
+            (32 biquads, 1024-word uploads, changes take time and block A, X and Y).
+
+    config EQ_DEBUG_API
+        bool "Debug API (raw records and commands)"
+        default y
+        help
+            GET /api/debug/record and POST /api/debug/commands, for testing the link
+            from the PC (esp32/host/check_api.py).
+
 endmenu

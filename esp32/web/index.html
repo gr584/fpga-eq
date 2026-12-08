@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FPGA EQ</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>FPGA EQ</h1>
+  <span id="link-badge" class="badge">connecting…</span>
+</header>
+
+<p id="message" class="message" hidden></p>
+
+<main>
+  <section>
+    <h2>Input</h2>
+    <div class="choices" id="inputs">
+      <button type="button" data-input="1">Row 1 <small>optical</small></button>
+      <button type="button" data-input="2">Row 2 <small>coax</small></button>
+      <button type="button" data-input="3">Test generator</button>
+    </div>
+    <dl>
+      <dt>Receiver</dt><dd id="rx">–</dd>
+      <dt>Output</dt><dd id="muted">–</dd>
+      <dt>Activity</dt><dd id="activity">–</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>EQ</h2>
+    <div class="choices">
+      <button type="button" id="bypass">–</button>
+    </div>
+    <dl>
+      <dt>EQ</dt><dd id="eq-kind">–</dd>
+      <dt>Active bank</dt><dd id="eq-bank">–</dd>
+      <dt>Upload CRC</dt><dd id="eq-crc">–</dd>
+      <dt>Commits</dt><dd id="eq-commits">–</dd>
+    </dl>
+  </section>
+
+  <section>
+    <h2>Link and errors</h2>
+    <dl>
+      <dt>Status records</dt><dd id="records">–</dd>
+      <dt>Commands</dt><dd id="commands">–</dd>
+      <dt>S/PDIF errors</dt><dd id="errors">–</dd>
+      <dt>Wi-Fi</dt><dd id="wifi">–</dd>
+      <dt>Firmware</dt><dd id="firmware">–</dd>
+    </dl>
+  </section>
+</main>
+
+<script src="app.js"></script>
+</body>
+</html>

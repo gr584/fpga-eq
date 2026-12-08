@@ -16,6 +16,9 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # On a crash, save a core dump to the coredump partition (idf.py coredump-info).
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 
+# mDNS (managed component): its console commands need the console component; not used
+# CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
+
 # Console and logs on the USB-C port (USB Serial/JTAG, COM4 on the dev PC), not on
 # UART0 (GPIO16/17, pads D6/D7), which stay quiet apart from the boot ROM's log.
 CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG=y

@@ -1,0 +1,65 @@
+/* The real link: UART1 at 1 Mbaud, 8N1, on D4 (GPIO22, TX -> FPGA ctl_rxd) and D5
+ * (GPIO23, RX <- FPGA ctl_txd), docs/control-design.md section 2 and 3.
+ * Not yet tested against the FPGA (nothing wired, 2026-12-07). */
+#include "fpga_transport.h"
+
+#include "driver/gpio.h"
+#include "driver/uart.h"
+
+#define LINK_UART  UART_NUM_1
+#define LINK_BAUD  1000000
+#define PIN_TX     GPIO_NUM_22
+#define PIN_RX     GPIO_NUM_23
+#define RX_BUF     2048
+
+static esp_err_t uart_init(void)
+{
+    const uart_config_t cfg = {
+        .baud_rate = LINK_BAUD,
+        .data_bits = UART_DATA_8_BITS,
+        .parity = UART_PARITY_DISABLE,
+        .stop_bits = UART_STOP_BITS_1,
+        .flow_ctrl = UART_HW_FLOWCTRL_DISABLE,
+        .source_clk = UART_SCLK_DEFAULT,
+    };
+    esp_err_t err = uart_driver_install(LINK_UART, RX_BUF, 0, 0, NULL, 0);
+    if (err == ESP_OK) {
+        err = uart_param_config(LINK_UART, &cfg);
+    }
+    if (err == ESP_OK) {
+        err = uart_set_pin(LINK_UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    }
+    if (err == ESP_OK) {
+        /* idle high while nothing is connected, instead of a floating input */
+        err = gpio_pullup_en(PIN_RX);
+    }
+    return err;
+}
+
+static void uart_write(const uint8_t *data, size_t len)
+{
+    uart_write_bytes(LINK_UART, data, len);
+}
+
+/* Wait for the first byte only, then take what has arrived: uart_read_bytes() alone
+ * would wait for all `cap` bytes, holding a record back until the timeout. */
+static size_t uart_read(uint8_t *buf, size_t cap, TickType_t wait)
+{
+    if (cap == 0 || uart_read_bytes(LINK_UART, buf, 1, wait) != 1) {
+        return 0;
+    }
+    size_t avail = 0;
+    uart_get_buffered_data_len(LINK_UART, &avail);
+    if (avail > cap - 1) {
+        avail = cap - 1;
+    }
+    const int n = avail ? uart_read_bytes(LINK_UART, buf + 1, avail, 0) : 0;
+    return 1 + (n > 0 ? (size_t)n : 0);
+}
+
+const fpga_transport_t fpga_transport_uart = {
+    .name = "uart",
+    .init = uart_init,
+    .write = uart_write,
+    .read = uart_read,
+};

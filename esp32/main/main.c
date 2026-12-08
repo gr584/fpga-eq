@@ -1,8 +1,9 @@
 /* EQ controller firmware for the Seeed XIAO ESP32C6 (docs/control-design.md).
  *
- * Step 1: join the Wi-Fi and stay on it. The user LED blinks while the XIAO has no
- * address and stays on once it has one; the state is logged on the USB-C console
- * 5 s after boot and then every minute.
+ * Joins the Wi-Fi and stays on it, talks to the FPGA (or the mock FPGA) and serves the
+ * JSON API and the web page. The user LED blinks while the XIAO has no address and
+ * stays on once it has one; the state is logged on the USB-C console 5 s after boot
+ * and then every minute.
  *
  * An app installed by an OTA update starts on trial (rollback is on in the bootloader):
  * it marks itself valid once the Wi-Fi has an address, so an update that cannot get on
@@ -20,6 +21,8 @@
 #include "nvs_flash.h"
 
 #include "board.h"
+#include "fpga_link.h"
+#include "web.h"
 #include "wifi.h"
 
 #define TICK_MS          250
@@ -58,7 +61,9 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
+    fpga_link_start();
     wifi_start();
+    web_start();
 
     bool trial = app_on_trial();
     for (unsigned tick = 1;; tick++) {

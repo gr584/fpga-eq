@@ -150,6 +150,24 @@ bool wifi_connected(void)
     return s_has_ip;
 }
 
+bool wifi_info(char *ip, size_t ip_len, int *rssi)
+{
+    ip[0] = '\0';
+    *rssi = 0;
+    if (!s_has_ip) {
+        return false;
+    }
+    esp_netif_ip_info_t info;
+    wifi_ap_record_t ap;
+    if (esp_netif_get_ip_info(s_netif, &info) == ESP_OK) {
+        esp_ip4addr_ntoa(&info.ip, ip, (int)ip_len);
+    }
+    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) {
+        *rssi = ap.rssi;
+    }
+    return true;
+}
+
 void wifi_log_status(void)
 {
     if (!s_has_ip) {

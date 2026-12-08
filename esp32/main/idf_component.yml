@@ -1,0 +1,7 @@
+# Components from the ESP Component Registry (downloaded into managed_components/,
+# exact versions in dependencies.lock).
+dependencies:
+  idf:
+    version: ">=6.1.0"
+  espressif/cjson: "^1.7.19"
+  espressif/mdns: "^1.15.1"

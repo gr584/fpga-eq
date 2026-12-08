@@ -5,12 +5,12 @@ Seeed Studio XIAO ESP32C6 that talks to the FPGA over a UART.
 
 Status 2026-12-05: the FPGA side is **built**: the second command port (2026-12-04,
 tested in simulation) and the EQ commands (2026-12-05, tested in simulation and from the
-PC over USB on the board; [section 4](#4-fpga-side)). Everything else is **planned**: no
-firmware and no wiring. Since 2026-12-07 ESP-IDF v6.1.1 is installed (Windows for
-builds and flashing, WSL for the Linux host target) and the XIAO is on the PC's USB
-(an ESP32-C6 with 4 MB flash, read with esptool), not yet connected to the FPGA. The
-wiring is in
-[control-board.md](control-board.md).
+PC over USB on the board; [section 4](#4-fpga-side)). The XIAO's firmware is **started**
+(2026-12-07, [esp32/README.md](../esp32/README.md)): Wi-Fi, mDNS (`eq.local`), the FPGA
+link with the mock FPGA, and part of the API (status, input, bypass) with a status page,
+all tested on the XIAO over Wi-Fi. Not yet: EQ settings and filter design, presets,
+WebSocket, OTA, password; no wiring (the UART link is written, not tested). The wiring
+is in [control-board.md](control-board.md).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own
 design), **our estimate**, **planned**.
@@ -223,8 +223,10 @@ upgrade boards in CLAUDE.md.
 
 ## 5. ESP32 firmware
 
-**Planned.** Proposed home: `esp32/` in this repo (firmware) with the web page in
-`esp32/web/`.
+**Started** 2026-12-07 in `esp32/` ([esp32/README.md](../esp32/README.md)), the web
+page in `esp32/web/`. Decided 2026-12-07: the page is **embedded in the firmware**, not
+stored on LittleFS, so an OTA update replaces firmware and page together and flashing
+the firmware never overwrites the presets; LittleFS keeps the user's data only.
 
 - **Toolchain: ESP-IDF v6.1.1** (Espressif's framework, open source, CMake, runs on Linux
   and Windows; installed 2026-12-07, see CLAUDE.md "Tools"). It has everything needed: Wi-Fi station, mDNS,
@@ -234,8 +236,8 @@ upgrade boards in CLAUDE.md.
 - **Tasks:** Wi-Fi + mDNS (`eq.local`); HTTP server (static page + JSON API +
   WebSocket); FPGA link (UART1, sends commands, parses status records, keeps the latest
   status); preset store; filter design.
-- **Storage** (4 MB flash): two OTA app slots, NVS for settings and Wi-Fi credentials,
-  a file system for the web page and the presets (JSON, plus FIR taps later). Built
+- **Storage** (4 MB flash): two OTA app slots (each with the web page), NVS for settings
+  and Wi-Fi credentials, a file system for the presets (JSON, plus FIR taps later). Built
   2026-12-07 ([esp32/partitions.csv](../esp32/partitions.csv)): two 1.5 MB app slots,
   24 KB NVS, 832 KB LittleFS, 64 KB core dump; rollback on in the bootloader.
 - **Start-up:** connect Wi-Fi; read a status record (`T`); if the FPGA's active checksum is not
@@ -243,12 +245,17 @@ upgrade boards in CLAUDE.md.
   check runs whenever a status record shows a checksum change the XIAO did not make
   (FPGA reset or reprogrammed).
 - **Mock FPGA:** a build option that answers the link in software, so the firmware and
-  the web page can be developed and tested with the XIAO alone, nothing wired.
+  the web page can be developed and tested with the XIAO alone, nothing wired. Built
+  2026-12-07 (`esp32/main/fpga_mock.c`): it speaks the byte protocol (command frames in,
+  format-5 records out), so the firmware's parser and link code are the real ones and
+  only the transport changes for the UART.
 - **Console and logs** on USB-C (USB Serial/JTAG), also used for flashing.
 
 ## 6. HTTP API
 
-JSON over HTTP on port 80, plus one WebSocket. A sketch; names will change.
+JSON over HTTP on port 80, plus one WebSocket. A sketch; names will change. Built
+2026-12-07: `GET /api/status`, `PUT /api/input`, `PUT /api/bypass`, and two debug
+requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 
 | Method, path | Body / answer |
 |---|---|
