@@ -273,12 +273,19 @@ class Status:
         """Exact internal source frame rate in Hz of the nominal clock (clk_hz)."""
         return self.ui_inc / 2.0 ** 32 * self.clk_hz / 128
 
+    @property
+    def out_div(self) -> int:
+        """System clocks per output sample: the clock is a multiple of 48 kHz by design
+        (2048 at 98.3 MHz on the MAX1000 and in the Cmod A7's 12 MHz build, 1888 at
+        90.625 MHz in clock plan D), so the nominal clock in the record gives it."""
+        return round(self.clk_hz / 48000)
+
     def inc_cycles_per_output(self, inc: int) -> float:
         """Exact output tone of the internal source for a phase increment inc (cycles per
         frame * 2^32): cycles per 48 kHz output sample (source and output share the
-        clock: inc / 2^32 per frame, ui_inc / 2^32 * clk / 128 frames per clock,
-        clk / 2048 outputs per clock)."""
-        return inc * self.ui_inc / 2.0 ** 60
+        clock: inc / 2^32 per frame, ui_inc / 2^32 / 128 frames per clock, out_div
+        clocks per output; with out_div 2048 that is inc * ui_inc / 2^60)."""
+        return inc * self.ui_inc * self.out_div / 2.0 ** 71
 
     def tone_cycles_per_output(self, k: int) -> float:
         """The same for the dual sine's step k (inc = k << 20): k * ui_inc / 2^40."""
@@ -311,19 +318,29 @@ class Status:
 DIP_AIN_DIVIDER = 3.32
 
 
+# Clock plan D on the Cmod A7: the system clock is the 50 MHz oscillator X501 through a
+# PLL; the sensor packet (format 2) counts the board's 12 MHz against it.
+OSC_NOMINAL_HZ = 50_000_000
+REF_NOMINAL_HZ = 12_000_000
+
+
 @dataclass
 class Sensors:
     """A board sensor packet ('V'; cmoda7/rtl/cmoda7_sensors.vhd). Little-endian:
 
-        0      b0 XADC results valid, b1 oscillator count valid, b2 the PLL on the
-               oscillator is locked (clock plan D's settings; not the design's clock)
-        1      format version (1)
+        0      b0 XADC results valid, b1 count valid, b2 the PLL is locked
+        1      format version (2; 1 = the Cmod A7's 12 MHz build, below)
         2..13  XADC result registers (12-bit result in bits 15..4): temperature,
                VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16)
-        14..17 oscillator (DIP pin 18) cycles in the last gate
+        14..17 the board's 12 MHz cycles in the last gate (version 1: the oscillator X501's)
         18..21 the gate, in system clock cycles
-        22     PLL lock losses since reset (mod 256)
-        23     reserved (0)
+        22     PLL lock losses since configuration (mod 256; version 1: the trial PLL's,
+               since reset)
+        23     watchdog resets of the PLL since configuration (mod 256; version 1: 0)
+
+    Version 2 runs on X501 (clock plan D), so the count compares the 12 MHz with X501:
+    X501 = 12 MHz * gate / count * 50 MHz / clk_hz, with the 12 MHz as the reference.
+    Version 1 ran on the 12 MHz and counted X501: X501 = count * clk_hz / gate.
 
     Conversions (AMD UG480, the 7-series XADC): temperature = code * 503.975 / 4096 -
     273.15 degC; supplies = code / 4096 * 3 V; auxiliary inputs = code / 4096 * 1 V
@@ -331,14 +348,15 @@ class Sensors:
     reads as full scale (code 4095)."""
     seq: int
     xadc_ok: bool
-    osc_ok: bool
+    osc_ok: bool                # the count is valid (a gate completed)
     version: int
     raw: tuple                  # the six result registers, as read
-    osc_count: int
+    osc_count: int              # the count field (version 2: 12 MHz cycles)
     gate: int
     pll_locked: bool
     pll_losses: int
     payload: bytes              # the packet's payload as received
+    wd_resets: int = 0
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Sensors":
@@ -346,7 +364,13 @@ class Sensors:
                    raw=struct.unpack_from("<6H", p, 2),
                    osc_count=struct.unpack_from("<I", p, 14)[0],
                    gate=struct.unpack_from("<I", p, 18)[0],
-                   pll_locked=bool(p[0] & 4), pll_losses=p[22], payload=bytes(p))
+                   pll_locked=bool(p[0] & 4), pll_losses=p[22], wd_resets=p[23],
+                   payload=bytes(p))
+
+    @property
+    def counts_ref(self) -> bool:
+        """The count is the 12 MHz's (version 2), not X501's (version 1)."""
+        return self.version >= 2
 
     def code(self, i: int) -> int:
         return self.raw[i] >> 4
@@ -375,7 +399,17 @@ class Sensors:
         return self.code(4 if pin == 15 else 5) >= 4095
 
     def osc_hz(self, clk_hz: float) -> float:
-        """The oscillator's frequency measured against a system clock of clk_hz."""
+        """X501's frequency: version 1 counted it against the system clock (clk_hz,
+        from the 12 MHz); version 2 counts the 12 MHz against the system clock (from
+        X501), with the 12 MHz as the reference."""
+        if not self.gate or not self.osc_count:
+            return float("nan") if self.counts_ref or not self.gate else 0.0
+        if self.counts_ref:
+            return REF_NOMINAL_HZ * self.gate / self.osc_count * OSC_NOMINAL_HZ / clk_hz
+        return self.osc_count * clk_hz / self.gate
+
+    def ref_hz(self, clk_hz: float) -> float:
+        """Version 2: the 12 MHz measured against the nominal system clock."""
         return self.osc_count * clk_hz / self.gate if self.gate else float("nan")
 
     def line(self, clk_hz: float) -> str:
@@ -385,10 +419,21 @@ class Sensors:
         x = (f"temp {self.temp_c:.1f} C, VCCINT {self.vccint:.3f} V, VCCAUX "
              f"{self.vccaux:.3f} V, VCCBRAM {self.vccbram:.3f} V, DIP 15 {pin(15)}, "
              f"DIP 16 {pin(16)}") if self.xadc_ok else "XADC not read yet"
-        o = (f"oscillator {self.osc_hz(clk_hz) / 1e6:.6f} MHz ({self.osc_count} cycles in "
-             f"{self.gate} clocks)") if self.osc_ok else "oscillator not measured yet"
-        pll = (f"PLL on it {'locked' if self.pll_locked else 'NOT locked'}, "
-               f"{self.pll_losses} lock losses")
+        if not self.osc_ok:
+            o = "not counted yet"
+        elif self.counts_ref:
+            o = (f"12 MHz {self.ref_hz(clk_hz) / 1e6:.6f} MHz by the X501 clock "
+                 f"({self.osc_count} cycles in {self.gate} clocks) -> oscillator "
+                 f"{self.osc_hz(clk_hz) / 1e6:.6f} MHz")
+        else:
+            o = (f"oscillator {self.osc_hz(clk_hz) / 1e6:.6f} MHz ({self.osc_count} cycles "
+                 f"in {self.gate} clocks)")
+        if self.counts_ref:
+            pll = (f"PLL {'locked' if self.pll_locked else 'NOT locked'}, "
+                   f"{self.pll_losses} lock losses, {self.wd_resets} watchdog resets")
+        else:
+            pll = (f"PLL on it {'locked' if self.pll_locked else 'NOT locked'}, "
+                   f"{self.pll_losses} lock losses")
         return f"#{self.seq:3d} sensors: {x}; {o}; {pll}"
 
 

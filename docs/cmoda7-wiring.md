@@ -88,13 +88,12 @@ from above with JA up, as in the DIP drawing, the opening faces away from you:
 
 ## 3. The 50 MHz oscillator X501
 
-**Wired 2026-12-11, runs at 50.000128 MHz, locks plan D's PLL.** The oscillator for
-clock step 3 (plan D: a PLL makes 362.5 MHz and 90.625 MHz from it;
-[cmod-a7-transition.md](cmod-a7-transition.md#clock)). The design still runs on the
-board's 12 MHz (step 1) until steps 2 and 3 are built; meanwhile it counts X501's
-cycles and runs that PLL on it (outputs unused), so the board sensors report X501's
-frequency and the PLL's lock
-([Checking it](#checking-it-the-board-sensors)).
+**Wired 2026-12-11, runs at 50.000128 MHz; the design's clock since 2026-12-12.**
+Clock plan D: a PLL makes 362.5 MHz and 90.625 MHz from it
+([cmod-a7-transition.md](cmod-a7-transition.md#clock)). Without X501 nothing in the
+design runs, and LD2 (the PLL's lock) stays dark. The board sensors report X501's
+frequency (from a count of the board's 12 MHz against the X501-derived clock) and the
+PLL's lock losses ([Checking it](#checking-it-the-board-sensors)).
 
 ### Which pin
 
@@ -197,7 +196,9 @@ prints and checks it. `cmoda7/rtl/cmoda7_sensors.vhd` reads the FPGA's XADC (die
 temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16), counts X501's cycles over
 2^26 system clocks (0.68 s), and reports the lock of a trial PLL that X501 drives with
 clock plan D's settings (×29, VCO 1450 MHz; its outputs are not used until clock
-step 3). First run, 2026-12-11 (the PLL added 2026-12-12):
+step 3). That was the 12 MHz build (sensor format 1); since clock plan D (format 2) it
+counts the 12 MHz against the X501-derived clock instead. First run, 2026-12-11 (the PLL
+added 2026-12-12):
 
 | Reading | Value | Check |
 |---|---|---|

@@ -1,11 +1,15 @@
-# Cmod A7-35T constraints for cmoda7_top (clock step 1: the board's 12 MHz).
+# Cmod A7-35T constraints for cmoda7_top (clock plan D: a PLL on the 50 MHz oscillator X501).
 # Pins from Digilent's Cmod-A7-Master.xdc (rev. B), checked against the reference
 # manual and schematics rev. B.1 / C.0 (docs/cmod-a7-transition.md, sections 2 and 5).
 # All banks are 3.3 V (HR).
 
-## Clock: 12 MHz from the FT2232HQ on L17 (MRCC, bank 14)
+## 12 MHz from the FT2232HQ on L17 (MRCC, bank 14). Since clock plan D only counted
+## (cmoda7_sensors): its Gray-coded counter crosses into the core clock through two
+## flip-flops, the crossing's delay bounded so the sampled bits never straddle more than
+## one count.
 set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS33} [get_ports clk12m]
 create_clock -name clk12m -period 83.333 [get_ports clk12m]
+set_max_delay -datapath_only -from [get_cells u_sens/gref_reg[*]] -to [get_cells u_sens/g_s1_reg[*]] 10.000
 
 ## USB-UART (names from the FPGA's side; Digilent: uart_txd_in J17, uart_rxd_out J18)
 set_property -dict {PACKAGE_PIN J17 IOSTANDARD LVCMOS33} [get_ports uart_rxd]
@@ -32,14 +36,20 @@ set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports led_g]
 set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports led_b]
 
 ## Oscillator X501 (50 MHz, Abracon ACHL-50.000MHZ-EK) on DIP pin 18 = pio18, N3
-## (IO_L12P_T1_MRCC_35), wired 2026-12-11 (docs/cmoda7-wiring.md). Pull-down: the count
-## reads 0, not noise, if it is unplugged. Only counted for now (cmoda7_sensors): its
-## Gray-coded counter crosses into the core clock through two flip-flops; the delay of
-## that crossing is bounded to half an oscillator period, so the sampled bits never
-## straddle more than one count.
+## (IO_L12P_T1_MRCC_35), wired 2026-12-11 (docs/cmoda7-wiring.md): the design's clock
+## through the PLL in cmoda7_clock (90.625 and 362.5 MHz; Vivado derives both).
+## Pull-down: an unplugged pin sits low instead of floating.
 set_property -dict {PACKAGE_PIN N3 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports clk50m]
 create_clock -name clk50m -period 20.000 [get_ports clk50m]
-set_max_delay -datapath_only -from [get_cells u_sens/g50_reg[*]] -to [get_cells u_sens/g_s1_reg[*]] 10.000
+
+## CFGMCLK (STARTUPE2, 65 MHz nominal, +/-50 %): the PLL watchdog in cmoda7_clock,
+## constrained at its fastest. Its only crossings: the PLL's LOCKED in (two flip-flops)
+## and the watchdog's Gray-coded count out, which changes at most every 10 ms.
+create_clock -name cfgmclk -period 10.000 [get_pins u_clk/u_startup/CFGMCLK]
+set_max_delay -datapath_only -from [get_cells u_clk/wd_gray_reg[*]] -to [get_cells u_clk/wd_s1_reg[*]] 10.000
+## The PLL's LOCKED is asynchronous to every clock: the first flip-flop of each of its
+## three synchronisers (core reset, watchdog, sensor packet).
+set_false_path -to [get_cells {u_clk/lock_sync_reg[0] u_clk/wl_s_reg[0] u_sens/lk_s_reg[0]}]
 
 ## XADC auxiliary inputs on DIP pins 15 (VAUX4) and 16 (VAUX12), through the board's
 ## 2.32 kohm / 1 kohm dividers (Digilent's xa_p / xa_n). Pin 15 carries the 3.3 V rail
@@ -50,7 +60,7 @@ set_property -dict {PACKAGE_PIN H2 IOSTANDARD LVCMOS33} [get_ports vauxp12]
 set_property -dict {PACKAGE_PIN J2 IOSTANDARD LVCMOS33} [get_ports vauxn12]
 
 ## Asynchronous I/O: inputs are synchronised in the core, outputs come from registers
-## (S/PDIF, UART: in the IOB) or are LEDs.
+## (S/PDIF: the OSERDESE2; UART: in the IOB) or are LEDs (LD2: the PLL's LOCKED).
 set_false_path -from [get_ports {uart_rxd ctl_rxd btn spdif_in1 spdif_in2}]
 set_false_path -to [get_ports {uart_txd ctl_txd spdif_out1 spdif_out2 led1 led2 led_r led_g led_b}]
 

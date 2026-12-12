@@ -29,17 +29,22 @@ set wns [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -setup]]
 set whs [get_property SLACK [get_timing_paths -max_paths 1 -nworst 1 -hold]]
 puts "CHECK: setup WNS $wns ns, hold WHS $whs ns"
 
-# Each output register must sit in its pin's OLOGIC (IOB = TRUE).
-foreach r {out1_reg out2_reg utx_reg ctx_reg} {
+# Each UART output register must sit in its pin's OLOGIC (IOB = TRUE); each S/PDIF
+# output comes from an OSERDESE2, which is always in its pin's OLOGIC.
+foreach r {utx_reg ctx_reg} {
   set c [get_cells ${r}_reg]
   set site [get_property SITE_TYPE [get_sites -of_objects $c]]
   puts "CHECK: register $r in $site"
 }
+foreach c [get_cells -hierarchical -filter {REF_NAME == OSERDESE2}] {
+  set site [get_property SITE_TYPE [get_sites -of_objects $c]]
+  puts "CHECK: register $c in $site"
+}
 
-# MMCM as built (proves the fractional settings are legal).
-set m [get_cells -hierarchical -filter {REF_NAME == MMCME2_ADV}]
-foreach p {DIVCLK_DIVIDE CLKFBOUT_MULT_F CLKOUT0_DIVIDE_F} {
-  puts "CHECK: MMCM $p = [get_property $p $m]"
+# PLL as built (clock plan D).
+set m [get_cells -hierarchical -filter {REF_NAME == PLLE2_ADV}]
+foreach p {DIVCLK_DIVIDE CLKFBOUT_MULT CLKOUT0_DIVIDE CLKOUT1_DIVIDE} {
+  puts "CHECK: PLL $p = [get_property $p $m]"
 }
 foreach clk [get_clocks] {
   puts [format "CHECK: clock %-24s period %8.4f ns = %.6f MHz" $clk [get_property PERIOD $clk] [expr {1000.0 / [get_property PERIOD $clk]}]]

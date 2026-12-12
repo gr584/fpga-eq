@@ -448,18 +448,19 @@ any status record that is due:
 
 | Byte | Field (little-endian; the board top fills them: `cmoda7/rtl/cmoda7_sensors.vhd`) |
 |---|---|
-| 0 | b0 XADC results valid, b1 oscillator count valid, b2 the PLL on the oscillator is locked (clock plan D's settings; its outputs are not used yet) |
-| 1 | sensor format version (1) |
+| 0 | b0 XADC results valid, b1 count valid (a gate done), b2 the PLL is locked |
+| 1 | sensor format version (2 since 2026-12-12, clock plan D; 1 in the 12 MHz build) |
 | 2..13 | XADC result registers (12-bit result in bits 15..4): die temperature, VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16) |
-| 14..17 | oscillator (DIP pin 18) cycles in the last gate |
-| 18..21 | the gate, in system clock cycles (2^26, 0.68 s) |
-| 22 | PLL lock losses since reset (mod 256) |
-| 23 | reserved (0) |
+| 14..17 | the board's 12 MHz cycles in the last gate (format 1: the oscillator X501's) |
+| 18..21 | the gate, in system clock cycles (2^26: 0.74 s at 90.625 MHz) |
+| 22 | PLL lock losses since configuration (mod 256; format 1: the trial PLL's, since reset) |
+| 23 | watchdog resets of the PLL since configuration (mod 256; format 1: 0) |
 
 `selftest_proto.Sensors` converts them (temperature = code × 503.975 / 4096 − 273.15 °C,
 supplies = code / 4096 × 3 V, DIP pins = code / 4096 × 3.32 V through the board's
-divider, oscillator = count × clock / gate); `selftest.py --board cmoda7 --sensors`
-reads and checks them. Hosts that don't know the type skip it (the XIAO's parser
+divider; X501 = 12 MHz × gate / count × 50 MHz / clock, the 12 MHz taken as the
+reference, because the system clock comes from X501; format 1: X501 = count × clock /
+gate); `selftest.py --board cmoda7 --sensors` reads and checks them. Hosts that don't know the type skip it (the XIAO's parser
 does). Format versions 1 and 2 also had audio packets (`S` 0x53 stereo, `A`
 0x41 / `B` 0x42 mono, 16 frames each); versions 3 to 5 have none.
 

@@ -101,7 +101,7 @@ class Out:
                 f"unlocked, good runs (input, length) {r}")
 
 
-def _load(root: Path, output_path: str):
+def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
     pr = _proto(root)
     data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
     p = pr.Parser()
@@ -109,7 +109,7 @@ def _load(root: Path, output_path: str):
     print(f"{len(data)} bytes, {len(st)} status records, crc errors {p.crc_errors}, "
           f"bytes skipped {p.skipped}, left over {len(p.buf)}")
     ok = (p.crc_errors == 0 and p.skipped == 0 and len(p.buf) < pr.LEN_STATUS + 7 and len(st) >= 2
-          and all(s.version == pr.ST_VERSION and s.clk_hz == CLK_HZ for s in st))
+          and all(s.version == pr.ST_VERSION and s.clk_hz == clk_hz for s in st))
     for s in st:
         print("  " + s.line())
     out = Out(Path(output_path) / "audio.txt")
@@ -148,11 +148,12 @@ def _no_drops(s) -> bool:
     return s.status_drops == 0 and s.fifo_ovf == 0
 
 
-def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int):
+def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int,
+           clk_hz: int = CLK_HZ):
     """'default' and 'commands': the final status and the dual sine."""
     def post(output_path: str) -> bool:
         from model import testgen_tables as tt  # noqa: PLC0415
-        pr, st, out, ok = _load(root, output_path)
+        pr, st, out, ok = _load(root, output_path, clk_hz)
         s = st[-1]
         exp_per = s.expected_period()
         per_ppm = (s.period / 65536.0 / exp_per - 1) * 1e6
@@ -529,6 +530,12 @@ def configure(vu, lib, root):
         name="44100Hz_+150ppm",
         generics=dict(G_FS_CODE=2, G_PPM=150, G_RUN_US=11000),
         post_check=_check(root, 2, 1, 0, 1))
+    # The Cmod A7's clock plan D (90.624 MHz, 1888 clocks per output, 4 output bits per
+    # clock): the host takes the divider from the record's clock (Status.out_div).
+    tb.test("default").add_config(
+        name="44100Hz_+150ppm_planD",
+        generics=dict(G_FS_CODE=2, G_PPM=150, G_RUN_US=11000, G_PLAN_D=True),
+        post_check=_check(root, 2, 1, 0, 1, clk_hz=90_624_000))
     tb.test("commands").add_config(
         name="44100Hz_to_96000Hz",
         generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),

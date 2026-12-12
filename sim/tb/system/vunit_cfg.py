@@ -1,6 +1,7 @@
 """VUnit configurations for the end-to-end system testbench tb_eq_system.
 
-S/PDIF source (testbench spdif_tx, own clock) -> eq_rx_asrc (98.304 MHz) -> logged
+S/PDIF source (testbench spdif_tx, own clock) -> eq_rx_asrc (98.304 MHz; the _planD
+configurations: the Cmod A7's clock plan D at 90.624 MHz) -> logged
 output stream and spdif_o. The EQ in eq_rx_asrc (the Cmod A7's; G_EQ_M10: the
 MAX1000's) stays in bypass after reset except in the `eq` configurations, which upload
 one stage (a -6 dB peak at 1 kHz, Q 0.7) and a gain of 0.5 into both channels through
@@ -40,7 +41,7 @@ from model import analysis as an
 from model import eq_iir, eq_iir_m10
 from model import spdif
 
-FS_OUT = 48000.0                     # clk / 2048 with clk = 98.304 MHz exactly
+FS_OUT = 48000.0                     # clk / 2048 at 98.304 MHz, clk / 1888 at 90.624 MHz
 AMP = 10 ** (-1 / 20) * 8388607.0    # must match tb_eq_system.AMP
 TONES = (1000.0, 997.0)              # channel A, B (nominal-fs units)
 SETTLE = 32                          # outputs skipped after the lock before analysis
@@ -434,3 +435,34 @@ def configure(vu, lib, root):
         name="44100Hz_to_32000Hz",
         generics=dict(G_FS_HZ=44100, G_PPM=200, G_FS2_HZ=32000, G_PPM2=-200, G_N_OUT=n_short, **FAST),
         post_check=_check("rate_change", -200))
+    # The Cmod A7's clock plan D (G_PLAN_D: 90.624 MHz, 1888 clocks per output, four
+    # output bits per clock, a UI of 59 bits; the testbench checks every run of the
+    # output's bit stream): the rate extremes for the receiver (96 kHz: 7.4 clocks per
+    # UI, with the optical receiver's distortion) and the tracker (32 kHz: 2832 clocks
+    # per input sample), a rate change, a glitch and the EQ.
+    for fs, ppm in ((44100, 200), (32000, -200)):
+        tb.test("tone").add_config(
+            name=f"{fs}Hz_{ppm:+d}ppm_planD",
+            generics=dict(G_FS_HZ=fs, G_PPM=ppm, G_N_OUT=n_out, G_PLAN_D=True, **FAST),
+            post_check=_check("tone", ppm))
+    tb.test("tone").add_config(
+        name="96000Hz_+200ppm_pwd25ns_jit7500ps_planD",
+        generics=dict(G_FS_HZ=96000, G_PPM=200, G_N_OUT=n_out, G_DCD_PS=25000, G_JIT_PS=7500,
+                      G_PLAN_D=True, **FAST),
+        post_check=_check("tone", 200))
+    tb.test("tone").add_config(
+        name="48000Hz_+200ppm_eq_planD",
+        generics=dict(G_FS_HZ=48000, G_PPM=200, G_N_OUT=n_out + EQ_SETTLE, **FAST,
+                      G_EQ_FILE=EQ_FILE, G_PLAN_D=True),
+        pre_config=_eq_pre(False),
+        post_check=_check("tone", 200, eq=True))
+    tb.test("rate_change").add_config(
+        name="96000Hz_to_44100Hz_planD",
+        generics=dict(G_FS_HZ=96000, G_PPM=-150, G_FS2_HZ=44100, G_PPM2=150, G_N_OUT=n_short,
+                      G_PLAN_D=True, **FAST),
+        post_check=_check("rate_change", 150))
+    tb.test("glitch").add_config(
+        name="96000Hz_-200ppm_pwd20ns_jit5000ps_planD",
+        generics=dict(G_FS_HZ=96000, G_PPM=-200, G_N_OUT=n_short, G_DCD_PS=20000,
+                      G_JIT_PS=5000, G_PLAN_D=True, **FAST),
+        post_check=_check_glitch(-200))

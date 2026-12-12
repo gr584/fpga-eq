@@ -109,12 +109,19 @@ entity tb_selftest is
     -- board sensors ('sensors')
     G_SENSORS   : boolean := false;
     G_SN_T1_US  : natural := 3000;
-    G_SN_T2_US  : natural := 6000
+    G_SN_T2_US  : natural := 6000;
+    -- the Cmod A7's clock plan D: 90.624 MHz (1888 * 48 kHz), 1888 clocks per output,
+    -- four output bits per clock (the status record's clock tells the host the divider)
+    G_PLAN_D    : boolean := false
   );
 end entity;
 
 architecture tb of tb_selftest is
-  constant CLK_HZ  : natural := 98_304_000;
+  function sel(c : boolean; a, b : natural) return natural is
+  begin
+    if c then return a; else return b; end if;
+  end function;
+  constant CLK_HZ  : natural := sel(G_PLAN_D, 90_624_000, 98_304_000);
   constant T_CLK   : real := 1.0e15 / real(CLK_HZ);   -- fs
   constant BAUD    : natural := 1_000_000;
   constant T_BIT   : time := 1 sec / BAUD;
@@ -162,7 +169,8 @@ begin
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
-      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS)
+      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS,
+      G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,

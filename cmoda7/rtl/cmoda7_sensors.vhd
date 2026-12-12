@@ -1,43 +1,39 @@
 -- Cmod A7 board sensors for eq_board_core's 'V' packet (G_SENSORS): the FPGA's XADC
--- (die temperature, VCCINT, VCCAUX, VCCBRAM, and the two DIP analog inputs) and a
--- frequency count of the external oscillator X501 on DIP pin 18.
+-- (die temperature, VCCINT, VCCAUX, VCCBRAM, and the two DIP analog inputs), a
+-- frequency count of the board's 12 MHz, and the PLL's lock counters (cmoda7_clock).
 --
 -- XADC: continuous sequencer over the calibration, temperature, VCCINT, VCCAUX,
 -- VCCBRAM, VAUX4 (DIP pin 15) and VAUX12 (DIP pin 16), each the average of 16 samples;
--- ADC clock = clk / 4 (24.6 MHz at 98.3 MHz). The INIT values are the ones Vivado
--- 2026.2's XADC Wizard generated for these settings (DCLK 98.3077 MHz, 1 MSPS,
--- continuous sequence, 16-sample averaging, calibration on; user temperature and supply
--- alarms off, over-temperature alarm on; 2026-12-11). After each end of sequence the
--- DRP reader copies the six result registers. On the board DIP pins 15 and 16 pass a
--- 2.32 kohm / 1 kohm divider (and 140 ohm, 1 nF) before the XADC, so 3.3 V on pin 15
--- reads as 0.994 V of the 1 V unipolar range (docs/cmoda7-wiring.md).
+-- ADC clock = clk / 4 (22.7 MHz at 90.625 MHz; at most 26 MHz). The INIT values are
+-- the ones Vivado 2026.2's XADC Wizard generated for these settings (DCLK 98.3077 MHz,
+-- 1 MSPS, continuous sequence, 16-sample averaging, calibration on; user temperature
+-- and supply alarms off, over-temperature alarm on; 2026-12-11); at 90.625 MHz the
+-- same divider gives 0.87 MSPS. After each end of sequence the DRP reader copies the
+-- six result registers. On the board DIP pins 15 and 16 pass a 2.32 kohm / 1 kohm
+-- divider (and 140 ohm, 1 nF) before the XADC, so 3.3 V on pin 15 reads as 0.994 V of
+-- the 1 V unipolar range (docs/cmoda7-wiring.md).
 --
--- Oscillator: a 32-bit counter clocked by clk50 (the pin through a BUFG), Gray coded,
--- synchronised into clk (two flip-flops; cmoda7.xdc bounds the crossing's delay) and
--- sampled every 2^G_GATE_LOG2 clocks: the difference is the oscillator's cycles in that
--- gate (f = count * clk_hz / 2^G_GATE_LOG2; 50 MHz: about 34.1 M counts in 0.68 s).
--- With no oscillator the count is 0.
---
--- PLL: a PLLE2_BASE fed by the oscillator pin with clock plan D's settings (D = 1, M = 29,
--- VCO 1450 MHz; CLKOUT0 / 4 = 362.5 MHz, CLKOUT1 / 16 = 90.625 MHz;
--- docs/cmod-a7-transition.md "Clock"). Its outputs are not used yet: it only proves that
--- the oscillator can drive the PLL that clock step 3 will use (it then becomes the
--- clock tile in the top). Its LOCKED is synchronised into clk; while it stays low for
--- 2^20 clocks (10.7 ms) the PLL gets a 16-clock reset, so it locks again after the
--- oscillator starts or comes back (the PLL locks in well under 1 ms). Lock losses after
--- the first lock are counted.
+-- 12 MHz count: since clock plan D the system clock comes from X501 (cmoda7_clock), so
+-- X501 can no longer be counted against it; the board's 12 MHz (from the FT2232HQ, L17)
+-- is counted instead, the same comparison the other way round. A 32-bit counter clocked
+-- by clk_ref (the 12 MHz through a BUFG), Gray coded, synchronised into clk (two
+-- flip-flops; cmoda7.xdc bounds the crossing's delay) and sampled every 2^G_GATE_LOG2
+-- clocks: the difference is the 12 MHz's cycles in that gate (about 8.89 M in 0.74 s).
+-- The host takes the 12 MHz as the reference: X501 = 12 MHz * gate / count * 16 / 29.
+-- Nothing else uses the 12 MHz: without it the count is 0 and the design runs on.
 --
 -- sens (byte i = sens(8i+7 downto 8i), little-endian fields):
---   0      b0 XADC results read (at least one sequence), b1 an oscillator gate done,
---          b2 the PLL on the oscillator is locked
---   1      sensor format version (1)
+--   0      b0 XADC results read (at least one sequence), b1 a 12 MHz gate done,
+--          b2 the PLL is locked (synchronised; always 1 while the core runs)
+--   1      sensor format version (2; 1 was the 12 MHz build: X501 counted in 14..17,
+--          the trial PLL's lock losses since reset in 22)
 --   2..3   temperature   4..5 VCCINT   6..7 VCCAUX   8..9 VCCBRAM
 --   10..11 VAUX4 (DIP pin 15)   12..13 VAUX12 (DIP pin 16)
 --          (XADC result registers: the 12-bit result in bits 15..4)
---   14..17 oscillator cycles in the last gate
+--   14..17 12 MHz cycles in the last gate
 --   18..21 the gate, in clk cycles
---   22     PLL lock losses since reset (mod 256)
---   23     0 (reserved)
+--   22     PLL lock losses since configuration (mod 256)
+--   23     watchdog resets of the PLL since configuration (mod 256)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -49,12 +45,14 @@ use work.selftest_pkg.all;
 
 entity cmoda7_sensors is
   generic (
-    G_GATE_LOG2 : natural := 26          -- oscillator gate: 2^n clk cycles
+    G_GATE_LOG2 : natural := 26          -- 12 MHz gate: 2^n clk cycles
   );
   port (
     clk, rst : in  std_logic;
-    clk50    : in  std_logic;            -- the oscillator, after its BUFG
-    osc_pin  : in  std_logic;            -- the oscillator pin itself, for the PLL
+    clk_ref  : in  std_logic;            -- the board's 12 MHz, after its BUFG
+    pll_lock : in  std_logic;            -- cmoda7_clock: LOCKED (asynchronous)
+    n_loss   : in  unsigned(7 downto 0); -- cmoda7_clock: lock losses (clk domain)
+    n_wd     : in  unsigned(7 downto 0); -- cmoda7_clock: watchdog resets (clk domain)
     vauxp4, vauxn4   : in std_logic;     -- DIP pin 15 (G3 / G2)
     vauxp12, vauxn12 : in std_logic;     -- DIP pin 16 (H2 / J2)
     sens     : out std_logic_vector(8 * LEN_SENS - 1 downto 0)
@@ -83,9 +81,9 @@ architecture rtl of cmoda7_sensors is
   signal x_tmo    : unsigned(7 downto 0) := (others => '0');
   signal x_ok     : std_logic := '0';
 
-  -- oscillator count (clk50 domain)
-  signal c50      : unsigned(31 downto 0) := (others => '0');
-  signal g50      : std_logic_vector(31 downto 0) := (others => '0');
+  -- 12 MHz count (clk_ref domain)
+  signal cref     : unsigned(31 downto 0) := (others => '0');
+  signal gref     : std_logic_vector(31 downto 0) := (others => '0');
   -- synchroniser (clk domain)
   signal g_s1, g_s2 : std_logic_vector(31 downto 0) := (others => '0');
   attribute ASYNC_REG : string;
@@ -94,18 +92,11 @@ architecture rtl of cmoda7_sensors is
   signal b_last   : unsigned(31 downto 0) := (others => '0');
   signal gate     : unsigned(G_GATE_LOG2 - 1 downto 0) := (others => '0');
   signal n_gates  : unsigned(1 downto 0) := (others => '0');
-  signal osc_cnt  : unsigned(31 downto 0) := (others => '0');
-  signal osc_ok   : std_logic := '0';
+  signal ref_cnt  : unsigned(31 downto 0) := (others => '0');
+  signal ref_ok   : std_logic := '0';
 
-  -- PLL on the oscillator
-  signal pll_fb, pll_lock, pll_rst : std_logic;
   signal lk_s     : std_logic_vector(1 downto 0) := (others => '0');
   attribute ASYNC_REG of lk_s : signal is "TRUE";
-  signal lk_q     : std_logic := '0';
-  signal lk_ever  : std_logic := '0';
-  signal lk_wait  : unsigned(19 downto 0) := (others => '0');
-  signal rst_cnt  : unsigned(4 downto 0) := (others => '0');
-  signal n_loss   : unsigned(7 downto 0) := (others => '0');
 begin
 
   vauxp <= (4 => vauxp4, 12 => vauxp12, others => '0');
@@ -174,20 +165,20 @@ begin
     end if;
   end process;
 
-  -- Oscillator: binary counter and its Gray code, in the oscillator's own domain.
-  p_c50 : process (clk50)
+  -- 12 MHz: binary counter and its Gray code, in its own domain.
+  p_cref : process (clk_ref)
   begin
-    if rising_edge(clk50) then
-      c50 <= c50 + 1;
-      g50 <= std_logic_vector(c50 xor shift_right(c50, 1));
+    if rising_edge(clk_ref) then
+      cref <= cref + 1;
+      gref <= std_logic_vector(cref xor shift_right(cref, 1));
     end if;
   end process;
 
-  p_osc : process (clk)
+  p_ref : process (clk)
     variable b : std_logic_vector(31 downto 0);
   begin
     if rising_edge(clk) then
-      g_s1 <= g50;
+      g_s1 <= gref;
       g_s2 <= g_s1;
       b(31) := g_s2(31);
       for i in 30 downto 0 loop
@@ -196,61 +187,21 @@ begin
       b_now <= unsigned(b);
       gate  <= gate + 1;
       if gate = 0 then
-        osc_cnt <= b_now - b_last;
+        ref_cnt <= b_now - b_last;
         b_last  <= b_now;
         if n_gates /= 3 then
           n_gates <= n_gates + 1;
         end if;
         if n_gates /= 0 then             -- the first gate has no start value
-          osc_ok <= '1';
+          ref_ok <= '1';
         end if;
       end if;
+      lk_s <= lk_s(0) & pll_lock;
       if rst = '1' then
         gate    <= (others => '0');
         n_gates <= (others => '0');
-        osc_ok  <= '0';
-        osc_cnt <= (others => '0');
-      end if;
-    end if;
-  end process;
-
-  u_pll : PLLE2_BASE
-    generic map (
-      CLKIN1_PERIOD => 20.0, DIVCLK_DIVIDE => 1, CLKFBOUT_MULT => 29,
-      CLKOUT0_DIVIDE => 4, CLKOUT1_DIVIDE => 16, BANDWIDTH => "OPTIMIZED")
-    port map (
-      CLKIN1 => osc_pin, CLKFBIN => pll_fb, CLKFBOUT => pll_fb,
-      CLKOUT0 => open, CLKOUT1 => open, CLKOUT2 => open, CLKOUT3 => open,
-      CLKOUT4 => open, CLKOUT5 => open,
-      LOCKED => pll_lock, RST => pll_rst, PWRDWN => '0');
-
-  -- PLL lock: synchronised, losses counted, a reset while it stays unlocked
-  pll_rst <= '1' when rst_cnt /= 0 else '0';
-  p_pll : process (clk)
-  begin
-    if rising_edge(clk) then
-      lk_s <= lk_s(0) & pll_lock;
-      lk_q <= lk_s(1);
-      if lk_s(1) = '1' then
-        lk_ever <= '1';
-        lk_wait <= (others => '0');
-      else
-        lk_wait <= lk_wait + 1;
-        if lk_wait = 2 ** 20 - 1 then
-          rst_cnt <= (others => '1');
-        end if;
-      end if;
-      if rst_cnt /= 0 then
-        rst_cnt <= rst_cnt - 1;
-      end if;
-      if lk_q = '1' and lk_s(1) = '0' and lk_ever = '1' then
-        n_loss <= n_loss + 1;
-      end if;
-      if rst = '1' then
-        lk_ever <= '0';
-        lk_wait <= (others => '0');
-        rst_cnt <= (others => '1');      -- reset the PLL with the design
-        n_loss  <= (others => '0');
+        ref_ok  <= '0';
+        ref_cnt <= (others => '0');
       end if;
     end if;
   end process;
@@ -259,14 +210,15 @@ begin
     constant GATE_U : unsigned(31 downto 0) := shift_left(to_unsigned(1, 32), G_GATE_LOG2);
   begin
     sens <= (others => '0');
-    sens(2 downto 0)  <= lk_q & osc_ok & x_ok;
-    sens(15 downto 8) <= x"01";
+    sens(2 downto 0)  <= lk_s(1) & ref_ok & x_ok;
+    sens(15 downto 8) <= x"02";
     for i in 0 to 5 loop
       sens(16 * i + 31 downto 16 * i + 16) <= res(i);
     end loop;
-    sens(143 downto 112) <= std_logic_vector(osc_cnt);
+    sens(143 downto 112) <= std_logic_vector(ref_cnt);
     sens(175 downto 144) <= std_logic_vector(GATE_U);
     sens(183 downto 176) <= std_logic_vector(n_loss);
+    sens(191 downto 184) <= std_logic_vector(n_wd);
   end process;
 
 end architecture;

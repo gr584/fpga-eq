@@ -159,8 +159,8 @@ A new folder `cmoda7/`, laid out like `max1000/`:
   `selftest_uart.vhd`), moved there from `max1000/rtl/` (as `max1000_core`) on
   2026-12-06. It holds no MAX 10 primitives, so both tops use the same file and
   `sim/tb/selftest` keeps testing it. Its 8-bit LED port stays; each top maps what its LEDs can show (the
-  Cmod has 2 LEDs and an RGB LED: for example LED 1 = receiver locked, LED 2 = tracker
-  locked and unmuted, RGB = input 1 / 2 / 3). LD1/LD2 light when driven high; the RGB
+  Cmod has 2 LEDs and an RGB LED: since clock plan D, LD1 = tracker locked and unmuted,
+  LD2 = the PLL's lock, RGB = input 1 / 2 / 3, blinking while the receiver is unlocked). LD1/LD2 light when driven high; the RGB
   LED lights when driven low and should be driven by PWM at 50 % duty or less
   ([2](#2-the-board)).
 
@@ -322,17 +322,25 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
   28–29 = 00, Level II, ± 1000 ppm (IEC 60958-3, from memory: **unverified**). Every
   step is inside that; with an oscillator within ± 39 ppm step 3 is also inside
   Level I (± 50 ppm), and X501's ± 30 ppm is (−19 to +41 ppm). The rate offset is not audible: the ASRC absorbs it.
-- **RTL changes for step 2 (planned):**
-  - `OUT_DIV` becomes a generic: 2048 on the MAX1000, 1888 on the Cmod. The divider in
-    `eq_rx_asrc` and its assertion are written for 2048 and 16 clocks per UI.
-  - The transmitter gets a variant that delivers 4 serial bits per core clock with a
-    UI of 59 bits, for the OSERDESE2 in the Cmod's top level; the MAX1000 keeps the
-    16-clock UI.
-  - `G_CLK_HZ` = 90_562_500 (step 2), 90_625_000 (step 3).
-  - The host: `selftest.py` converts the generator's tone to Hz with a fixed 2048
-    clocks per output sample (`hz = cyc * st.clk_hz / 2048`); it needs `OUT_DIV` from
-    the status record or from `--board`.
-  - Checked against the current RTL: a 96 kHz input is 7.4 clocks per UI at 90.6 MHz
+- **The RTL for plan D (built 2026-12-12, step 3 directly; user decision: step 2 on
+  the 12 MHz skipped):**
+  - `eq_rx_asrc` and `eq_board_core` take `G_OUT_DIV` (default `OUT_DIV` = 2048) and
+    `G_LANES` (1, or 4 for a serializer). One counter makes the output tick every
+    `G_OUT_DIV` clocks and the UI ticks: a UI is `G_LANES * G_OUT_DIV / 128` serial bits
+    (16 with one lane and 2048, 59 with four lanes and 1888), and each UI tick says at
+    which of the clock's 4 bits the UI starts. `spdif_tx` is unchanged; a lane packer
+    after it builds the 4-bit word (`spdif_o4`, bit 0 first) with the old level before
+    the UI start and the new one from it. With one lane the output is bit for bit the
+    old one (the 98.3 MHz tests run unchanged).
+  - The Cmod's top level: `cmoda7_clock` (the PLL on X501, BUFGs for 90.625 and
+    362.5 MHz, the reset from its lock, lock counters and a watchdog), one OSERDESE2
+    (4:1 SDR, D1 first) per S/PDIF output pin, `G_CLK_HZ` = 90_625_000.
+  - The host: the status record's clock gives the divider (`Status.out_div` =
+    round(clk_hz / 48000): 2048 or 1888); tones use it.
+  - Simulation: `tb_eq_system` and `tb_selftest` have `G_PLAN_D` configurations at
+    90.624 MHz (= 1888 × 48 kHz exactly); the system test rebuilds the UIs from the
+    4-lane bit stream and checks that every run between edges is 59, 118 or 177 bits.
+  - Checked against the RTL: a 96 kHz input is 7.4 clocks per UI at 90.6 MHz
     (8 at 98.3 MHz; the receiver needs at least 6, `C_PAIR_MIN`); the tracker's
     start-up window of 512–4095 clocks per input sample covers 944 (96 kHz) to 2832
     (32 kHz); 1888 clocks per output sample leave room for the datapath and EQ (about
@@ -340,8 +348,24 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
   - Not planned: a 181.25 MHz core (CLKOUT1 = 8, `OUT_DIV` 3776). The output rate is
     the same, but a 32 kHz input would be 5664 clocks per sample, outside the
     tracker's start-up window, and timing closure would be harder.
-- **Clock source as a build setting** (12 MHz or oscillator), so the 12 MHz build
-  stays usable as a fallback and the board runs with the oscillator unplugged.
+- **Nothing depends on the 12 MHz (user decision, 2026-12-12).** Whether the board's
+  12 MHz (the FT2232HQ's) keeps running when the board is powered on VU without a USB
+  host can't be tested here, so there is no 12 MHz fallback clock and no supervisor on
+  it, and the planned "clock source as a build setting" is dropped: without X501 the
+  design does not run. What is left for a missing oscillator:
+  - **LD2 = the PLL's LOCKED**, wired to the pin with no register, so it works with no
+    clock at all (with DONE lit: configured, but X501 missing or stopped).
+  - **A watchdog on CFGMCLK** (the configuration logic's own oscillator, from
+    STARTUPE2, 65 MHz ± 50 %): it resets the PLL whenever it has stayed unlocked for
+    2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts
+    late or comes back.
+  - **The sensor packet** (format 2) reports the PLL's lock losses and the watchdog's
+    resets since configuration (not cleared by the design's reset, which each loss
+    causes), and counts the 12 MHz against the X501-derived clock: X501 can't be
+    counted against a clock made from itself, so the host turns the 12 MHz count into
+    X501's frequency with the 12 MHz as the reference. Without the 12 MHz the count is
+    0 and nothing else changes.
+  - A host sees nothing while X501 is missing: no clock, no UART.
 - **Oscillator hookup (wired 2026-12-11):** OUT straight to DIP `pio18` (N3, MRCC P,
   bank 35), a clock-capable P pin on the DIP header's left side, which lines up with the
   user's breadboard (JA has no clock-capable pin). Vivado placed and routed plan D's PLL
@@ -464,12 +488,13 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 ### Phase 2: clock plan D
 
 13. The RTL for plan D ([Clock](#clock)): `OUT_DIV` as a generic, the 4-bits-per-clock
-    transmitter with a 59-bit UI, the OSERDESE2 in the Cmod's top level; testbenches
-    for the Cmod's settings (the MAX1000 is retired: its build need not pass).
-14. Clock step 2 on the 12 MHz (no oscillator): repeat Phase 1's tests (steps 8 and
-    11).
-15. Clock step 3: the 50 MHz oscillator on `pio18` (wired and measured 2026-12-11), the PLL; repeat the tests. Keep the
-    12 MHz build as a setting.
+    output with a 59-bit UI, the OSERDESE2 in the Cmod's top level; testbenches for the
+    Cmod's settings (the MAX1000 is retired: its build need not pass). **Done
+    2026-12-12.**
+14. Clock step 2 on the 12 MHz: **skipped** (user decision, 2026-12-12): the design
+    went straight to step 3.
+15. Clock step 3: the 50 MHz oscillator on `pio18` (wired and measured 2026-12-11), the
+    PLL; repeat the tests. No 12 MHz build is kept (see [Clock](#clock)).
 
 ### Phase 3: FIR
 

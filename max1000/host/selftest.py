@@ -340,7 +340,7 @@ def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
             f, amp, _, dc, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
             ferr = (f / f_exp - 1) * 1e6
             lvl = 20 * np.log10(amp / pr.SINE_AMP)
-            hz = cyc * st.clk_hz / 2048
+            hz = cyc * st.clk_hz / st.out_div
             check(thdn <= args.thdn_limit,
                   f"{ch}: THD+N {thdn:.1f} dB (windowed {r.thdn_db:.1f} dB, SNR {r.snr_db:.1f} dB, "
                   f"THD {r.thd_db:.1f} dB) over {n} samples")
@@ -900,22 +900,35 @@ def sensors_check(link: Link, args) -> int:
         print(f"       DIP 16: {sn.dip_v(16):.3f} V (information only)")
     if not sn.osc_ok:
         chk("oscillator (DIP 18)", False, "not measured (no gate completed)")
+    elif sn.counts_ref and sn.osc_count == 0:
+        chk("oscillator (DIP 18)", False, "the board's 12 MHz (the reference) is not counted")
     elif sn.osc_count == 0:
         chk("oscillator (DIP 18)", False, "no clock on DIP pin 18")
     else:
         f = sn.osc_hz(clk_hz)
         ppm = (f / OSC_NOMINAL_HZ - 1) * 1e6
+        how = ("the board's 12 MHz counted by the system clock, which X501 drives"
+               if sn.counts_ref else "measured against the system clock from the board's 12 MHz")
         chk("oscillator (DIP 18)", abs(ppm) <= args.osc_tol,
-            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, measured against the system "
-            f"clock from the board's 12 MHz (limit +/-{args.osc_tol:g} ppm: both crystals' "
-            "errors add)")
-    chk("PLL on the oscillator", sn.pll_locked,
-        f"{'locked' if sn.pll_locked else 'not locked'} (clock plan D's settings, 50 MHz x "
-        f"29 = 1450 MHz VCO; not the design's clock yet), {sn.pll_losses} lock losses "
-        "since reset")
-    if sn.pll_losses:
-        print("       note: the PLL lost its lock since the last reset: the oscillator "
-              "stopped or glitched")
+            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, {how} (limit +/-{args.osc_tol:g} "
+            "ppm: both crystals' errors add)")
+    if sn.counts_ref:
+        # The core runs only while the PLL is locked: a packet at all means it is.
+        chk("PLL on the oscillator", sn.pll_locked,
+            f"{'locked' if sn.pll_locked else 'not locked'} (the design's clock: 50 MHz x 29 "
+            f"= 1450 MHz VCO, / 16 = 90.625 MHz), {sn.pll_losses} lock losses and "
+            f"{sn.wd_resets} watchdog resets since configuration")
+        if sn.pll_losses or sn.wd_resets:
+            print("       note: the PLL lost its lock since configuration (each loss resets "
+                  "the design): the oscillator stopped, glitched or started late")
+    else:
+        chk("PLL on the oscillator", sn.pll_locked,
+            f"{'locked' if sn.pll_locked else 'not locked'} (clock plan D's settings, 50 MHz x "
+            f"29 = 1450 MHz VCO; not the design's clock in this build), {sn.pll_losses} lock "
+            "losses since reset")
+        if sn.pll_losses:
+            print("       note: the PLL lost its lock since the last reset: the oscillator "
+                  "stopped or glitched")
     print(f"== summary: sensors {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 

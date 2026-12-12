@@ -84,7 +84,11 @@ entity eq_board_core is
     G_PINK        : boolean := true;  -- false: the generator has no pink noise
     G_EQ_M10      : boolean := false; -- true: the MAX1000's EQ (16 biquads, Q3.29, no fades)
     G_EQ_STAGE_LOG2 : positive := 5;  -- the Cmod A7's EQ: 2^n biquads per channel
-    G_SENSORS     : boolean := false  -- true: 'V' sends the sens bytes (board sensors)
+    G_SENSORS     : boolean := false; -- true: 'V' sends the sens bytes (board sensors)
+    G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 2048 at 98.3 MHz,
+                                          -- 1888 at 90.625 MHz (clock plan D)
+    G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
+                                      -- 4:1 serializer in the top, eq_rx_asrc)
   );
   port (
     clk, rst  : in  std_logic;
@@ -95,6 +99,8 @@ entity eq_board_core is
     spdif_in1 : in  std_logic;        -- J6-1, asynchronous
     spdif_in2 : in  std_logic;        -- J6-7, asynchronous
     spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output; the top drives both pins from it
+    spdif_out4 : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits per
+                                      -- clock, bit 0 first (for a serializer)
     led       : out std_logic_vector(7 downto 0);
     sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0')
   );
@@ -543,10 +549,11 @@ begin
   ---------------------------------------------------------------------------
   u_sys : entity work.eq_rx_asrc
     generic map (
-      G_CLK_HZ => G_CLK_HZ, G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
+      G_CLK_HZ => G_CLK_HZ, G_OUT_DIV => G_OUT_DIV, G_LANES => G_LANES,
+      G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
       G_LOCK_KP => G_LOCK_KP, G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
     port map (
-      clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out,
+      clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
       eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_byp => e_byp,
       eq_data => c_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad,
       eq_st_bypass => eq_bypass, eq_st_bank => eq_bank, eq_st_open => eq_open,

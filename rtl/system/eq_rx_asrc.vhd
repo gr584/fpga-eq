@@ -11,12 +11,25 @@
 -- and reset the EQ is in bypass (the output is the input, bit for bit) and both banks
 -- hold identity filters and unity gain; the eq_* command inputs default to idle.
 --
--- Everything runs on clk (~98.304 MHz). Generated here:
+-- Everything runs on clk (98.3 MHz on the MAX1000, 90.625 MHz on the Cmod A7). Generated
+-- here:
 --   * timebase: free-running 32-bit clock counter for spdif_rx and asrc_track.
---   * out_tick: one strobe every OUT_DIV (2048) clocks = 48 kHz output rate.
---   * ui_tick:  one strobe every OUT_DIV/128 (16) clocks = S/PDIF UI at 48 kHz.
---     Both come from one counter; out_tick coincides with every 128th ui_tick, so the
---     transmitter's frame starts (sample_req) sit at a fixed phase to the output ticks.
+--   * out_tick: one strobe every G_OUT_DIV clocks = 48 kHz output rate (2048 at
+--     98.3 MHz, 1888 at 90.625 MHz).
+--   * ui_tick:  one strobe per S/PDIF UI at 48 kHz. The output is G_LANES serial bits
+--     per clock (1, or 4 for a 4:1 serializer at 4 x clk in the board's top level), and
+--     a UI is UI_BITS = G_LANES * G_OUT_DIV / 128 of those bits: 16 clocks with one lane
+--     and 2048, 59 bits with four lanes and 1888 (clock plan D,
+--     docs/cmod-a7-transition.md "Clock"). ui_tick marks the clock whose G_LANES bits
+--     contain a UI start, ui_off which of them (0 = the first).
+--     Both come from one counter; out_tick coincides with every 128th ui_tick (at
+--     offset 0), so the transmitter's frame starts (sample_req) sit at a fixed phase to
+--     the output ticks.
+--   * spdif_o4: the transmitter's line as G_LANES bits per clock, bit 0 first (G_LANES
+--     = 4: for an OSERDESE2, D1 = bit 0). Every UI edge sits exactly UI_BITS bits after
+--     the previous UI start. spdif_tx changes its level on the clock after a ui_tick;
+--     the packer delays the offset by that clock, so a word holds the old level before
+--     the offset and the new one from it. With one lane spdif_o4 = spdif_o.
 --
 -- Mute / enable:
 --   * rate_ok = rx locked and rate in {32, 44.1, 48, 88.2, 96 kHz}.
@@ -57,6 +70,8 @@ use work.asrc_coef_pkg.all;
 entity eq_rx_asrc is
   generic (
     G_CLK_HZ    : natural := CLK_HZ_NOMINAL;
+    G_OUT_DIV   : positive := OUT_DIV;  -- clocks per output sample (48 kHz)
+    G_LANES     : positive := 1;        -- output bits per clock: 1, or 4 (serializer)
     -- asrc_track gear schedule (defaults = hardware; simulations may use a faster one)
     G_KP_LAST   : natural := 13;
     G_DWELL_OFS : natural := 2;
@@ -67,7 +82,9 @@ entity eq_rx_asrc is
   port (
     clk, rst     : in  std_logic;
     spdif_i      : in  std_logic;     -- asynchronous S/PDIF input pin
-    spdif_o      : out std_logic;     -- S/PDIF output, 48 kHz (registered)
+    spdif_o      : out std_logic;     -- S/PDIF output, 48 kHz (registered; G_LANES = 1)
+    spdif_o4     : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits
+                                      -- per clock, bit 0 first (registered)
     -- EQ commands (one-clock strobes, one at a time, none while eq_busy; eq_data held
     -- while eq_busy) and status
     eq_start     : in  std_logic := '0';
@@ -89,8 +106,8 @@ entity eq_rx_asrc is
     out_a        : out sample_t;
     out_b        : out sample_t;
     -- timing strobes generated here
-    out_tick     : out std_logic;     -- every OUT_DIV clocks
-    ui_tick      : out std_logic;     -- every OUT_DIV/128 clocks
+    out_tick     : out std_logic;     -- every G_OUT_DIV clocks
+    ui_tick      : out std_logic;     -- a UI starts in this clock's bits (see above)
     -- status
     rx_locked    : out std_logic;
     rate         : out rate_t;
@@ -108,7 +125,7 @@ end entity;
 
 architecture rtl of eq_rx_asrc is
 
-  constant UI_DIV : natural := OUT_DIV / 128;   -- 16 clocks per output UI
+  constant UI_BITS : natural := G_LANES * G_OUT_DIV / 128;   -- output bits per UI
 
   -- Channel status bits 0..39 (bit k = cs bit k), IEC 60958-3 consumer:
   --   0 = 0 consumer, 1 = 0 PCM audio, 2 = 1 copying permitted, 3..5 = 000 no
@@ -118,9 +135,19 @@ architecture rtl of eq_rx_asrc is
     (2 => '1', 25 => '1', 32 => '1', 33 => '1', 35 => '1', others => '0');
 
   signal tb_cnt    : time_t := (others => '0');
-  signal div_cnt   : unsigned(10 downto 0) := (others => '0');
+  signal div_cnt   : natural range 0 to G_OUT_DIV - 1 := 0;
+  signal ui_rem    : natural range 0 to UI_BITS - 1 := 0;  -- bits from this clock's first
+                                                           -- to the next UI start
   signal out_tk    : std_logic := '0';
   signal ui_tk     : std_logic := '0';
+  signal ui_off    : natural range 0 to G_LANES - 1 := 0;
+
+  -- transmitter and its lane packer
+  signal tx_lvl    : std_logic;
+  signal pk_tk     : std_logic := '0';
+  signal pk_off    : natural range 0 to G_LANES - 1 := 0;
+  signal pk_lvl    : std_logic := '0';
+  signal pk_word   : std_logic_vector(G_LANES - 1 downto 0) := (others => '0');
 
   -- rx
   signal rx_lock   : std_logic;
@@ -223,26 +250,40 @@ begin
   begin
     if rising_edge(clk) then
       tb_cnt  <= tb_cnt + 1;
-      div_cnt <= div_cnt + 1;
       out_tk  <= '0';
       ui_tk   <= '0';
       if div_cnt = 0 then
         out_tk <= '1';
       end if;
-      if div_cnt(3 downto 0) = 0 then
-        ui_tk <= '1';
+      if div_cnt = G_OUT_DIV - 1 then
+        div_cnt <= 0;
+      else
+        div_cnt <= div_cnt + 1;
+      end if;
+      -- UI starts: one in this clock's bits if fewer than G_LANES bits remain to it
+      if ui_rem < G_LANES then
+        ui_tk  <= '1';
+        ui_off <= ui_rem;
+        ui_rem <= ui_rem + UI_BITS - G_LANES;
+      else
+        ui_rem <= ui_rem - G_LANES;
       end if;
       if rst = '1' then
         tb_cnt  <= (others => '0');
-        div_cnt <= (others => '0');
+        div_cnt <= 0;
+        ui_rem  <= 0;
         out_tk  <= '0';
         ui_tk   <= '0';
       end if;
     end if;
   end process;
 
-  assert OUT_DIV = 2048 and UI_DIV = 16
-    report "eq_rx_asrc: divider written for OUT_DIV = 2048" severity failure;
+  -- A frame (128 UI) is a whole number of clocks, so every 128th UI starts at offset 0
+  -- of the out_tick clock; at most one UI starts per clock.
+  assert (G_LANES = 1 or G_LANES = 4) and (G_LANES * G_OUT_DIV) mod 128 = 0
+         and UI_BITS > G_LANES
+    report "eq_rx_asrc: G_LANES must be 1 or 4, G_LANES * G_OUT_DIV a multiple of 128"
+    severity failure;
 
   ---------------------------------------------------------------------------
   -- Receiver
@@ -360,7 +401,34 @@ begin
     port map (
       clk => clk, rst => rst, ui_tick => ui_tk,
       sample_a => eq_a, sample_b => eq_b, sample_req => open,
-      cs_bits => CS_48K_24, spdif_o => spdif_o);
+      cs_bits => CS_48K_24, spdif_o => tx_lvl);
+
+  -- Lane packer: spdif_tx's level changes on the clock after a ui_tick; pk_tk / pk_off
+  -- are that tick and its offset one clock later, pk_lvl the level before the change.
+  lanes1 : if G_LANES = 1 generate
+    pk_word(0) <= tx_lvl;
+  end generate;
+
+  lanes4 : if G_LANES > 1 generate
+    p_pack : process (clk)
+    begin
+      if rising_edge(clk) then
+        pk_tk  <= ui_tk;
+        pk_off <= ui_off;
+        pk_lvl <= tx_lvl;
+        for i in 0 to G_LANES - 1 loop
+          if pk_tk = '1' and i < pk_off then
+            pk_word(i) <= pk_lvl;
+          else
+            pk_word(i) <= tx_lvl;
+          end if;
+        end loop;
+      end if;
+    end process;
+  end generate;
+
+  spdif_o  <= tx_lvl;
+  spdif_o4 <= pk_word;
 
   ---------------------------------------------------------------------------
   -- Outputs

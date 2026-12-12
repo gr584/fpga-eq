@@ -128,6 +128,38 @@ def test_status_fields():
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
     assert s.frame_rate() == 98_307_692 / 512
     assert s.tone_cycles_per_output(43) == s.inc_cycles_per_output(43 << 20) == 43 / 2 ** 10
+    assert s.out_div == 2048
+    # clock plan D (Cmod A7): 90.625 MHz, 1888 clocks per output sample
+    s.clk_hz = 90_625_000
+    assert s.out_div == 1888
+    assert s.inc_cycles_per_output(43 << 20) == 43 * 2 ** 30 * 1888 / 2 ** 51
+
+
+def test_sensors_v2():
+    """Format 2 (clock plan D): the 12 MHz counted by the X501-derived clock."""
+    p = bytearray(24)
+    p[0] = 0b111
+    p[1] = 2
+    clk_hz = 90_625_000
+    gate = 1 << 26
+    # X501 at +10 ppm: the system clock runs 10 ppm fast, so the 12 MHz counts low
+    x501 = 50e6 * (1 + 10e-6)
+    clk = x501 * 29 / 16
+    count = round(12e6 * gate / clk)
+    p[14:18] = count.to_bytes(4, "little")
+    p[18:22] = gate.to_bytes(4, "little")
+    p[22], p[23] = 3, 7
+    sn = pr.Sensors.parse(9, bytes(p))
+    assert sn.counts_ref and sn.pll_locked and sn.osc_ok and sn.xadc_ok
+    assert sn.pll_losses == 3 and sn.wd_resets == 7
+    assert abs(sn.osc_hz(clk_hz) / x501 - 1) < 0.2e-6       # count quantisation: 0.11 ppm
+    assert abs(sn.ref_hz(clk_hz) / 12e6 - 1 + 10e-6) < 0.2e-6
+    assert "watchdog resets" in sn.line(clk_hz)
+    # format 1 (the 12 MHz build): the oscillator counted against the system clock
+    p[1] = 1
+    p[14:18] = (34_000_000).to_bytes(4, "little")
+    sn = pr.Sensors.parse(9, bytes(p))
+    assert not sn.counts_ref and sn.osc_hz(98_307_692) == 34_000_000 * 98_307_692 / gate
 
 
 def test_eq_upload_frames():

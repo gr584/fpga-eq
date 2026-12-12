@@ -28,7 +28,8 @@ package eq_pkg is
   -- (+35 ppm from nominal); logic must not depend on the exact value.
   constant CLK_HZ_NOMINAL : natural := 98_304_000;
 
-  -- Output sample rate = clk / OUT_DIV = 48 kHz nominal.
+  -- Output sample rate = clk / OUT_DIV = 48 kHz nominal: the default of eq_rx_asrc's
+  -- G_OUT_DIV, for 98.3 MHz. The Cmod A7 (clock plan D, 90.625 MHz) uses 1888.
   constant OUT_DIV : natural := 2048;
 
   -- Resampler buffer and position formats (shared by asrc_datapath and asrc_track).

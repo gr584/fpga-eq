@@ -4,7 +4,7 @@
 #
 #   cmoda7/build.sh   # from anywhere, no arguments; needs Vivado (tools/env.sh)
 #
-# Prints the user pins as placed, the resource summary, the MMCM settings, the clocks
+# Prints the user pins as placed, the resource summary, the PLL settings, the clocks
 # and the timing summary. Exits non-zero if the build fails, DRC reports an error,
 # a pin is not where cmoda7.xdc puts it, an output register is not in its IOB, or any
 # setup or hold slack is negative.
@@ -50,13 +50,13 @@ awk 'FNR == NR {
 
 echo
 echo "== Resources (xc7a35tcpg236-1) =="
-grep -E "^\| (Slice LUTs|Slice Registers|LUT as Memory|Block RAM Tile|DSPs|Bonded IOB|MMCME2_ADV|BUFGCTRL) " util.txt \
+grep -E "^\| (Slice LUTs|Slice Registers|LUT as Memory|Block RAM Tile|DSPs|Bonded IOB|PLLE2_ADV|BUFGCTRL|OLOGIC) " util.txt \
   | sed -E 's/ +\| +/ | /g' | awk -F'|' '!seen[$2]++'
 
 echo
 echo "== Checks =="
 grep -E "^CHECK:" "$log" | sed 's/^CHECK: /  /'
-if grep -E "^CHECK: register" "$log" | grep -vq "OLOGIC"; then
+if grep -E "^CHECK: register" "$log" | grep -vqE "OLOGIC|OSERDES"; then
   echo "  ERROR: an output register is not in its IOB"; bad=1
 fi
 drc_err=$(grep -cE "^\| [A-Z0-9-]+ +\| (Error|Critical Warning) " drc.txt || true)

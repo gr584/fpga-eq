@@ -19,12 +19,19 @@
 -- The line goes through a channel model: duty-cycle distortion (rising edges delayed
 -- by G_DCD_PS; negative = falling edges), uniform jitter +/- G_JIT_PS per edge, and
 -- (glitch test) short inversions of the line.
--- The system runs at 98.304 MHz. Everything is logged; the analysis is the VUnit
--- post_check in vunit_cfg.py:
+-- The system runs at 98.304 MHz (2048 clocks per output, one output bit per clock), or
+-- with G_PLAN_D as the Cmod A7 builds it (clock plan D: G_OUT_DIV 1888, four output
+-- bits per clock, a UI of 59 bits) at 90.624 MHz = 1888 * 48 kHz, so the output rate
+-- is exactly 48 kHz in both. Everything is logged; the analysis is the VUnit post_check
+-- in vunit_cfg.py:
 --   out.txt       one line per out_valid: a b mute mute_prev rx_locked track_locked phase
 --                 nonaudio (mute / mute_prev = the system's mute at this and the
 --                 previous clock)
---   spdif_o.txt   the system's spdif_o, one character per output UI, 128 per line
+--   spdif_o.txt   the system's spdif_o, one character per output UI, 128 per line. With
+--                 G_PLAN_D it is rebuilt from spdif_o4's bit stream: one UI of the idle
+--                 level, then from its first edge (the first UI of frame 0) every run
+--                 between edges must be 59, 118 or 177 bits (1, 2 or 3 UI; checked
+--                 here) and gives that many UIs.
 --
 -- Tests (the generics choose rates and lengths):
 --   tone         lock, then G_N_OUT outputs                          (phase 0)
@@ -70,12 +77,20 @@ entity tb_eq_system is
     G_DWELL_OFS : natural := 1;
     -- EQ: which one, and an upload to load (output_path & G_EQ_FILE; "" = none)
     G_EQ_M10    : boolean := false;
-    G_EQ_FILE   : string := ""
+    G_EQ_FILE   : string := "";
+    G_PLAN_D    : boolean := false    -- the Cmod A7's clock plan D (see above)
   );
 end entity;
 
 architecture tb of tb_eq_system is
-  constant CLK_HZ  : real := 98.304e6;
+  function sel(c : boolean; a, b : natural) return natural is
+  begin
+    if c then return a; else return b; end if;
+  end function;
+  constant OUT_DV  : natural := sel(G_PLAN_D, 1888, 2048);
+  constant LANES   : natural := sel(G_PLAN_D, 4, 1);
+  constant UI_BITS : natural := LANES * OUT_DV / 128;
+  constant CLK_HZ  : real := real(OUT_DV) * 48000.0;
   constant T_CLK   : real := 1.0e15 / CLK_HZ;   -- fs
   constant AMP     : real := 10.0 ** (-1.0 / 20.0) * 8388607.0;
   constant F_A     : real := 1000.0;
@@ -101,6 +116,7 @@ architecture tb of tb_eq_system is
 
   -- DUT
   signal spdif_o       : std_logic;
+  signal spdif_o4      : std_logic_vector(LANES - 1 downto 0);
   signal out_valid     : std_logic;
   signal out_a, out_b  : sample_t;
   signal eq_start, eq_word, eq_commit, eq_set_byp : std_logic := '0';
@@ -245,9 +261,10 @@ begin
   -- DUT
   ---------------------------------------------------------------------------
   dut : entity eq.eq_rx_asrc
-    generic map (G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_EQ_M10 => G_EQ_M10)
+    generic map (G_CLK_HZ => natural(CLK_HZ), G_OUT_DIV => OUT_DV, G_LANES => LANES,
+                 G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_EQ_M10 => G_EQ_M10)
     port map (
-      clk => clk, rst => rst, spdif_i => line_in, spdif_o => spdif_o,
+      clk => clk, rst => rst, spdif_i => line_in, spdif_o => spdif_o, spdif_o4 => spdif_o4,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => out_tick, ui_tick => ui_tick,
       rx_locked => rx_locked, rate => rate, track_locked => track_locked, muted => muted,
@@ -313,6 +330,20 @@ begin
     variable mprev : std_logic := '1';
     variable uis   : string(1 to 128);
     variable nui   : natural := 0;
+    -- G_PLAN_D: the bit stream's current run
+    variable b_lvl  : std_logic := '0';
+    variable b_run  : natural := 0;
+    variable b_seen : boolean := false;     -- the first edge has passed
+    procedure put_ui(v : std_logic) is
+    begin
+      nui := nui + 1;
+      if v = '1' then uis(nui) := '1'; else uis(nui) := '0'; end if;
+      if nui = 128 then
+        write(l, uis);
+        writeline(f_ui, l);
+        nui := 0;
+      end if;
+    end procedure;
   begin
     if rising_edge(clk) then
       if not is_open and not closed then
@@ -335,14 +366,32 @@ begin
         end if;
         -- spdif_o changes only on ui_tick edges: its value before such an edge is the
         -- level of the previous UI.
-        if ui_tick = '1' then
-          nui := nui + 1;
-          if spdif_o = '1' then uis(nui) := '1'; else uis(nui) := '0'; end if;
-          if nui = 128 then
-            write(l, uis);
-            writeline(f_ui, l);
-            nui := 0;
+        if LANES = 1 then
+          if ui_tick = '1' then
+            put_ui(spdif_o);
           end if;
+        else
+          -- spdif_o4 bit by bit (bit 0 first): at each edge the finished run must be a
+          -- whole number of UIs (1..3); it gives that many UIs of its level.
+          for i in 0 to LANES - 1 loop
+            if spdif_o4(i) /= b_lvl then
+              if b_seen then
+                check(b_run mod UI_BITS = 0 and b_run >= UI_BITS and b_run <= 3 * UI_BITS,
+                      "spdif_o4: run of " & integer'image(b_run) & " bits between edges "
+                      & "(a UI is " & integer'image(UI_BITS) & ")");
+                for k in 1 to b_run / UI_BITS loop
+                  put_ui(b_lvl);
+                end loop;
+              else
+                put_ui(b_lvl);      -- the idle level before frame 0, as with one lane
+              end if;
+              b_seen := true;
+              b_lvl  := spdif_o4(i);
+              b_run  := 1;
+            else
+              b_run := b_run + 1;
+            end if;
+          end loop;
         end if;
       end if;
       if log_done and is_open then
