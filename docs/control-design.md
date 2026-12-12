@@ -305,11 +305,22 @@ Two ways in, both ending in quantized coefficients the FPGA uses as they are:
 2. **Raw coefficients or FIR taps → XIAO → FPGA.** For anything designed on the PC
    (REW, Python, room-correction FIRs). The XIAO only checks the format and the limits.
 
-Bit-exactness: the Python model (`model/`, planned `eq_coef.py`) is the reference for
-filter design and quantization. It writes golden vectors (parameters in, quantized
-words out); the ESP32's C filter-design code is built for the PC (ESP-IDF Linux target
-or plain gcc) and must reproduce them bit for bit, in pytest. The FPGA's EQ is checked
-against the same model's sample-by-sample output, as the other cores are.
+Bit-exactness: the Python model is the reference for filter design and quantization:
+[`model/eq_coef.py`](../model/eq_coef.py) (built 2026-12-07) takes the API's parametric
+settings to the bank image and its CRC for either EQ, and defines the rules the C code
+follows (disabled bands skipped, `link`, preamp as the gain word, error codes and their
+order, rounding ties to even). It writes the golden vectors
+[`model/golden/eq_coef.json`](../model/golden/eq_coef.json): 431 bands (every type, the
+edges, every error, 120 random), 16 preamp values and 13 whole settings, each with the
+reference doubles (hex floats), the words for both engines, and the images and CRCs. The
+ESP32's C filter-design code is built for the PC (ESP-IDF Linux target or plain gcc)
+and must reproduce them; `eq_coef.compare()` is the rule: everything after the doubles
+exactly, the doubles within 2^-48 of the reference (relative, above 1), and a word may
+differ by one only where the reference lies that close to a rounding boundary. The libm
+is why: the same Python on Windows and on Linux gives 9 of the 2,100 band doubles
+different in the last bit (2026-12-07), and newlib on the ESP32 will too; no word
+differed. The FPGA's EQ is checked against the same model's sample-by-sample output, as
+the other cores are.
 
 ## 8. Web page
 
@@ -428,8 +439,8 @@ console.
    step 1, together with removing the UART audio stream).
 3. **Filter design in the Python model**, golden vectors. The design functions
    (`model/biquad.py`) and each EQ's quantization (`model/eq_iir.py` for the Cmod A7,
-   `model/eq_iir_m10.py` for the MAX1000) exist; the golden vectors for the ESP32 don't
-   yet.
+   `model/eq_iir_m10.py` for the MAX1000) exist; settings to bank image and the golden
+   vectors for the ESP32: `model/eq_coef.py`, done 2026-12-07 ([7](#7-coefficients-where-they-are-computed)).
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
    design checked against the golden vectors. Install ESP-IDF then.
 5. **Web page**, tested over the network.

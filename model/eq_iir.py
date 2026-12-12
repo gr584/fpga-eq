@@ -86,7 +86,7 @@ IDENTITY = (ONE, 0, 0, 0, 0)        # a stage that passes its input unchanged
 K_GAIN = 5                  # word 5 of stage 0 = the channel's output gain
 STAGE_LOG2 = 5              # default: 32 stages per channel (generic G_STAGE_LOG2)
 
-EQ_KIND = 2                 # status byte 62: 1 = the MAX1000's engine, 2 = this one
+EQ_KIND = 1                 # status byte 62 b3: 0 = the MAX1000's engine, 1 = this one
 
 
 def _sat(x: int, w: int) -> int:
