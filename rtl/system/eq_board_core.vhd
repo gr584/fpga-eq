@@ -52,6 +52,13 @@
 -- (status drop counter +1) if the FIFO lacks room. (Format versions 1 and 2 also
 -- carried the 48 kHz output as audio packets; since version 3 the audio is checked on a
 -- recording of the S/PDIF output.)
+--
+-- Board sensors (G_SENSORS, the Cmod A7): 'V' asks for one sensor packet, "A5 5A 56 seq
+-- 24 payload crc_hi crc_lo" with its own sequence counter, sent after any pending status
+-- record. The payload is the `sens` port's LEN_SENS bytes (byte i = sens(8i+7 downto
+-- 8i)), taken in one clock as the packet starts; the board top fills them (supply
+-- voltages, temperature, oscillator count and PLL lock: cmoda7/rtl/cmoda7_sensors.vhd). Without G_SENSORS 'V'
+-- goes to the generator like any unknown letter and is rejected.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -76,7 +83,8 @@ entity eq_board_core is
     G_LOCK_KP     : natural := 6;
     G_PINK        : boolean := true;  -- false: the generator has no pink noise
     G_EQ_M10      : boolean := false; -- true: the MAX1000's EQ (16 biquads, Q3.29, no fades)
-    G_EQ_STAGE_LOG2 : positive := 5   -- the Cmod A7's EQ: 2^n biquads per channel
+    G_EQ_STAGE_LOG2 : positive := 5;  -- the Cmod A7's EQ: 2^n biquads per channel
+    G_SENSORS     : boolean := false  -- true: 'V' sends the sens bytes (board sensors)
   );
   port (
     clk, rst  : in  std_logic;
@@ -87,7 +95,8 @@ entity eq_board_core is
     spdif_in1 : in  std_logic;        -- J6-1, asynchronous
     spdif_in2 : in  std_logic;        -- J6-7, asynchronous
     spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output; the top drives both pins from it
-    led       : out std_logic_vector(7 downto 0)
+    led       : out std_logic_vector(7 downto 0);
+    sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0')
   );
 end entity;
 
@@ -193,6 +202,7 @@ architecture rtl of eq_board_core is
   signal cmd_bad   : unsigned(7 downto 0) := (others => '0');
   signal clr       : std_logic := '0';
   signal st_req    : std_logic := '0';     -- strobe: 'T', a status record now
+  signal sn_req    : std_logic := '0';     -- strobe: 'V', a sensor packet now
 
   -- button
   signal btn_sy    : std_logic_vector(1 downto 0) := (others => '1');
@@ -221,6 +231,12 @@ architecture rtl of eq_board_core is
   signal st_rq     : std_logic := '0';     -- the record being written answers a 'T'
   signal st_seq    : unsigned(7 downto 0) := (others => '0');
   signal per_snap  : unsigned(31 downto 0) := (others => '0');
+  signal sens_pend : std_logic := '0';     -- a 'V' waits for its packet
+  signal sn_pk   : std_logic := '0';     -- the packet being written is a sensor packet
+  signal sn_seq    : unsigned(7 downto 0) := (others => '0');
+  type sn_arr_t is array (0 to LEN_SENS - 1) of byte_t;
+  signal sens_snap : sn_arr_t := (others => (others => '0'));
+  constant SN_PKT_BYTES : natural := LEN_SENS + 7;      -- 29
   type st_arr_t is array (0 to LEN_STATUS - 1) of byte_t;
   signal st_arr    : st_arr_t;
 
@@ -308,6 +324,7 @@ begin
       clr    <= '0';
       gl_req <= '0';
       st_req <= '0';
+      sn_req <= '0';
       -- the verdicts of the generator (forwarded commands) and the EQ control, and
       -- checksum errors
       n_ok   := b2u(tg_ok) + b2u(e_ok);
@@ -352,6 +369,9 @@ begin
           n_ok   := n_ok + 1;
         elsif c_cmd = CMD_STATUS then
           st_req <= '1';
+          n_ok   := n_ok + 1;
+        elsif G_SENSORS and c_cmd = CMD_SENS then
+          sn_req <= '1';
           n_ok   := n_ok + 1;
         elsif c_cmd = CMD_CLEAR then
           clr    <= '1';
@@ -401,6 +421,7 @@ begin
       if rst = '1' then
         c_go     <= '0';
         st_req   <= '0';
+        sn_req   <= '0';
         cmd_ok   <= (others => '0');
         cmd_bad  <= (others => '0');
         n_fr1    <= (others => '0');
@@ -595,7 +616,8 @@ begin
   --   25..26 generator k_a   27..28 k_b  (dual sine: tone = k * fs / 4096)
   --   29..32 output sample counter
   --   33 commands accepted   34 commands rejected
-  --   35 status records dropped   36 FIFO overflows (must stay 0)
+  --   35 packets dropped for lack of FIFO room (status records; with G_SENSORS also
+  --      sensor packets)   36 FIFO overflows (must stay 0)
   --   37 format version (4)   38..41 G_CLK_HZ (nominal system clock, Hz)
   --   42    b1..0 selected input, b4 activity on J6-1, b5 activity on J6-7
   --   43    generator: b2..0 waveform, b4 channel A on, b5 channel B on
@@ -665,6 +687,8 @@ begin
     variable bt   : byte_t;
     variable kd   : unsigned(1 downto 0);
     variable last : boolean;
+    variable n    : natural range 0 to 127;
+    variable sp   : boolean;              -- the packet being written is a sensor packet
   begin
     if rising_edge(clk) then
       s1_we <= '0';
@@ -675,7 +699,20 @@ begin
             per_snap  <= period;
             st_rq     <= req_pend;
             req_pend  <= '0';
+            sn_pk   <= '0';
             if used > FIFO_BYTES - ST_PKT_BYTES - PIPE_LAG then
+              n_sdrop <= n_sdrop + 1;
+            else
+              q_st <= Q_STAT;
+              v    <= (others => '0');
+            end if;
+          elsif G_SENSORS and sens_pend = '1' then
+            sens_pend <= '0';
+            for i in 0 to LEN_SENS - 1 loop
+              sens_snap(i) <= sens(8 * i + 7 downto 8 * i);
+            end loop;
+            sn_pk   <= '1';
+            if used > FIFO_BYTES - SN_PKT_BYTES - PIPE_LAG then
               n_sdrop <= n_sdrop + 1;
             else
               q_st <= Q_STAT;
@@ -683,25 +720,44 @@ begin
             end if;
           end if;
 
-        when Q_STAT =>
+        when Q_STAT =>                    -- a status record, or a sensor packet (sn_pk)
+          sp   := G_SENSORS and (sn_pk = '1');
           kd   := K_DATA;
           last := false;
-          case to_integer(v) is
-            when 0 => bt := PK_SYNC0; kd := K_SYNC;
-            when 1 => bt := PK_SYNC1; kd := K_SYNC;
-            when 2 => bt := PK_STATUS;
-            when 3 => bt := std_logic_vector(st_seq);
-            when 4 => bt := std_logic_vector(to_unsigned(LEN_STATUS, 8));
-            when 5 + LEN_STATUS => bt := (others => '0'); kd := K_CRCH;
-            when 6 + LEN_STATUS => bt := (others => '0'); kd := K_CRCL; last := true;
-            when others => bt := st_arr(to_integer(v) - 5);
-          end case;
+          if sp then n := LEN_SENS; else n := LEN_STATUS; end if;
+          if to_integer(v) = 0 then
+            bt := PK_SYNC0; kd := K_SYNC;
+          elsif to_integer(v) = 1 then
+            bt := PK_SYNC1; kd := K_SYNC;
+          elsif to_integer(v) = 2 then
+            if sp then bt := PK_SENS; else bt := PK_STATUS; end if;
+          elsif to_integer(v) = 3 then
+            if sp then
+              bt := std_logic_vector(sn_seq);
+            else
+              bt := std_logic_vector(st_seq);
+            end if;
+          elsif to_integer(v) = 4 then
+            bt := std_logic_vector(to_unsigned(n, 8));
+          elsif to_integer(v) = 5 + n then
+            bt := (others => '0'); kd := K_CRCH;
+          elsif to_integer(v) = 6 + n then
+            bt := (others => '0'); kd := K_CRCL; last := true;
+          elsif sp then
+            bt := sens_snap(to_integer(v) - 5);
+          else
+            bt := st_arr(to_integer(v) - 5);
+          end if;
           s1_we   <= '1';
           s1_byte <= bt;
           s1_kind <= kd;
           if last then
-            q_st   <= Q_IDLE;
-            st_seq <= st_seq + 1;
+            q_st <= Q_IDLE;
+            if sp then
+              sn_seq <= sn_seq + 1;
+            else
+              st_seq <= st_seq + 1;
+            end if;
           else
             v <= v + 1;
           end if;
@@ -714,6 +770,9 @@ begin
       if st_req = '1' then
         req_pend <= '1';
       end if;
+      if G_SENSORS and sn_req = '1' then
+        sens_pend <= '1';
+      end if;
 
       if clr = '1' then
         n_sdrop <= (others => '0');
@@ -724,6 +783,9 @@ begin
         req_pend  <= '0';
         st_rq     <= '0';
         st_seq    <= (others => '0');
+        sens_pend <= '0';
+        sn_pk   <= '0';
+        sn_seq    <= (others => '0');
         n_sdrop   <= (others => '0');
         s1_we     <= '0';
       end if;

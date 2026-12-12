@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Synthesize VHDL files with Vivado for the Cmod A7-35T's FPGA (xc7a35tcpg236-1)
 # to prove Vivado accepts them, without a project. The counterpart of
-# tools/quartus_check.sh; RTL must pass both while the MAX1000 build is alive.
+# tools/quartus_check.sh. RTL must pass it (the Cmod A7 is the only target since the
+# MAX1000 was retired on 2026-12-12).
 #
 #   tools/vivado_check.sh [-c <MHz>] <top_entity> <file.vhd>...
 #   VIVADO_CHECK_KEEP=<dir> keeps syn.log and util.txt there.

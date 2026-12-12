@@ -3,8 +3,10 @@
 Status 2026-12-11: **Phase 0 done, board in hand.** The Cmod build
 ([cmoda7/README.md](../cmoda7/README.md), clock step 1) compiles with timing met and,
 loaded into SRAM with nothing connected, passes the status-only self-test at every rate
-(2026-12-11); audio, flash and daughter boards are not tested yet. The MAX1000 stays the working reference until the Cmod A7
-passes the same hardware tests. Digilent's documents and AMD's data sheet were read on
+(2026-12-11); X501 is wired on DIP `pio18` and measured by the board sensors (50.000128
+MHz; the 3.3 V rail 3.279 V). Audio, flash and daughter boards are not tested yet. The MAX1000
+design is retired since 2026-12-12 (user decision): kept in the repo as a frozen
+reference, no longer built or tested. Digilent's documents and AMD's data sheet were read on
 2026-12-06; what still needs the board itself is in [step 7](#phase-1-board-in-hand).
 
 Facts about the board are marked by source ([Sources](#sources)):
@@ -78,7 +80,7 @@ device stays free for the FIR.
 | VU | the board's 5 V input: from USB through a Schottky diode (D1), or from an external 3.32–5.5 V supply on DIP pin 24. With USB attached, VU carries the USB voltage (about 5 V) and can feed external parts. Never connect an external supply to VU while USB is attached (Digilent's warning). | manual, schematic |
 | Power | LTC3569 triple buck regulator from VU: VCC1V0 1.2 A (core, block RAM), VCC1V8 0.6 A (VCCAUX, XADC, USB core), **VCC3V3 0.6 A** for the SRAM, the USB chip, the Pmod, LEDs, buttons and all FPGA I/O banks. The Pmod 3.3 V pins can carry up to 1 A, but only within the regulator's 0.6 A. | manual, schematic |
 | Pin voltage limits | powered: −0.2 to 3.4 V operating, −0.4 to 3.75 V absolute maximum; **unpowered: 0.55 V absolute maximum** (DS181: VIN ≤ VCCO + 0.55 V) | manual, DS181 |
-| Clock-capable DIP pins | `pio3` A16, `pio18` N3, `pio19` P3, `pio36` W5, `pio40` W4, `pio43` W6, `pio46` W7 (MRCC); `pio5` C15, `pio8` B15, `pio37` V4, `pio38` U4, `pio47` U8, `pio48` V8 (SRCC). **No Pmod JA pin is clock-capable.** | XDC, package file |
+| Clock-capable DIP pins | P side, usable for a single-ended clock: `pio3` A16, `pio18` N3, `pio36` W5, `pio46` W7 (MRCC); `pio5` C15, `pio38` U4, `pio47` U8 (SRCC). N side, which Vivado refuses as a single-ended clock input (DRC PLIO-9, tested 2026-12-11): `pio19` P3, `pio40` W4, `pio43` W6 (MRCC); `pio8` B15, `pio37` V4, `pio48` V8 (SRCC). **No Pmod JA pin is clock-capable.** | XDC, package file, Vivado |
 | SRAM | ISSI IS61WV5128BLL-10BLI, 512 K × 8, 10 ns part (8 ns access in the manual), 19 address lines; CE has a 1 kΩ pull-up | manual, schematic |
 | Configuration flash | 4 MB Quad-SPI on bank 14 (`qspi_cs` K19, `qspi_dq[0..3]`, clock on CCLK and also on the user pin E19): **Micron N25Q032A** (rev. B; Vivado part `n25q32-3.3v`) or **Macronix MX25L3233F** (rev. C; Vivado `mx25l3233f`). Digilent fits either one, so read the part number on IC3. A bitstream is 17,536,096 bits (about 2.1 MB). x1/x2/x4 and up to 50 MHz for configuration. | manual, schematic |
 | Configuration pins | mode pins M[2:0] = 001 (Master SPI) by resistors; CFGBVS pulled to 3.3 V (4.7 kΩ); DONE LED LD3. With no valid image in the flash the FPGA stays unconfigured until programmed over JTAG. | schematic, manual |
@@ -130,9 +132,8 @@ device stays free for the FIR.
   MX25L3233F; [2](#2-the-board)). Digilent quotes up to 4–5 minutes for a flash write, mostly
   the erase.
 - **RTL check:** `tools/vivado_check.sh <top> <files...>`, the counterpart of
-  `tools/quartus_check.sh`: synthesis for `xc7a35tcpg236-1` in a temp directory.
-  Vivado's VHDL-2008 support differs from Quartus's; until the MAX1000 build is
-  retired, RTL must pass both checks.
+  `tools/quartus_check.sh`: synthesis for `xc7a35tcpg236-1` in a temp directory. Since
+  the MAX1000 was retired (2026-12-12) only Vivado's check is required.
 - **Simulation of the top level:** NVC can compile AMD's `unisim` library from a
   Vivado installation (`nvc --install vivado`, **unverified** for this NVC version),
   which a top-level testbench with the MMCM needs. The cores' testbenches need nothing
@@ -240,7 +241,8 @@ against the board's silkscreen.
 | `ctl_rxd` | DIP `pio27` | T3 | LVCMOS33, PULLUP | from the XIAO |
 | `btn` | on-board button 0 | A18 | LVCMOS33 | cycles the input, as on the MAX1000 |
 | `led` | 2 LEDs + RGB | A17, C16, C17, B16, B17 | LVCMOS33 | mapping in [4.2](#42-top-level-and-board-files) |
-| `clk50m` | DIP `pio46` | W7 (MRCC) | LVCMOS33 | the 50 MHz oscillator, clock step 3 ([Clock](#clock)); unused before |
+| `clk50m` | DIP `pio18` (wired 2026-12-11; was planned on `pio46`, then `pio3`) | N3 (MRCC P) | LVCMOS33, PULLDOWN | the 50 MHz oscillator X501, clock step 3 ([Clock](#clock)); until then only counted (board sensors). [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501) |
+| `vauxp4`/`vauxn4`, `vauxp12`/`vauxn12` | DIP pins 15, 16 (AIN15, AIN16) | G3/G2, H2/J2 | LVCMOS33 (analog) | the XADC's VAUX4 and VAUX12 through the board's dividers; pin 15 carries the 3.3 V rail on the breadboard (2026-12-11), read by the board sensors |
 
 - JA keeps the MAX1000's port layout, so the cables need no change: in on position 1,
   out on 3, GND on 5, 3.3 V on 6, in both rows (JA's pins 5/11 GND and 6/12 3.3 V:
@@ -259,7 +261,8 @@ against the board's silkscreen.
 **Plan (user decision, 2026-12-06):** bring the board up on its 12 MHz with no
 oscillator connected, verify the basics, then move to plan D below. The external
 oscillator is a **50 MHz** part the user ordered on 2026-12-06, a deviation from the
-24.576 MHz X101 of the conversation record (part number not known yet). All numbers
+24.576 MHz X101 of the conversation record: X501, an **Abracon ACHL-50.000MHZ-EK**
+(3.3 V HCMOS, ±30 ppm; [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501)). All numbers
 here come from [model/clock_plan.py](../model/clock_plan.py)
 (`uv run python -m model.clock_plan`; tests in `model/tests/test_clock_plan.py`). Its
 limits are DS181's for speed grade −1; its divider ranges are from memory, but Vivado
@@ -284,7 +287,7 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
 |---|---|---|---|---|---|---|---|
 | 1 | 12 MHz (L17) | MMCM D=1, M=53.25, CLKOUT0 6.5 (VCO 639 MHz) | 98.3077 MHz | – | 2048 (16 clocks per UI) | 48.0018 kHz, **+37.6 ppm** | as on the MAX1000 |
 | 2 | 12 MHz | MMCM D=1, M=60.375 (VCO 724.5 MHz); CLKOUT0 2, CLKOUT1 8 | 90.5625 MHz | 362.25 MHz | 1888 | 47.9674 kHz, **−679 ppm** | plan D's |
-| 3 (D) | 50 MHz oscillator on DIP `pio46` | PLL D=1, M=29 (phase detector 50 MHz, VCO 1450 MHz); CLKOUT0 4, CLKOUT1 16 | 90.625 MHz | 362.5 MHz | 1888 | 48.0005 kHz, **+11.0 ppm** | as in step 2; only the tile and `G_CLK_HZ` change |
+| 3 (D) | 50 MHz oscillator on DIP `pio18` | PLL D=1, M=29 (phase detector 50 MHz, VCO 1450 MHz); CLKOUT0 4, CLKOUT1 16 | 90.625 MHz | 362.5 MHz | 1888 | 48.0005 kHz, **+11.0 ppm** | as in step 2; only the tile and `G_CLK_HZ` change |
 
 - **Why the clock must be a whole multiple of the UI rate.** The transmitter puts its
   edges on clock edges, and the S/PDIF UI (128 per frame) is 6.144 MHz at 48 kHz. On a
@@ -318,7 +321,7 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
 - **Accuracy needed.** The transmitter's channel status sends clock-accuracy bits
   28–29 = 00, Level II, ± 1000 ppm (IEC 60958-3, from memory: **unverified**). Every
   step is inside that; with an oscillator within ± 39 ppm step 3 is also inside
-  Level I (± 50 ppm). The rate offset is not audible: the ASRC absorbs it.
+  Level I (± 50 ppm), and X501's ± 30 ppm is (−19 to +41 ppm). The rate offset is not audible: the ASRC absorbs it.
 - **RTL changes for step 2 (planned):**
   - `OUT_DIV` becomes a generic: 2048 on the MAX1000, 1888 on the Cmod. The divider in
     `eq_rx_asrc` and its assertion are written for 2048 and 16 clocks per UI.
@@ -339,13 +342,18 @@ MMCM for the same frequencies. The MAX1000's PLL is specified at up to about 0.7
     tracker's start-up window, and timing closure would be harder.
 - **Clock source as a build setting** (12 MHz or oscillator), so the 12 MHz build
   stays usable as a fallback and the board runs with the oscillator unplugged.
-- **Oscillator hookup (step 3, planned):** OUT to DIP `pio46` (W7, MRCC, bank 34; JA
-  has no clock-capable pin); Vivado routed a PLL from W7 with no clock-routing error
-  (the step 3 test design, 2026-12-06). Power from the Cmod's 3.3 V on JA pin 6
-  or 12 (the DIP header has no 3.3 V; the 0.6 A regulator has ample room), so the
-  oscillator is off whenever the Cmod is (unpowered pins: 0.55 V,
-  [4.4](#44-io-behaviour-that-differs)). Check its supply, output type, enable pin and
-  tolerance in its datasheet before connecting.
+- **Oscillator hookup (wired 2026-12-11):** OUT straight to DIP `pio18` (N3, MRCC P,
+  bank 35), a clock-capable P pin on the DIP header's left side, which lines up with the
+  user's breadboard (JA has no clock-capable pin). Vivado placed and routed plan D's PLL
+  from `pio18`, `pio3` and `pio5`, as from the earlier choice `pio46` (W7, the step 3
+  test design, 2026-12-06), and refuses the N pins (2026-12-11). Power from the Cmod's
+  3.3 V on JA pin 12, through the breadboard row of DIP pin 15 (the DIP header has no
+  3.3 V; the 0.6 A regulator has ample room), so the oscillator is off whenever the Cmod
+  is (unpowered pins: 0.55 V, [4.4](#44-io-behaviour-that-differs)). Measured by the
+  board sensors: 50.000128 MHz (+2.6 ppm against the 12 MHz). Step 3's PLL setting runs
+  on the board already (2026-12-12): a trial PLL on `pio18` (D = 1, M = 29, CLKOUT0 4,
+  CLKOUT1 16; outputs unused) locks, reported in the sensor packet. The part, its pins and the hookup (C501,
+  R501) are in [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501).
 - **Not chosen:** option A, a PLL from 50 MHz at D=2, M=59, CLKOUT0 15 = 98.333 MHz in
   one clock domain (+298 ppm, no RTL change). And the record's X101 plan (24.576 MHz,
   output registers clocked straight from the oscillator), dropped with the 50 MHz
@@ -433,8 +441,11 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
    revision and the flash part printed on IC3 (sets Vivado's memory part), the DIP
    row spacing (for the carrier), JA's pin 1 and orientation, and the DIP pin
    numbering against the silkscreen. Adjust the pin plan if anything differs.
-8. Program over JTAG (SRAM, `cmoda7/program.sh`); run `selftest.py --board cmoda7
-   --no-audio` with input 3; note the FTDI serial number for `selftest.py`.
+8. Done 2026-12-11: programmed over JTAG (SRAM, `cmoda7/program.sh`); `selftest.py
+   --board cmoda7 --no-audio` passes with input 3; the FTDI serial number is in
+   `selftest.py`. The same day: the flash part (Macronix, rev. C board), X501 wired on
+   `pio18`, and the board sensors (`V`, `selftest.py --sensors`: supplies, temperature,
+   the 3.3 V rail on DIP pin 15, the oscillator's frequency) pass.
 9. Write the flash (`cmoda7/program.sh --flash <part>`); check that the board boots
    this image.
 10. Settle the coax output for JA's 200 Ω resistors (R301, or the coax board on DIP
@@ -454,11 +465,10 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 
 13. The RTL for plan D ([Clock](#clock)): `OUT_DIV` as a generic, the 4-bits-per-clock
     transmitter with a 59-bit UI, the OSERDESE2 in the Cmod's top level; testbenches
-    for both the MAX1000's and the Cmod's settings. The MAX1000 build and its tests
-    must still pass.
+    for the Cmod's settings (the MAX1000 is retired: its build need not pass).
 14. Clock step 2 on the 12 MHz (no oscillator): repeat Phase 1's tests (steps 8 and
     11).
-15. Clock step 3: the 50 MHz oscillator on `pio46`, the PLL; repeat the tests. Keep the
+15. Clock step 3: the 50 MHz oscillator on `pio18` (wired and measured 2026-12-11), the PLL; repeat the tests. Keep the
     12 MHz build as a setting.
 
 ### Phase 3: FIR
@@ -472,8 +482,8 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
     ([eq-iir-design.md](eq-iir-design.md)); a 4,096-tap stereo upload over the 1 Mbaud
     UART is about 42 KB of commands, about 0.4 s
     ([control-design.md](control-design.md#3-link-to-the-fpga)).
-17. The MAX1000 build keeps compiling without the FIR (a generic leaves it out) for as
-    long as that costs little; it is retired when the Cmod passes Phase 1.
+17. Done early: the MAX1000 was retired on 2026-12-12 (user decision), before the Cmod
+    passed Phase 1; its files stay as a frozen reference.
 
 ## 9. Open questions
 
@@ -484,9 +494,6 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
   ([control-board.md](control-board.md#on-the-cmod-a7)).
 - Vivado or the open toolchain (openXC7 + openFPGALoader) for the batch builds. Vivado
   is the safe choice for timing closure; the open flow suits Linux and CI.
-- How long to keep the MAX1000 build alive.
-- The 50 MHz oscillator's part number, supply, output type and tolerance (needed
-  before step 15; decides whether step 3 meets Level I).
 
 ## Sources
 

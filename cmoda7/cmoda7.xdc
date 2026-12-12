@@ -31,6 +31,24 @@ set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33} [get_ports led_r]
 set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports led_g]
 set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports led_b]
 
+## Oscillator X501 (50 MHz, Abracon ACHL-50.000MHZ-EK) on DIP pin 18 = pio18, N3
+## (IO_L12P_T1_MRCC_35), wired 2026-12-11 (docs/cmoda7-wiring.md). Pull-down: the count
+## reads 0, not noise, if it is unplugged. Only counted for now (cmoda7_sensors): its
+## Gray-coded counter crosses into the core clock through two flip-flops; the delay of
+## that crossing is bounded to half an oscillator period, so the sampled bits never
+## straddle more than one count.
+set_property -dict {PACKAGE_PIN N3 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports clk50m]
+create_clock -name clk50m -period 20.000 [get_ports clk50m]
+set_max_delay -datapath_only -from [get_cells u_sens/g50_reg[*]] -to [get_cells u_sens/g_s1_reg[*]] 10.000
+
+## XADC auxiliary inputs on DIP pins 15 (VAUX4) and 16 (VAUX12), through the board's
+## 2.32 kohm / 1 kohm dividers (Digilent's xa_p / xa_n). Pin 15 carries the 3.3 V rail
+## on the breadboard (2026-12-11).
+set_property -dict {PACKAGE_PIN G3 IOSTANDARD LVCMOS33} [get_ports vauxp4]
+set_property -dict {PACKAGE_PIN G2 IOSTANDARD LVCMOS33} [get_ports vauxn4]
+set_property -dict {PACKAGE_PIN H2 IOSTANDARD LVCMOS33} [get_ports vauxp12]
+set_property -dict {PACKAGE_PIN J2 IOSTANDARD LVCMOS33} [get_ports vauxn12]
+
 ## Asynchronous I/O: inputs are synchronised in the core, outputs come from registers
 ## (S/PDIF, UART: in the IOB) or are LEDs.
 set_false_path -from [get_ports {uart_rxd ctl_rxd btn spdif_in1 spdif_in2}]

@@ -1,5 +1,9 @@
 # MAX1000 wiring: external parts
 
+**Retired 2026-12-12: a frozen reference.** The MAX1000 design is abandoned (user
+decision); the Cmod A7's wiring is in [cmoda7-wiring.md](cmoda7-wiring.md). The daughter
+boards' own documents stay current.
+
 How to connect the Arrow MAX1000 board to everything outside it: the two daughter boards
 on the Pmod socket J6 (the optical board and the coax board), each on its own short
 cable and both connected at once, the perfboard carrier under the board, the planned

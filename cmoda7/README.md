@@ -1,9 +1,13 @@
 # Cmod A7-35T build: S/PDIF in (two JA rows or the test generator) → ASRC → EQ → S/PDIF out
 
-**Status 2026-12-11: runs on the board** (loaded into SRAM, nothing connected to it yet):
-the status-only self-test passes at every rate ([Results](#on-the-board)). This is clock step 1 of the plan in
-[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md): the board's 12 MHz, no
-oscillator, and the MAX1000's design except for the EQ, so the Cmod can repeat the
+**Status 2026-12-11: runs on the board** (loaded into SRAM): the status-only self-test
+passes at every rate, and the board sensors (supplies, temperature, the 3.3 V rail, the
+50 MHz oscillator X501 wired on DIP pin 18, the lock of a PLL it drives) read correctly
+([Results](#on-the-board)).
+This is clock step 1 of the plan in
+[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md): the board's 12 MHz (X501
+is counted and drives a trial PLL, but is not the design's clock yet), and the MAX1000's design except for the EQ
+and the board sensors, so the Cmod can repeat the
 MAX1000's tests (`selftest.py` finds the EQ's kind in the status record). Board facts,
 pin plan, clock plan and the daughter-board checks are in that document.
 
@@ -22,8 +26,9 @@ one.
 
 | File | What |
 |---|---|
-| [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: MMCM (12 MHz → 98.3077 MHz), reset from MMCM lock, `eq_board_core`, the output registers (one per pin, in the IOB), LED mapping |
-| [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 12 MHz clock, false paths on the asynchronous I/O, configuration properties |
+| [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: MMCM (12 MHz → 98.3077 MHz), reset from MMCM lock, `eq_board_core` (with `G_SENSORS`), the output registers (one per pin, in the IOB), LED mapping, the oscillator's BUFG |
+| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the `V` command: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of X501 on DIP pin 18 (Gray-coded counter, 2^26-clock gate) and a PLL on X501 with clock plan D's settings (outputs unused; lock and lock losses reported, reset while unlocked) |
+| [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 12 MHz and 50 MHz clocks, the oscillator counter's clock crossing, false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
 | [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (SRAM done on the board; flash not yet) |
 
@@ -43,6 +48,9 @@ one.
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input |
 | `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high |
 | `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |
+| `clk50m` | N3 | DIP 18 (`pio18`, MRCC P) | in | LVCMOS33, pull-down | oscillator X501 (50 MHz), wired 2026-12-11; counted, and drives a trial PLL (sensors), not the design's clock |
+| `vauxp4`, `vauxn4` | G3, G2 | DIP 15 (AIN15) | analog | LVCMOS33 | XADC VAUX4 through the board's 2.32 k / 1 k divider; the 3.3 V rail on the breadboard |
+| `vauxp12`, `vauxn12` | H2, J2 | DIP 16 (AIN16) | analog | LVCMOS33 | XADC VAUX12, the same divider; open |
 
 JA's signal pins have 200 Ω series resistors on the board: **the coax board's output
 is too low on JA as built** (about 0.29 Vpp; see
@@ -86,6 +94,15 @@ Cmod's USB UART by its FTDI serial number, 210328BF9F3DB (port B of the FT2232H;
 210328BF9F3DA, is the JTAG); `--port COMx` overrides.
 
 ## Results
+
+Vivado 2026.2, `cmoda7/build.sh`, 2026-12-12, with the board sensors (`cmoda7_sensors`,
+`G_SENSORS`) and the trial PLL on X501: **4,650 LUTs** (22 %), 5,725 registers, 9.5
+block RAM tiles, 16 DSP48E1, 20 bonded IOB, 2 BUFGCTRL (the 98.3 MHz clock and X501's
+50 MHz), 1 MMCME2_ADV, 1 PLLE2_ADV. Timing met: **setup +2.347 ns**, hold +0.015 ns.
+(The build of 2026-12-11 without the PLL had +1.456 ns, its worst path in the receiver
+and resampler, 84 % of its delay routing: placement varies between builds.) The
+oscillator counter's crossing into the system clock meets its 10 ns bound. The figures
+below are the build before the sensors.
 
 Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06, with the Cmod A7's own IIR EQ
 (`eq_block`: 32 biquads, crossfades):
@@ -132,3 +149,14 @@ Vivado prints its JEDEC ID, `Mfg ID : c2   Memory Type : 20   Memory Capacity : 
 flash operation, here a `readback_hw_cfgmem` of the whole 4 MB (2026-12-11). That readback,
 Digilent's factory image (a bitstream of about 1.1 MB at offset 0), is kept on the
 development PC as `cmoda7/build/factory_flash.mcs` (git-ignored).
+
+Board sensors, 2026-12-11 (X501 wired on the breadboard: output straight to DIP pin 18,
+3.3 V from JA-12 through DIP pin 15's row, 100 nF; [docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#3-the-50-mhz-oscillator-x501)):
+`selftest.py --board cmoda7 --sensors` passes: die 42.1 °C, VCCINT 1.000 V, VCCAUX
+1.794 V, VCCBRAM 1.000 V, **3.3 V rail 3.279 V** (DIP pin 15), DIP pin 16 0.012 V (open),
+**X501 50.000128 MHz** (+2.6 ppm against the system clock from the board's 12 MHz).
+2026-12-12, with the trial PLL: **the PLL on X501 locks** (plan D's settings, VCO
+1450 MHz), 0 lock losses; X501 50.000103 MHz, the rail 3.280 V, 41.1 °C.
+Vivado's hardware manager read the same XADC over JTAG (41.5 °C, VCCAUX 1.795 V, VAUX4
+0.988 V = 3.280 V at the pin), which confirms the conversions. With this build the
+status-only self-test (`--no-audio --rates off,32k,44.1k,48k,88.2k,96k`) passes again.

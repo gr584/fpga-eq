@@ -17,6 +17,11 @@
 --   spdif_out2 J19  JA-9 (row 2, position 3), as spdif_out1
 --   led1, led2 A17, C16  LD1, LD2, on when high
 --   led_r/g/b  C17, B16, B17  RGB LED LD0, on when low (common anode on 3.3 V)
+--   clk50m     N3   DIP pin 18 (pio18, MRCC): the 50 MHz oscillator X501 (wired
+--                   2026-12-11); counted and driving a trial PLL with clock plan D's
+--                   settings (cmoda7_sensors), not the design's clock yet
+--   vauxp4/n4  G3/G2  DIP pin 15 (AIN15) through the board's divider: XADC VAUX4
+--   vauxp12/n12 H2/J2 DIP pin 16 (AIN16), the same: XADC VAUX12
 -- JA-2, -4, -8 and -10 are not in the design: they stay undriven (weak pull-down, the
 -- bitstream default), as the misplug analysis needs.
 --
@@ -29,6 +34,11 @@
 -- / 6.5 = 98.3077 MHz (D = 1, phase detector 12 MHz, VCO 639 MHz), the MAX1000's clock,
 -- so the core runs with the same constants. Reset: held until the MMCM reports lock
 -- (synchronised) plus 256 clocks; re-asserted whenever it loses lock.
+--
+-- Board sensors ('V' command, cmoda7_sensors): the XADC's temperature and supplies, DIP
+-- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the oscillator's
+-- frequency counted against this clock, and the lock of a PLL the oscillator drives
+-- (clock plan D's settings; its outputs are not used until clock step 3).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -37,6 +47,7 @@ library unisim;
 use unisim.vcomponents.all;
 
 use work.eq_pkg.all;
+use work.selftest_pkg.all;
 
 entity cmoda7_top is
   generic (
@@ -60,7 +71,12 @@ entity cmoda7_top is
     led2       : out std_logic;
     led_r      : out std_logic;         -- low = on
     led_g      : out std_logic;
-    led_b      : out std_logic
+    led_b      : out std_logic;
+    clk50m     : in  std_logic;         -- DIP pio18: oscillator X501
+    vauxp4     : in  std_logic;         -- DIP pin 15 (analog)
+    vauxn4     : in  std_logic;
+    vauxp12    : in  std_logic;         -- DIP pin 16 (analog)
+    vauxn12    : in  std_logic
   );
 end entity;
 
@@ -68,6 +84,8 @@ architecture rtl of cmoda7_top is
   constant CLK_HZ : natural := 98_307_692;   -- 12 MHz * 53.25 / 6.5
 
   signal clkfb, clk_mmcm, clk, locked : std_logic;
+  signal clk50 : std_logic;
+  signal sens  : std_logic_vector(8 * LEN_SENS - 1 downto 0);
 
   signal lock_sync : std_logic_vector(1 downto 0) := (others => '0');
   signal rst_cnt   : unsigned(7 downto 0) := (others => '0');
@@ -132,11 +150,21 @@ begin
   u_core : entity work.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
-      G_INPUT => G_INPUT, G_EQ_M10 => false)         -- the Cmod A7's EQ (rtl/eq/)
+      G_INPUT => G_INPUT, G_EQ_M10 => false,         -- the Cmod A7's EQ (rtl/eq/)
+      G_SENSORS => true)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd,
       btn_n => not btn,
-      spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => spdif_o, led => led);
+      spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => spdif_o, led => led,
+      sens => sens);
+
+  u_bufg50 : BUFG port map (I => clk50m, O => clk50);
+
+  u_sens : entity work.cmoda7_sensors
+    port map (
+      clk => clk, rst => rst, clk50 => clk50, osc_pin => clk50m,
+      vauxp4 => vauxp4, vauxn4 => vauxn4, vauxp12 => vauxp12, vauxn12 => vauxn12,
+      sens => sens);
 
   -- Core LEDs: 0 rx locked, 1 tracker locked, 2 unmuted, 3..5 rate, 6/7 the selected
   -- input (bit 0 / bit 1), already blinking while the receiver is not locked.

@@ -1,0 +1,364 @@
+"""Draw the wiring diagrams for docs/cmoda7-wiring.md as SVG files.
+
+Standard library only. Run from the repo root:
+
+    uv run python docs/img/cmoda7-wiring/make_svgs.py
+
+Shared drawing kit: docs/img/svgkit.py (also used by the MAX1000's drawings). Running
+the script rewrites every drawing and deletes any other .svg in this folder.
+
+Designators on the Cmod A7's side: 5xx for parts off the board (the oscillator X501
+with R501 and C501); the Cmod's own parts keep Digilent's names (JA, J3, BTN0, LD1).
+The 1xx of the MAX1000 carrier are not reused, so old notes can't be mistaken.
+
+Drawings: dip-header, osc-x501, ja-header.
+"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+import svgkit  # noqa: E402  (docs/img/svgkit.py: Sheet, colours, pads)
+from svgkit import (BORDER, GND, INK, KINDS, MUTED, PWR, SIG, WARN,  # noqa: E402,F401
+                    Sheet, pad)
+
+svgkit.start(Path(__file__).resolve().parent)
+
+OSC = "#1a7f37"      # oscillator candidates (green)
+KINDS["osc"] = (OSC, "#dafbe1")
+
+# DIP header, from Digilent's Cmod-A7-Master.xdc (pin -> FPGA ball) and Vivado 2026.2's
+# package data for xc7a35tcpg236 (pin function, bank). Left side, pin 1 (JA end) to
+# pin 24 (USB end): (pin, name, ball, use, kind)
+LEFT = [(1, "pio1", "M3", "", "free"),
+        (2, "pio2", "L3", "", "free"),
+        (3, "pio3", "A16", "MRCC P: oscillator possible", "osc"),
+        (4, "pio4", "K3", "", "free"),
+        (5, "pio5", "C15", "SRCC P: oscillator possible", "osc"),
+        (6, "pio6", "H1", "", "free"),
+        (7, "pio7", "A15", "", "free"),
+        (8, "pio8", "B15", "SRCC N: no clock (PLIO-9)", "free"),
+        (9, "pio9", "A14", "", "free"),
+        (10, "pio10", "J3", "", "free"),
+        (11, "pio11", "J1", "", "free"),
+        (12, "pio12", "K2", "", "free"),
+        (13, "pio13", "L1", "", "free"),
+        (14, "pio14", "L2", "", "free"),
+        (15, "AIN15", "G3/G2", "3.3 V from JA-12: X501 VDD; XADC reads it", "pwr"),
+        (16, "AIN16", "H2/J2", "analog only (XADC VAUX12)", "dnc"),
+        (17, "pio17", "M1", "", "free"),
+        (18, "pio18", "N3", "clk50m ← X501 OUT (direct)", "osc"),
+        (19, "pio19", "P3", "MRCC N: no clock (PLIO-9)", "free"),
+        (20, "pio20", "M2", "", "free"),
+        (21, "pio21", "N1", "", "free"),
+        (22, "pio22", "N2", "", "free"),
+        (23, "pio23", "P1", "", "free"),
+        (24, "VU", "", "5 V: no supply while USB is in", "pwr")]
+# Right side, pin 25 (USB end) to pin 48 (JA end)
+RIGHT = [(25, "GND", "", "GND: breadboard rail (X501)", "gnd"),
+         (26, "pio26", "R3", "ctl_txd → U401 (planned)", "prop"),
+         (27, "pio27", "T3", "ctl_rxd ← U401 (planned)", "prop")]
+_RB = {28: "R2", 29: "T1", 30: "T2", 31: "U1", 32: "W2", 33: "V2", 34: "W3", 35: "V3",
+       36: "W5", 37: "V4", 38: "U4", 39: "V5", 40: "W4", 41: "U5", 42: "U2", 43: "W6",
+       44: "U3", 45: "U7", 46: "W7", 47: "U8", 48: "V8"}
+_RCC = {36: "MRCC P", 38: "SRCC P", 46: "MRCC P", 47: "SRCC P"}
+RIGHT += [(p, f"pio{p}", b, f"{_RCC[p]}: clock-capable" if p in _RCC else "", "free")
+          for p, b in _RB.items()]
+
+
+def dip_header():
+    P = 26                          # px per 100 mil (pin pitch, not to scale elsewhere)
+    bx0, bx1 = 380, 520             # board edges
+    xl, xr = 396, 504               # pin rows
+    y1 = 206                        # pin 1 / pin 48
+    yb0, yb1 = 140, y1 + 23 * P + 44
+    s = Sheet("dip-header", 900, 1000, "Cmod A7-35T DIP header: what goes where",
+              "Board seen from above, Pmod JA up, USB down (as in Digilent's manual). "
+              "Square pad = pin 1.")
+    s.text(24, 84, "Pin order from Digilent's manual and XDC; the board outline and "
+           "the row spacing are not to scale. Check against the silkscreen.",
+           size=12.5, color=WARN)
+    band = "#eef6ee"
+    s.rect(bx0, yb0, bx1 - bx0, yb1 - yb0, rx=10, fill=band, stroke="#8fb996", sw=1.5)
+    # JA: right-angle 2 x 6 socket at the top edge, opening upwards
+    s.rect(bx0 + 6, yb0 - 34, bx1 - bx0 - 12, 62, rx=4, fill="#2d333b", stroke="#2d333b")
+    s.text((bx0 + bx1) / 2, yb0 - 9, "Pmod JA", size=13, anchor="middle",
+           color="#ffffff", weight="600")
+    s.text((bx0 + bx1) / 2, yb0 + 9, "S/PDIF ports,", size=11.5, anchor="middle",
+           color="#ffffff")
+    s.text((bx0 + bx1) / 2, yb0 + 23, "3.3 V, GND", size=11.5, anchor="middle",
+           color="#ffffff")
+    # micro-USB J3 at the bottom edge
+    s.rect((bx0 + bx1) / 2 - 34, yb1 - 30, 68, 42, rx=4, fill="#d8dee4", stroke=MUTED,
+           sw=1.4)
+    s.text((bx0 + bx1) / 2, yb1 - 4, "USB", size=12, anchor="middle", weight="600")
+    cx = (bx0 + bx1) / 2
+    s.text(cx, yb0 + 60, "↑ JA end", size=12, anchor="middle", color="#3d7a46")
+    s.text(cx, y1 + 11 * P, "Cmod A7", size=14, anchor="middle", weight="600",
+           color="#3d7a46")
+    s.text(cx, y1 + 11 * P + 18, "top view", size=12, anchor="middle", color="#3d7a46")
+    s.text(cx, yb1 - 44, "↓ USB end", size=12, anchor="middle", color="#3d7a46")
+
+    def use_color(kind):
+        return MUTED if kind == "free" else KINDS[kind][0]
+
+    for pin, name, ball, use, kind in LEFT:
+        cy = y1 + (pin - 1) * P
+        s.wire((xl - 9, cy), (bx0 - 12, cy), net=BORDER, w=1.2)
+        pad(s, xl, cy, kind, pin == 1, num=pin)
+        s.text(bx0 - 18, cy + 4.5, name, size=13, anchor="end", color=KINDS[kind][0],
+               weight="600")
+        s.text(bx0 - 70, cy + 4.5, ball, size=12, anchor="end", color=MUTED)
+        if use:
+            s.text(bx0 - 116, cy + 4.5, use, size=12.5, anchor="end",
+                   color=use_color(kind), weight="600" if pin in (15, 18) else "normal")
+    for pin, name, ball, use, kind in RIGHT:
+        cy = y1 + (48 - pin) * P
+        s.wire((xr + 9, cy), (bx1 + 12, cy), net=BORDER, w=1.2)
+        pad(s, xr, cy, kind, False, num=pin)
+        s.text(bx1 + 18, cy + 4.5, name, size=13, color=KINDS[kind][0], weight="600")
+        s.text(bx1 + 70, cy + 4.5, ball, size=12, color=MUTED)
+        if use:
+            s.text(bx1 + 108, cy + 4.5, use, size=12.5, color=use_color(kind))
+    # the pins in use (2026-12-11): a ring around each
+    for pin, col in ((15, PWR), (18, OSC)):
+        s.el.append(f'<circle cx="{xl}" cy="{y1 + (pin - 1) * P}" r="14" fill="none" '
+                    f'stroke="{col}" stroke-width="2.2"/>')
+
+    y = yb1 + 40
+    x = 30
+    for kind, t in (("osc", "oscillator input"), ("prop", "planned"),
+                    ("pwr", "3.3 V / 5 V"), ("gnd", "GND"), ("dnc", "analog only"),
+                    ("free", "unused (pulled down)")):
+        pad(s, x + 9, y, kind, False, r=8)
+        s.text(x + 24, y + 4.5, t, size=12.5, color=MUTED)
+        x += 50 + len(t) * 7.4
+    y = s.para(30, y + 36, [
+        "Oscillator inputs on the left side (green): the P pins of clock-capable "
+        "pairs. Vivado 2026.2 placed and routed a 50 MHz input into a PLL (×29, 362.5 "
+        "and 90.625 MHz) on pio3, pio5 and pio18, and refused pio8 and pio19, the N pins "
+        "of their pairs (DRC PLIO-9), on 2026-12-11.",
+        "Wired 2026-12-11 (ringed): X501 beside the left pins, its output in pin 18's "
+        "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
+        "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
+        "rail: 'V' command, selftest.py --sensors.",
+        "The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven "
+        "while the Cmod is unpowered (0.55 V absolute maximum)."], 840)
+    s.h = round(y + 2)
+    s.save()
+
+
+def osc_x501():
+    """X501, Abracon ACHL-50.000MHZ-EK: package, pins and hookup to the Cmod A7."""
+    s = Sheet("osc-x501", 900, 800, "Oscillator X501: Abracon ACHL-50.000MHZ-EK",
+              "50 MHz, 3.3 V HCMOS, half-size DIP with four pins; hookup to the "
+              "Cmod A7 as wired on the breadboard, 2026-12-11")
+    # ---- package, top view, pin 1 top left (the datasheet's top view turned
+    # 90° clockwise: its dot is at the bottom left there)
+    S = 14                               # px per mm
+    cx0, cy0 = 112, 150                  # can corner
+    can = 13.2 * S
+    off = (13.2 - 7.62) / 2 * S          # pin centres from the can's edges
+    s.text(cx0 + can / 2, 112, "Top view (pins down)", size=13.5, anchor="middle",
+           weight="600")
+    s.rect(cx0, cy0, can, can, rx=14, fill="#d8dee4", stroke=INK, sw=1.8)
+    s.rect(cx0 + 10, cy0 + 10, can - 20, can - 20, rx=10, fill="#eaeef2", stroke=MUTED,
+           sw=1)
+    s.text(cx0 + can / 2, cy0 + can / 2 - 4, "ACHL", size=14, anchor="middle",
+           weight="600")
+    s.text(cx0 + can / 2, cy0 + can / 2 + 14, "50.000", size=12, anchor="middle",
+           color=MUTED)
+    s.el.append(f'<circle cx="{cx0 + 22}" cy="{cy0 + 22}" r="5" fill="{INK}"/>')
+    pins = {1: (cx0 + off, cy0 + off, "NC", "free"),
+            4: (cx0 + off, cy0 + can - off, "GND", "gnd"),
+            5: (cx0 + can - off, cy0 + can - off, "OUT", "sig"),
+            8: (cx0 + can - off, cy0 + off, "VDD", "pwr")}
+    for n, (px, py, name, kind) in pins.items():
+        c = KINDS[kind][0]
+        s.el.append(f'<circle cx="{px}" cy="{py}" r="9" fill="#ffffff" stroke="{c}" '
+                    f'stroke-width="2" stroke-dasharray="3 2"/>')
+        s.text(px, py + 4, str(n), size=11, anchor="middle", weight="700")
+        left = px < cx0 + can / 2
+        lx = cx0 - 12 if left else cx0 + can + 12
+        s.wire((px + (-10 if left else 10), py), (lx + (4 if left else -4), py),
+               net=BORDER, w=1.2)
+        s.text(lx, py - 3, f"{n}  {name}", size=13, anchor="end" if left else "start",
+               color=c if kind != "free" else MUTED, weight="600")
+    s.text(cx0, cy0 - 10, "the dot marks pin 1", size=11.5, color=MUTED)
+    # dimensions
+    yd = cy0 + can + 22
+    s.wire((cx0, yd), (cx0 + can, yd), net=MUTED, w=1)
+    for x in (cx0, cx0 + can):
+        s.wire((x, yd - 5), (x, yd + 5), net=MUTED, w=1)
+    s.text(cx0 + can / 2, yd + 17, "13.2 mm (max) square, 5.5 mm high", size=12,
+           anchor="middle", color=MUTED)
+    s.lines(cx0 - 40, yd + 42, ["Pins on a 7.62 mm (0.3 in) square, 0.45 mm thick,",
+                                "6.35 mm long: they fit a breadboard and straddle",
+                                "its centre gap like a DIP-8."],
+            size=12, color=MUTED, step=17)
+
+    # ---- hookup
+    bx, by, bw, bh = 560, 150, 120, 150
+    s.text(620, 112, "Hookup (as wired)", size=13.5, anchor="middle", weight="600")
+    ends = s.block(bx, by, bw, bh, pins=[
+        ("l", 190, "8", "VDD", PWR), ("l", 270, "4", "GND", GND),
+        ("r", 190, "1", "NC", INK), ("r", 270, "5", "OUT", SIG)],
+        title=("X501", "ACHL"), title_y=by + bh / 2 - 4)
+    xv, xg = 450, 490
+    s.wire(ends["8"], (xv, 190), net=PWR)
+    s.power(xv, 190, "3.3 V")
+    s.dot(xg, 190, PWR)
+    s.capacitor(xg, 190, "C501", "100 nF", v=True, net=PWR, side="left")
+    s.wire((xg, 230), (xg, 270), net=GND)
+    s.wire(ends["4"], (xv, 270), net=GND)
+    s.dot(xg, 270, GND)
+    s.ground(xv, 270)
+    s.lines(xv - 30, 320, ["3.3 V: JA-12 → the breadboard row",
+                           "of DIP pin 15 (also read by the XADC)",
+                           "GND: the breadboard's GND rail ← DIP 25"],
+            size=12, color=MUTED, step=17)
+    x1, y1_ = ends["1"]
+    s.wire((x1, y1_), (x1 + 14, y1_), net=GND)
+    s.ground(x1 + 14, y1_)
+    s.text(x1 + 26, y1_ + 4.5, "GND", size=12, color=MUTED)
+    s.wire(ends["5"], (780, 270), net=SIG, arrow=True)
+    s.text(740, 290, "~1 cm", size=12, anchor="middle", color=MUTED)
+    s.rect(782, 236, 100, 68, rx=8, fill="#ddf4ff", stroke=SIG, sw=1.6)
+    s.lines(832, 258, ["Cmod DIP 18", "pio18", "N3 (MRCC)"], size=12.5,
+            anchor="middle", step=17)
+    s.text(832, 324, "clk50m", size=13, anchor="middle", color=SIG, weight="600")
+
+    # ---- data
+    y = 490
+    s.text(30, y, "From the datasheet (ACHL series, revised 2016-01-20)", size=13.5,
+           weight="600")
+    rows = [("Supply", "2.97–3.63 V (3.3 V); at most 40 mA (25–100 MHz)"),
+            ("Output", "HCMOS: VOH ≥ 0.9 VDD, VOL ≤ 0.1 VDD; load ≤ 15 pF; "
+                       "rise and fall ≤ 5 ns"),
+            ("Symmetry", "40–60 % at VDD/2 (no S option); the PLL takes 30–70 % at "
+                         "50–199 MHz (DS181)"),
+            ("Stability", "E: −20 to +70 °C; K: ±30 ppm overall (tolerance, "
+                          "temperature and first-year aging)"),
+            ("Pin 1", "NC: no A option, so no tri-state. Tied to GND on the breadboard: "
+                      "harmless (on a part with tri-state it would only switch the "
+                      "output off)"),
+            ("Start-up", "≤ 10 ms"),
+            ("Bypass", "about 10 nF (0.01 µF) at the part; fitted: C501, 100 nF, "
+                       "which works as well (our estimate)")]
+    y += 26
+    for k, v in rows:
+        s.text(30, y, k, size=12.5, weight="600")
+        y = s.para(120, y, v, 750, size=12.5, color=INK, step=18) + 4
+    y = s.para(30, y + 14, [
+        "The datasheet's bypass note says \"between PIN 2 and 4\"; the part has no "
+        "pin 2, so we read it as VDD (8) and GND (4).",
+        "On the breadboard X501 sits beside the Cmod's left pins: its pin 8 in DIP pin "
+        "15's row, its pin 5 in DIP pin 18's row (about 1 cm of contact strip, no wire), "
+        "its pins 1 and 4 in the GND rail. No series resistor: that short a path doesn't "
+        "ring enough to matter, and nothing else drives pin 18 (this project's bitstream: "
+        "an input with a pull-down; Digilent's factory demo uses no DIP pin). A 33–100 Ω "
+        "resistor would only guard against a wrong bitstream driving the pin.",
+        "X501 is powered from the Cmod's 3.3 V, so it is off whenever the Cmod is off "
+        "and never drives an unpowered FPGA pin (0.55 V limit)."], 840)
+    s.h = round(y + 2)
+    s.save()
+
+
+# Pmod JA, from the manual (section 9, Table 9.1), the schematic and the master XDC:
+# (pin, name, ball, kind); all signal pins through 200 Ω (R14-R22)
+JA_TOP = [(1, "spdif_in1", "G17", "sig"), (2, "unused", "G19", "free"),
+          (3, "spdif_out1", "N18", "sig"), (4, "unused", "L18", "free"),
+          (5, "GND", "", "gnd"), (6, "3.3 V", "", "pwr")]
+JA_BOT = [(7, "spdif_in2", "H17", "sig"), (8, "unused", "H19", "free"),
+          (9, "spdif_out2", "J19", "sig"), (10, "unused", "K18", "free"),
+          (11, "GND", "", "gnd"), (12, "3.3 V → X501", "", "pwr")]
+
+
+def ja_header():
+    s = Sheet("ja-header", 900, 780, "Cmod A7 Pmod JA: where 3.3 V and GND are",
+              "Board seen from above with JA up, as in the DIP drawing: the socket's "
+              "opening faces away from you. Square pad = pin 1.")
+    s.text(24, 84, "Left-right order from Digilent's generic Pmod drawing (manual, "
+           "Figure 9.1). Check: 3.3 V between pins 6 and 5 with a multimeter.",
+           size=12.5, color=WARN)
+    col, x0 = 116, 190
+    y1, y2 = 226, 280                    # upper row (1-6), lower row (7-12)
+    band = "#eef6ee"
+    s.rect(30, 186, 840, 200, rx=10, fill=band, stroke="#8fb996", sw=1.5)
+    s.rect(x0 - 44, 196, 5 * col + 88, 112, rx=6, fill="#2d333b", stroke="#2d333b")
+    s.text(x0 + 2.5 * col, 140, "↑ socket opening (the board's JA end)", size=12.5,
+           anchor="middle", color="#3d7a46")
+    s.text(46, 372, "Cmod A7, top end", size=12.5, color="#3d7a46", weight="600",
+           halo=band)
+    s.text(854, 372, "↓ DIP pins and USB this way", size=12.5, anchor="end",
+           color="#3d7a46", halo=band)
+
+    def use_color(kind):
+        return MUTED if kind == "free" else KINDS[kind][0]
+
+    for i, ((n1, a1, b1, k1), (n2, a2, b2, k2)) in enumerate(zip(JA_TOP, JA_BOT)):
+        cx = x0 + i * col
+        for n, name, ball, kind, cy, ty in ((n1, a1, b1, k1, y1, 166),
+                                            (n2, a2, b2, k2, y2, 334)):
+            pad(s, cx, cy, kind, n == 1, r=15, num=n, size=13)
+        s.wire((cx, y1 - 15), (cx, 196), net=BORDER, w=1.2)
+        s.text(cx, 166, f"{n1}: {a1}", size=14, anchor="middle", color=use_color(k1),
+               weight="600")
+        s.text(cx, 184, b1, size=12, anchor="middle", color=MUTED)
+        s.text(cx, 334, f"{n2}: {a2}", size=14, anchor="middle", color=use_color(k2),
+               weight="600", halo=band)
+        s.text(cx, 352, b2, size=12, anchor="middle", color=MUTED, halo=band)
+    for yy, a, b in ((y1, "upper row", "away from board"),
+                     (y2, "lower row", "on the board")):
+        s.text(x0 - 54, yy - 2, a, size=12, anchor="end", color="#3d7a46",
+               weight="600", halo=band)
+        s.text(x0 - 54, yy + 13, b, size=11.5, anchor="end", color="#3d7a46",
+               halo=band)
+
+    # ---- inset: looking into the opening
+    yi = 420
+    s.text(30, yi, "Looking into the opening (standing beyond the JA end, the board "
+           "flat below it): the same socket, mirrored", size=13.5, weight="600")
+    ix0, icol = 120, 52
+    s.rect(ix0 - 30, yi + 20, 5 * icol + 60, 92, rx=5, fill="#2d333b",
+           stroke="#2d333b")
+    s.wire((ix0 - 60, yi + 122), (ix0 + 5 * icol + 60, yi + 122), net="#3d7a46", w=3)
+    s.text(ix0 + 5 * icol + 68, yi + 126, "board (PCB)", size=12, color="#3d7a46")
+    for i, ((n1, _, _, k1), (n2, _, _, k2)) in enumerate(zip(JA_TOP[::-1],
+                                                           JA_BOT[::-1])):
+        cx = ix0 + i * icol
+        pad(s, cx, yi + 46, k1, n1 == 1, r=13, num=n1, size=11)
+        pad(s, cx, yi + 88, k2, False, r=13, num=n2, size=11)
+    s.text(ix0, yi + 14, "3.3 V", size=12, anchor="middle", color=PWR, weight="600")
+    s.text(ix0 + icol, yi + 14, "GND", size=12, anchor="middle", color=GND,
+           weight="600")
+    s.text(ix0 + 5 * icol, yi + 14, "pin 1", size=12, anchor="middle", color=MUTED)
+    s.lines(ix0 + 5 * icol + 68, yi + 50, ["As in Digilent's Figure 9.1:",
+                                          "VCC and GND at the left,",
+                                          "pin 1 at the top right."],
+            size=12, color=MUTED, step=17)
+
+    y = yi + 166
+    x = 30
+    for kind, t in (("pwr", "3.3 V"), ("gnd", "GND"), ("sig", "S/PDIF in / out (planned use)"),
+                    ("free", "unused (pulled down)")):
+        pad(s, x + 9, y, kind, False, r=8)
+        s.text(x + 24, y + 4.5, t, size=12.5, color=MUTED)
+        x += 50 + len(t) * 7.4
+    y = s.para(30, y + 34, [
+        "3.3 V on pins 6 and 12, GND on pins 5 and 11, in both rows. The 3.3 V is the "
+        "board's own rail (VCC3V3, 0.6 A regulator, shared with the FPGA's I/O, the SRAM "
+        "and the USB chip): it is off whenever the Cmod is off.",
+        "In use (2026-12-11): pin 12 feeds 3.3 V to the breadboard row of DIP pin 15, "
+        "which powers the oscillator X501. Nothing else is connected.",
+        "Every signal pin passes a 200 Ω series resistor on the board. While this "
+        "project's bitstream runs, pins 3 and 9 carry the S/PDIF output; pins 1 and 7 "
+        "are inputs with pull-ups. Don't drive any JA pin above 3.4 V."], 840)
+    s.h = round(y + 2)
+    s.save()
+
+
+if __name__ == "__main__":
+    for f in (dip_header, osc_x501, ja_header):
+        f()
+    svgkit.finish()

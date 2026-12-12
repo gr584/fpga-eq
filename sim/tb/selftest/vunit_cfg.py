@@ -19,6 +19,10 @@ the testbench from inside the core), and checks:
   * `inputs`: status records per input window, activity bits, unlocks, each input's tone;
   * `generator`: commanded sine (frequency, level), routing, silence, sweep-start flags
     and the sweep counter, white noise level, final generator settings;
+  * `sensors` (G_SENSORS, the board sensors of the Cmod A7): two 'V' packets, each the
+    `sens` port's bytes (the testbench's pattern) with a good CRC and its own sequence
+    number (0, 1); the second 'V' right after a 'T' comes after that record; the commands
+    counted; without G_SENSORS ('commands') 'V' is rejected;
   * `ports`: commands from both ports (simultaneous, interleaved, a bad checksum on
     port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
     after the command, and no other record flagged).
@@ -318,6 +322,43 @@ def _check_generator(root: Path, g: dict):
     return post
 
 
+def _check_sensors(root: Path, g: dict):
+    """'sensors': the 'V' packets carry the testbench's pattern, in order, after the
+    status record the 'T' asked for."""
+    def post(output_path: str) -> bool:
+        pr = _proto(root)
+        data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
+        pr_, st, out, ok = _load(root, output_path)
+        p = pr.Parser()
+        events = []                      # ('T', status) / ('V', sensors) in arrival order
+        for i in range(len(data)):
+            n0 = len(p.sensors)
+            for s in p.feed(data[i:i + 1]):
+                events.append(("T", s))
+            if len(p.sensors) > n0:
+                events.append(("V", p.sensors[-1]))
+        sens = [e[1] for e in events if e[0] == "V"]
+        want = bytes((37 * i + 11) % 256 for i in range(pr.LEN_SENS))
+        raw = [s.payload for s in sens]
+        idx_v2 = next((i for i, e in enumerate(events) if e[0] == "V" and e[1].seq == 1), None)
+        before = events[idx_v2 - 1][1] if idx_v2 else None
+        s = st[-1]
+        for e in events:
+            if e[0] == "V":
+                print(f"  sensor packet #{e[1].seq}: {raw[sens.index(e[1])].hex()}")
+        ok &= _report({
+            "two sensor packets": len(sens) == 2,
+            "payload = the sens port's bytes": all(r == want for r in raw),
+            "sequence numbers 0, 1": [x.seq for x in sens] == [0, 1],
+            "the second after the record answering 'T'": before is not None
+            and getattr(before, "requested", False),
+            "commands 4 ok (I, V, T, V) / 0 bad": s.cmd_ok == 4 and s.cmd_bad == 0,
+            "no drops/overflow": _no_drops(s),
+        })
+        return bool(ok)
+    return post
+
+
 def _check_ports(root: Path, g: dict):
     """'ports': every command from both ports applied, per-port counters, 'T' records."""
     def post(output_path: str) -> bool:
@@ -491,8 +532,8 @@ def configure(vu, lib, root):
     tb.test("commands").add_config(
         name="44100Hz_to_96000Hz",
         generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),
-        # ok: I, R; bad: checksum, Q, L, W, I 0, I 4, R 6, M; frames: all but the checksum
-        post_check=_check(root, 5, 2, 8, 9))
+        # ok: I, R; bad: checksum, Q, L, W, I 0, I 4, R 6, M, V; frames: all but the checksum
+        post_check=_check(root, 5, 2, 9, 10))
     tb.test("robust").add_config(
         name="48000Hz_+100ppm_glitch_nonaudio",
         generics=dict(G_FS_CODE=3, G_PPM=100, G_GL_US=6000, G_NA_ON_US=8000,
@@ -511,6 +552,10 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
+    g_sn = dict(G_FS_CODE=2, G_PPM=150, G_SENSORS=True, G_SN_T1_US=3000, G_SN_T2_US=6000,
+                G_RUN_US=9000)
+    tb.test("sensors").add_config(
+        name="44100Hz_two_packets", generics=g_sn, post_check=_check_sensors(root, g_sn))
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
                G_P_T4_US=9100, G_P_T5_US=11500, G_RUN_US=14000, G_F_INC=194783098)
     tb.test("ports").add_config(

@@ -22,9 +22,10 @@
 --   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
 --              G_PPM, no other command
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
---              seven commands that must be rejected and change nothing: 'Q' 0 (unknown
+--              eight commands that must be rejected and change nothing: 'Q' 0 (unknown
 --              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4 and
---              'R' 6 (rejected by the core), 'M' 1 (the stream mode of format 2, gone)
+--              'R' 6 (rejected by the core), 'M' 1 (the stream mode of format 2, gone),
+--              'V' 0 (no sensors: G_SENSORS false)
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
 --   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
@@ -43,6 +44,9 @@
 --              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
 --              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_M10 selects the
 --              board's EQ, G_EQ_STAGE_LOG2 the Cmod A7's size
+--   sensors    G_SENSORS (the core's `sens` port carries SENS_TB, a byte pattern): 'I' 3;
+--              'V' at G_SN_T1_US; 'T' and 'V' back to back at G_SN_T2_US (the status
+--              record goes first)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -101,7 +105,11 @@ entity tb_selftest is
     G_EQ_M10    : boolean := true;
     G_EQ_STAGE_LOG2 : positive := 5;
     G_EQ_T1_US  : natural := 3000;
-    G_EQ_T2_US  : natural := 30000
+    G_EQ_T2_US  : natural := 30000;
+    -- board sensors ('sensors')
+    G_SENSORS   : boolean := false;
+    G_SN_T1_US  : natural := 3000;
+    G_SN_T2_US  : natural := 6000
   );
 end entity;
 
@@ -126,6 +134,17 @@ architecture tb of tb_selftest is
   signal done      : boolean := false;
   signal n_bytes   : natural := 0;
   signal n_ferr    : natural := 0;
+
+  -- sensor bytes: byte i = (37 i + 11) mod 256 (vunit_cfg.py checks the same)
+  function sens_pattern return std_logic_vector is
+    variable s : std_logic_vector(8 * LEN_SENS - 1 downto 0);
+  begin
+    for i in 0 to LEN_SENS - 1 loop
+      s(8 * i + 7 downto 8 * i) := std_logic_vector(to_unsigned((37 * i + 11) mod 256, 8));
+    end loop;
+    return s;
+  end function;
+  constant SENS_TB : std_logic_vector(8 * LEN_SENS - 1 downto 0) := sens_pattern;
 begin
 
   p_clk : process
@@ -143,10 +162,11 @@ begin
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
-      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
-      spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led);
+      spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,
+      sens => SENS_TB);
 
   -- External S/PDIF sources on J6-1 and J6-7
   g_ext : if G_EXT_ON generate
@@ -414,6 +434,7 @@ begin
         send_cmd('I', 4);
         send_cmd('R', 6);
         send_cmd('M', 1);
+        send_cmd('V', 0);
         wait_until_us(G_RUN_US);
       elsif run("robust") then
         wait_until_us(G_GL_US);
@@ -468,6 +489,13 @@ begin
         send_cmd('X', std_logic_vector(to_signed(w, 32)));   -- incomplete: rejected
         wait_until_us(G_EQ_T2_US);
         send_cmd('Y', 1);
+        wait_until_us(G_RUN_US);
+      elsif run("sensors") then
+        wait_until_us(G_SN_T1_US);
+        send_cmd('V', 0);
+        wait_until_us(G_SN_T2_US);
+        send_cmd('T', 0);
+        send_cmd('V', 0);
         wait_until_us(G_RUN_US);
       elsif run("ports") then
         ports_on <= true;

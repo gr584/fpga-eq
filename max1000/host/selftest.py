@@ -12,10 +12,12 @@
     uv run python max1000/host/selftest.py --monitor 10        # only print status lines
     uv run python max1000/host/selftest.py --select 2          # select input 2 and exit
     uv run python max1000/host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
+    uv run python max1000/host/selftest.py --board cmoda7 --sensors   # supplies, oscillator
 
-The board must run its one bitstream: --board max1000 (default)
-max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, max1000/program.sh), or
---board cmoda7 cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh).
+The board must run its one bitstream: --board cmoda7 (default since 2026-12-12)
+cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh), or --board max1000
+max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, max1000/program.sh; the
+MAX1000 is a frozen reference since 2026-12-12).
 Both run the same core (rtl/system/eq_board_core.vhd). Record format and commands:
 selftest_proto.py and max1000/README.md ("Test generator and UART link").
 
@@ -842,9 +844,85 @@ def select_only(link: Link, args) -> int:
     return 0 if ok else 1
 
 
+# Board sensors ('V', the Cmod A7): limits from AMD DS181 Table 2 (recommended operating
+# conditions, speed grade -1) and the board's 3.3 V rail (VCCO of the HR banks, 3.465 V
+# at most; the regulator's tolerance is not known, so +/-5 %).
+SENS_LIMITS = {"VCCINT": (0.95, 1.05), "VCCAUX": (1.71, 1.89), "VCCBRAM": (0.95, 1.05),
+               "3.3 V rail (DIP 15)": (3.135, 3.465), "temperature": (0.0, 85.0)}
+OSC_NOMINAL_HZ = 50e6
+
+
+def sensors_check(link: Link, args) -> int:
+    """'V': read the board's sensors and check them (Cmod A7: XADC supplies and
+    temperature, the 3.3 V rail on DIP pin 15, the 50 MHz oscillator on DIP pin 18)."""
+    clk_hz = link.status.clk_hz
+    sn = None
+    end = time.monotonic() + 4.0
+    while time.monotonic() < end:          # the oscillator needs two gates after reset
+        n0 = len(link.parser.sensors)
+        link.send("V")
+        t1 = time.monotonic() + 0.5
+        while time.monotonic() < t1 and len(link.parser.sensors) == n0:
+            link.pump(0.02)
+        if len(link.parser.sensors) == n0:
+            print("FAIL: no sensor packet ('V'): the board has no sensors (MAX1000) or the "
+                  f"bitstream is older than 2026-12-11 (load {BOARDS[args.board]['image']})")
+            return 1
+        sn = link.parser.sensors[-1]
+        if sn.xadc_ok and sn.osc_ok:
+            break
+        link.pump(0.5)
+    print("  " + sn.line(clk_hz))
+    ok = True
+
+    def chk(name, good, text):
+        nonlocal ok
+        ok &= bool(good)
+        print(f"  {'ok  ' if good else 'FAIL'} {name}: {text}")
+
+    if not sn.xadc_ok:
+        chk("XADC", False, "no results read")
+    else:
+        vals = {"VCCINT": sn.vccint, "VCCAUX": sn.vccaux, "VCCBRAM": sn.vccbram,
+                "temperature": sn.temp_c}
+        for name, v in vals.items():
+            lo, hi = SENS_LIMITS[name]
+            unit = "C" if name == "temperature" else "V"
+            chk(name, lo <= v <= hi, f"{v:.3f} {unit} (limits {lo}..{hi} {unit})")
+        lo, hi = SENS_LIMITS["3.3 V rail (DIP 15)"]
+        if sn.dip_full_scale(15):
+            chk("3.3 V rail (DIP 15)", True, f"at or above {pr.DIP_AIN_DIVIDER:.2f} V: the "
+                "XADC's full scale (the reading can't tell more)")
+        else:
+            v = sn.dip_v(15)
+            chk("3.3 V rail (DIP 15)", lo <= v <= hi,
+                f"{v:.3f} V (limits {lo}..{hi} V; divider 1 %: about +/-0.05 V)")
+        print(f"       DIP 16: {sn.dip_v(16):.3f} V (information only)")
+    if not sn.osc_ok:
+        chk("oscillator (DIP 18)", False, "not measured (no gate completed)")
+    elif sn.osc_count == 0:
+        chk("oscillator (DIP 18)", False, "no clock on DIP pin 18")
+    else:
+        f = sn.osc_hz(clk_hz)
+        ppm = (f / OSC_NOMINAL_HZ - 1) * 1e6
+        chk("oscillator (DIP 18)", abs(ppm) <= args.osc_tol,
+            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, measured against the system "
+            f"clock from the board's 12 MHz (limit +/-{args.osc_tol:g} ppm: both crystals' "
+            "errors add)")
+    chk("PLL on the oscillator", sn.pll_locked,
+        f"{'locked' if sn.pll_locked else 'not locked'} (clock plan D's settings, 50 MHz x "
+        f"29 = 1450 MHz VCO; not the design's clock yet), {sn.pll_losses} lock losses "
+        "since reset")
+    if sn.pll_losses:
+        print("       note: the PLL lost its lock since the last reset: the oscillator "
+              "stopped or glitched")
+    print(f"== summary: sensors {'PASS' if ok else 'FAIL'}")
+    return 0 if ok else 1
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--board", choices=sorted(BOARDS), default="max1000",
+    ap.add_argument("--board", choices=sorted(BOARDS), default="cmoda7",
                     help="board under test: picks the default port and the bitstream hint")
     ap.add_argument("--port", default=None,
                     help="serial port (default: found by the board's FTDI serial number)")
@@ -889,6 +967,12 @@ def main() -> int:
     ap.add_argument("--level-tol", type=float, default=0.1, help="dB")
     ap.add_argument("--monitor", type=float, default=None,
                     help="only print status for N seconds (after --select, if given)")
+    ap.add_argument("--sensors", action="store_true",
+                    help="only read and check the board sensors ('V'; Cmod A7: supplies, "
+                         "temperature, the 3.3 V rail on DIP pin 15, the oscillator on DIP "
+                         "pin 18 and the lock of the PLL it drives)")
+    ap.add_argument("--osc-tol", type=float, default=100.0,
+                    help="with --sensors: oscillator tolerance in ppm")
     ap.add_argument("--save", default=None, help="directory for .npz captures")
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
@@ -910,6 +994,8 @@ def main() -> int:
     if any(v is not None for v in (args.wave, args.level, args.route)):
         print("--wave, --level and --route need --select")
         return 2
+    if args.sensors:
+        return sensors_check(link, args)
     if args.monitor is not None:
         link.verbose = True
         link.pump(args.monitor)

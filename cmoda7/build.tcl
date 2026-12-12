@@ -1,12 +1,12 @@
 # Vivado non-project build of cmoda7_top (run by cmoda7/build.sh, from cmoda7/build/).
-# Reads every rtl/ part plus the Cmod top and XDC, then synthesis, opt, place,
+# Reads every rtl/ part plus the Cmod's own RTL (top, sensors) and XDC, then synthesis, opt, place,
 # phys_opt, route, reports, bitstream and the flash image. Ends with CHECK: lines that
 # build.sh evaluates.
 set root [file normalize [file join [file dirname [info script]] ..]]
 set part xc7a35tcpg236-1
 
 foreach f [lsort [glob [file join $root rtl * *.vhd]]] { read_vhdl -vhdl2008 $f }
-read_vhdl -vhdl2008 [file join $root cmoda7 rtl cmoda7_top.vhd]
+foreach f [lsort [glob [file join $root cmoda7 rtl *.vhd]]] { read_vhdl -vhdl2008 $f }
 read_xdc [file join $root cmoda7 cmoda7.xdc]
 
 synth_design -top cmoda7_top -part $part

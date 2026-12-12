@@ -1,10 +1,15 @@
 # MAX1000 build: S/PDIF in (two J6 rows or the test generator) → ASRC → EQ → S/PDIF out
 
-**Exploration only (user decision, 2026-12-06).** At 97 % of its logic the MAX1000 has
-no room for the FIR filters, so it will not become the final box: no external
-oscillator and no final build are planned for it. It stays the working reference until
-the next board, the Digilent Cmod A7-35T, passes the same tests
-([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md)).
+**Retired 2026-12-12 (user decision): a frozen reference, not maintained.** All work
+goes to the Digilent Cmod A7-35T ([cmoda7/README.md](../cmoda7/README.md)). This build,
+its wiring and its EQ stay in the repo for reference; changes to the shared RTL no
+longer have to pass it. Last verified on the board 2026-12-07 (`selftest.py --eq`, status
+format 5). Built on 2026-12-12 with the shared RTL of that day (board sensors added,
+switched off here: a `V` command is rejected): 7,808 LEs, but setup slack −0.244 ns at
+the default fitter seed (paths inside the resampler, unchanged code; with `SEED 2` it
+met timing at +0.820 ns), so a build from a later commit may need a seed change. (From
+2026-12-06 it was exploration only: at 97 % of its logic there is no room for the FIR
+filters.)
 
 Board: Arrow MAX1000, Intel MAX 10 **10M08SAU169C8G**, Quartus Prime Lite.
 One bitstream: the portable `eq_rx_asrc` (`rtl/system/`, spec in
@@ -398,6 +403,7 @@ from the next source frame.
 | `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`) |
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 0 b4); to both ports |
+| `V` 0x56 | – | boards with sensors (the Cmod A7, `G_SENSORS`); elsewhere rejected | send one board sensor packet (below); to both ports |
 | `C` 0x43 | – | always | clear the error, unlock and drop counters |
 | `N` 0x4E | d0 bit 0 | always | the internal source sends channel-status bit 1 (non-audio) |
 | `G` 0x47 | – | always | one glitch: the internal source line is inverted for 2 clocks in the middle of a UI (always one coding violation) |
@@ -432,9 +438,29 @@ FPGA → hosts (both ports), parsed by `host/selftest_proto.py`:
 
     A5 5A 54 seq 63 payload[63] crc_hi crc_lo      CRC-16/CCITT-FALSE over type..payload
 
-Only status records (type `T` 0x54): every 4096 outputs (85 ms) and after each `T`
+Status records (type `T` 0x54): every 4096 outputs (85 ms) and after each `T`
 command; `seq` counts them. A record that does not fit into the FIFO is skipped whole
-(status byte 35). Format versions 1 and 2 also had audio packets (`S` 0x53 stereo, `A`
+(status byte 35). Boards with sensors (the Cmod A7, since 2026-12-11) also send one
+**sensor packet** (type `V` 0x56, 24 bytes, its own `seq`) for each `V` command, after
+any status record that is due:
+
+    A5 5A 56 seq 24 payload[24] crc_hi crc_lo
+
+| Byte | Field (little-endian; the board top fills them: `cmoda7/rtl/cmoda7_sensors.vhd`) |
+|---|---|
+| 0 | b0 XADC results valid, b1 oscillator count valid, b2 the PLL on the oscillator is locked (clock plan D's settings; its outputs are not used yet) |
+| 1 | sensor format version (1) |
+| 2..13 | XADC result registers (12-bit result in bits 15..4): die temperature, VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16) |
+| 14..17 | oscillator (DIP pin 18) cycles in the last gate |
+| 18..21 | the gate, in system clock cycles (2^26, 0.68 s) |
+| 22 | PLL lock losses since reset (mod 256) |
+| 23 | reserved (0) |
+
+`selftest_proto.Sensors` converts them (temperature = code × 503.975 / 4096 − 273.15 °C,
+supplies = code / 4096 × 3 V, DIP pins = code / 4096 × 3.32 V through the board's
+divider, oscillator = count × clock / gate); `selftest.py --board cmoda7 --sensors`
+reads and checks them. Hosts that don't know the type skip it (the XIAO's parser
+does). Format versions 1 and 2 also had audio packets (`S` 0x53 stereo, `A`
 0x41 / `B` 0x42 mono, 16 frames each); versions 3 to 5 have none.
 
 Status record, format version 5 (little-endian fields; the same on both boards):

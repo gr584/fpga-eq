@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Synthesize VHDL files with Quartus Lite for the MAX1000's FPGA (10M08SAU169C8G)
-# to prove Quartus accepts them, without touching the real board project.
+# to prove Quartus accepts them, without touching the real board project. Kept for the
+# MAX1000, a frozen reference since 2026-12-12: RTL no longer has to pass it.
 #
 #   tools/quartus_check.sh <top_entity> <file.vhd>...     # analysis & synthesis
 #

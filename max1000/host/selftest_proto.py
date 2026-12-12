@@ -16,6 +16,9 @@ CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
                Version 1 (len 42), 2 and 3 (len 57) and 4 (len 62) records are parsed
                too, so the host can report the version mismatch.
 
+    'V' (0x56) board sensors, len 24 (see Sensors), only from boards with sensors (the
+               Cmod A7) and only in answer to a 'V' command; its own sequence counter.
+
 Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
 version 3 has none: the audio is checked on a recording of the S/PDIF output
 (juli.py). Their bytes are skipped like any other unknown data.
@@ -29,6 +32,8 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
     'T' send a status record now (flagged `requested`; to both ports)
+    'V' send a board sensor packet now (to both ports; Cmod A7 only: elsewhere rejected
+        as an unknown letter)
     'C' clear the error counters
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
@@ -73,7 +78,10 @@ LEN_STATUS = 63
 LEN_STATUS_V4 = 62      # format version 4 (no EQ kind byte)
 LEN_STATUS_V3 = 57      # format versions 2 and 3
 LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
-LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1)}
+T_SENS = 0x56
+LEN_SENS = 24           # sensor packet, format 1
+LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1),
+          T_SENS: (LEN_SENS,)}
 ST_VERSION = 5
 EQ_KIND_M10, EQ_KIND_A7 = 0, 1          # status eq_kind: the MAX1000's EQ, the Cmod A7's
 BAUD = 1_000_000
@@ -298,10 +306,98 @@ class Status:
                 + (" (requested)" if self.requested else ""))
 
 
+# The Cmod A7's divider in front of the XADC on DIP pins 15 and 16 (schematic R6/R12,
+# R7/R13: 2.32 kohm over 1 kohm, 1 %): pin voltage = XADC input * 3.32.
+DIP_AIN_DIVIDER = 3.32
+
+
+@dataclass
+class Sensors:
+    """A board sensor packet ('V'; cmoda7/rtl/cmoda7_sensors.vhd). Little-endian:
+
+        0      b0 XADC results valid, b1 oscillator count valid, b2 the PLL on the
+               oscillator is locked (clock plan D's settings; not the design's clock)
+        1      format version (1)
+        2..13  XADC result registers (12-bit result in bits 15..4): temperature,
+               VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16)
+        14..17 oscillator (DIP pin 18) cycles in the last gate
+        18..21 the gate, in system clock cycles
+        22     PLL lock losses since reset (mod 256)
+        23     reserved (0)
+
+    Conversions (AMD UG480, the 7-series XADC): temperature = code * 503.975 / 4096 -
+    273.15 degC; supplies = code / 4096 * 3 V; auxiliary inputs = code / 4096 * 1 V
+    (unipolar), times DIP_AIN_DIVIDER at the DIP pin. A pin voltage of 3.32 V or more
+    reads as full scale (code 4095)."""
+    seq: int
+    xadc_ok: bool
+    osc_ok: bool
+    version: int
+    raw: tuple                  # the six result registers, as read
+    osc_count: int
+    gate: int
+    pll_locked: bool
+    pll_losses: int
+    payload: bytes              # the packet's payload as received
+
+    @classmethod
+    def parse(cls, seq: int, p: bytes) -> "Sensors":
+        return cls(seq=seq, xadc_ok=bool(p[0] & 1), osc_ok=bool(p[0] & 2), version=p[1],
+                   raw=struct.unpack_from("<6H", p, 2),
+                   osc_count=struct.unpack_from("<I", p, 14)[0],
+                   gate=struct.unpack_from("<I", p, 18)[0],
+                   pll_locked=bool(p[0] & 4), pll_losses=p[22], payload=bytes(p))
+
+    def code(self, i: int) -> int:
+        return self.raw[i] >> 4
+
+    @property
+    def temp_c(self) -> float:
+        return self.code(0) * 503.975 / 4096 - 273.15
+
+    @property
+    def vccint(self) -> float:
+        return self.code(1) / 4096 * 3.0
+
+    @property
+    def vccaux(self) -> float:
+        return self.code(2) / 4096 * 3.0
+
+    @property
+    def vccbram(self) -> float:
+        return self.code(3) / 4096 * 3.0
+
+    def dip_v(self, pin: int) -> float:
+        """Voltage on DIP pin 15 or 16, through the board's divider."""
+        return self.code(4 if pin == 15 else 5) / 4096 * DIP_AIN_DIVIDER
+
+    def dip_full_scale(self, pin: int) -> bool:
+        return self.code(4 if pin == 15 else 5) >= 4095
+
+    def osc_hz(self, clk_hz: float) -> float:
+        """The oscillator's frequency measured against a system clock of clk_hz."""
+        return self.osc_count * clk_hz / self.gate if self.gate else float("nan")
+
+    def line(self, clk_hz: float) -> str:
+        def pin(n):
+            return (f">= {DIP_AIN_DIVIDER:.2f} V (full scale)" if self.dip_full_scale(n)
+                    else f"{self.dip_v(n):.3f} V")
+        x = (f"temp {self.temp_c:.1f} C, VCCINT {self.vccint:.3f} V, VCCAUX "
+             f"{self.vccaux:.3f} V, VCCBRAM {self.vccbram:.3f} V, DIP 15 {pin(15)}, "
+             f"DIP 16 {pin(16)}") if self.xadc_ok else "XADC not read yet"
+        o = (f"oscillator {self.osc_hz(clk_hz) / 1e6:.6f} MHz ({self.osc_count} cycles in "
+             f"{self.gate} clocks)") if self.osc_ok else "oscillator not measured yet"
+        pll = (f"PLL on it {'locked' if self.pll_locked else 'NOT locked'}, "
+               f"{self.pll_losses} lock losses")
+        return f"#{self.seq:3d} sensors: {x}; {o}; {pll}"
+
+
 @dataclass
 class Parser:
-    """Incremental packet parser with resynchronisation."""
+    """Incremental packet parser with resynchronisation. feed() returns the status
+    records; sensor packets ('V') go to `sensors` instead (oldest first)."""
     buf: bytearray = field(default_factory=bytearray)
+    sensors: list = field(default_factory=list)
     n_bytes: int = 0
     n_packets: int = 0
     crc_errors: int = 0
@@ -342,7 +438,11 @@ class Parser:
                 i += 1
                 self.skipped += 1
                 continue
-            out.append(Status.parse(seq, body[3:]))
+            if kind == T_SENS:
+                self.sensors.append(Sensors.parse(seq, body[3:]))
+                del self.sensors[:-64]
+            else:
+                out.append(Status.parse(seq, body[3:]))
             self.synced = True
             self.n_packets += 1
             i = end
