@@ -1,7 +1,7 @@
 """Check the XIAO's HTTP API and FPGA link over the network, against the Python reference
 protocol (max1000/host/selftest_proto.py).
 
-    uv run python esp32/host/check_api.py --host 192.168.6.214   (or eq.local)
+    uv run python esp32/host/check_api.py --host 192.168.6.10   (or eq.local)
 
 Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it checks:
 - the latest record as received (hex, from the C encoder) parses with selftest_proto's
