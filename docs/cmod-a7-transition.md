@@ -1,8 +1,9 @@
 # Moving to the Digilent Cmod A7-35T: transition plan
 
-Status 2026-12-06: **Phase 0 done, board not in hand.** The board is ordered. The Cmod
-build ([cmoda7/README.md](../cmoda7/README.md), clock step 1) compiles with timing met,
-but has not run on hardware. The MAX1000 stays the working reference until the Cmod A7
+Status 2026-12-11: **Phase 0 done, board in hand.** The Cmod build
+([cmoda7/README.md](../cmoda7/README.md), clock step 1) compiles with timing met and,
+loaded into SRAM with nothing connected, passes the status-only self-test at every rate
+(2026-12-11); audio, flash and daughter boards are not tested yet. The MAX1000 stays the working reference until the Cmod A7
 passes the same hardware tests. Digilent's documents and AMD's data sheet were read on
 2026-12-06; what still needs the board itself is in [step 7](#phase-1-board-in-hand).
 

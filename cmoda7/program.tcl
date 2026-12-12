@@ -1,4 +1,4 @@
-# Vivado hardware-manager script for cmoda7/program.sh (not run on a board yet).
+# Vivado hardware-manager script for cmoda7/program.sh (sram works on the board, 2026-12-11; flash not run yet).
 #   argv: sram <file.bit>
 #         flash <micron|macronix> <file.bit> <file.mcs>
 # The flash is programmed indirectly: Vivado first loads its own SPI-programming

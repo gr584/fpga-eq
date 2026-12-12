@@ -1,7 +1,7 @@
 # Cmod A7-35T build: S/PDIF in (two JA rows or the test generator) → ASRC → EQ → S/PDIF out
 
-**Status 2026-12-06: builds, not run on hardware.** The board is ordered and not in hand.
-This is clock step 1 of the plan in
+**Status 2026-12-11: runs on the board** (loaded into SRAM, nothing connected to it yet):
+the status-only self-test passes at every rate ([Results](#on-the-board)). This is clock step 1 of the plan in
 [docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md): the board's 12 MHz, no
 oscillator, and the MAX1000's design except for the EQ, so the Cmod can repeat the
 MAX1000's tests (`selftest.py` finds the EQ's kind in the status record). Board facts,
@@ -25,7 +25,7 @@ one.
 | [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: MMCM (12 MHz → 98.3077 MHz), reset from MMCM lock, `eq_board_core`, the output registers (one per pin, in the IOB), LED mapping |
 | [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 12 MHz clock, false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
-| [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (not run on a board yet) |
+| [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (SRAM done on the board; flash not yet) |
 
 ## Pins
 
@@ -81,9 +81,9 @@ verifies the flash, then reboots the FPGA from it (up to 4–5 minutes, mostly t
 **Write this project's image to the flash before connecting any daughter board**: the
 flash image is what drives the pins at power-up.
 
-Test host: `uv run python max1000/host/selftest.py --board cmoda7 ...`. Until the
-Cmod's FTDI serial number is known, it picks the one FT2232H port B that is not the
-MAX1000's; `--port COMx` overrides.
+Test host: `uv run python max1000/host/selftest.py --board cmoda7 ...`. It finds the
+Cmod's USB UART by its FTDI serial number, 210328BF9F3DB (port B of the FT2232H; port A,
+210328BF9F3DA, is the JTAG); `--port COMx` overrides.
 
 ## Results
 
@@ -111,3 +111,24 @@ EQ, when it was in this build, had them in LUT RAM, because Vivado folded their 
 registers into the DSP slices
 ([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#43-rtl-attributes)). No
 attribute in the RTL is needed for Vivado.
+
+### On the board
+
+2026-12-11, first power-up, nothing connected to the board but USB: Vivado's hardware
+manager sees the xc7a35t (IDCODE 0362D093) on the Digilent JTAG target
+`210328BF9F3DA`; the USB UART is COM5 on this PC. The 2026-12-11 build (the same
+figures as above) loaded into SRAM in 22 s with `cmoda7/program.sh`, and
+`selftest.py --board cmoda7 --no-audio --rates off,32k,44.1k,48k,88.2k,96k` passed: on
+the generator (input 3) the receiver and tracker lock at every rate within 0.12 s, the
+tracker period is within 0.01 ppm of the NCO's, no link, parity or coding errors,
+glitches concealed, non-audio mutes and unmutes, the EQ reports itself as the A7's
+(32 biquads, 1024-word uploads), rejects an incomplete upload and commits, with
+crossfade, and returns to flat; source off unlocks and mutes. Inputs 1 and 2 (JA-1,
+JA-7, open) show no activity and stay muted. Not checked yet: the audio (needs the coax
+output wired to the test bed's Juli@), the LEDs and the button, the flash image.
+
+The flash (IC3) is a **Macronix MX25L3233F** (rev. C board; `program.sh --flash macronix`):
+Vivado prints its JEDEC ID, `Mfg ID : c2   Memory Type : 20   Memory Capacity : 16`, on any
+flash operation, here a `readback_hw_cfgmem` of the whole 4 MB (2026-12-11). That readback,
+Digilent's factory image (a bitstream of about 1.1 MB at offset 0), is kept on the
+development PC as `cmoda7/build/factory_flash.mcs` (git-ignored).

@@ -99,16 +99,14 @@ import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
 
 # Per board: the USB UART's FTDI serial number (port B of the FT2232H) and where its
-# bitstream comes from. The Cmod's serial is not known until the board is in hand: until
-# then find_port takes the one FT2232H port B that is not the MAX1000's.
+# bitstream comes from; the port to try when that serial is not found (None: give up).
 BOARDS = {
-    "max1000": dict(serial="AR1PA6Y0B",
+    "max1000": dict(serial="AR1PA6Y0B", fallback="COM3",
                     image="max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, "
                           "max1000/program.sh)"),
-    "cmoda7": dict(serial=None,
+    "cmoda7": dict(serial="210328BF9F3DB", fallback=None,
                    image="cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh)"),
 }
-FTDI_FT2232H = (0x0403, 0x6010)
 FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
@@ -116,22 +114,14 @@ MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is 
 
 
 def find_port(board: str) -> str:
-    ports = list(serial.tools.list_ports.comports())
     want = BOARDS[board]["serial"]
-    if want:
-        for p in ports:
-            if p.serial_number and p.serial_number.upper() == want:
-                return p.device
-        return "COM3"
-    others = {b["serial"] for b in BOARDS.values() if b["serial"]}
-    cands = [p for p in ports
-             if (p.vid, p.pid) == FTDI_FT2232H and p.serial_number
-             and p.serial_number.upper().endswith("B") and p.serial_number.upper() not in others]
-    if len(cands) == 1:
-        return cands[0].device
-    found = ", ".join(f"{p.device} ({p.serial_number})" for p in cands) or "none"
-    raise SystemExit(f"cannot pick the {board} USB UART (FT2232H port B candidates: {found}); "
-                     f"use --port")
+    for p in serial.tools.list_ports.comports():
+        if p.serial_number and p.serial_number.upper() == want:
+            return p.device
+    if BOARDS[board]["fallback"]:
+        return BOARDS[board]["fallback"]
+    raise SystemExit(f"{board} USB UART (FTDI serial {want}) not found: is the board "
+                     f"connected? --port overrides")
 
 
 class Link:
