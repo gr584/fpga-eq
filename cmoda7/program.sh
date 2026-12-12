@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Program the Cmod A7-35T over its USB-JTAG (Vivado hardware manager, cmoda7/program.tcl).
-# SRAM loading works on the board (2026-12-11); --flash is not run on a board yet.
+# SRAM loading works on the board (2026-12-11); --flash macronix too (2026-12-12: erase,
+# write and verify in 27 s, then the FPGA boots the new image).
 #
 #   cmoda7/program.sh                     # FPGA SRAM, lost at power-off
 #   cmoda7/program.sh --flash <part>      # Quad-SPI flash; the FPGA boots it at power-up

@@ -32,7 +32,7 @@ one.
 | [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the `V` command: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters (sensor format 2) |
 | [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 50 MHz, 12 MHz and CFGMCLK clocks, the clock crossings (12 MHz count, watchdog count, LOCKED), false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
-| [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (SRAM done on the board; flash not yet) |
+| [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (both done on the board) |
 
 ## Pins
 
@@ -198,3 +198,9 @@ status-only self-test (`--no-audio --rates off,32k,44.1k,48k,88.2k,96k`) passes 
 rate: the tracker period at 48 kHz is 1887.7377 clocks, the NCO's to 0.003 ppm (1888
 less the source's +150 ppm). Not checked yet: the audio on the coax output (the
 serializers' output), LD2 with X501 unplugged.
+
+2026-12-12: this design (with LD1 and LD2 swapped) **written to the flash**:
+`program.sh --flash macronix` erased, wrote and verified it in 27 s (Vivado's part
+`mx25l3273f-spi-x1_x2_x4`), and the FPGA booted it: `--sensors` passes right after
+(X501 50.000080 MHz, PLL locked). The board now starts this design at power-up; the
+factory image is in `cmoda7/build/factory_flash.mcs`.
