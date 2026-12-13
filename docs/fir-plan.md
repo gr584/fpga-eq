@@ -303,7 +303,9 @@ The FIR's pre-peak window is built from this mask, as an FDW before the peak (DR
   - Apple says it "plays tones through your wired speakers in order to measure the TV's audio/visual latency, then it matches the output for the wireless speakers".
   - It is documented to delay *wireless* (AirPlay) speakers. It is not documented to advance HDMI audio or delay the picture, and tvOS has no manual offset.
   - **Treat it as no help** (**unverified**; tested once in F12, and moot if the user has no AirPlay speakers, §11).
-- **TV:** optical-output delay settings only add delay (Samsung "Digital Output Audio Delay"; LG "AV Sync Adjust", Bypass = none). Set them to 0 / Bypass. Whether the TV aligns its PCM optical output with its picture is model-specific (**unverified**); F5 measures it.
+- **TV:** optical-output delay settings only add delay (Samsung "Digital Output Audio Delay"; LG "AV Sync Adjust", Bypass = none). Whether the TV aligns its PCM optical output with its picture is model-specific (**unverified**); F5 measures it (§4.3a).
+  - **The user's TV is an LG OLED C1** (2026-12-13). LG's webOS menu: Sound > Additional Settings > AV Sync Adjustment, with an External Speaker slider (0–15, higher = audio later; covers the optical output) and a **Bypass** switch. LG's help pages describe Bypass as output "without delay" and say the sound "may appear racing ahead of the image" because of the time the TV needs to process the picture. So with Bypass off the TV probably delays the optical audio to match its own picture latency, and with Bypass on the audio leaves early by about that latency. One LG page says the slider can also delay the picture; others contradict it. No C1-specific manual page was found: all of this is **unverified** for the C1.
+  - **Where it helps:** the slider cannot advance audio, but if Bypass on leaves the audio early, our FIR's delay fills that gap instead of adding to it. Up to that lead, the latency class costs nothing.
 - **AVR:** Audio Delay only adds (Denon: 0–500 ms per input). Auto Lip Sync needs HDMI latency data that an optical link does not carry: set it Off on that input.
 - **Our box:** adds F. Nothing downstream can take it back, except a TV or AVR delay that was already above 0.
 
@@ -363,13 +365,26 @@ Content itself may be off by up to half a frame (±20.8 ms at 24 fps).
 - If E_el comes out early, add AVR Audio Delay until it is between 0 and +30 ms.
 - Classes above 1,024 (up to N − 1 is possible) only if the TV's optical output is measured ≥ 25 ms early.
 
+### 4.3a TV Bypass test (LG C1, in F5)
+
+At box latency 0.85 ms (no FIR), in the picture mode the user watches in (and again in game mode if it is used: it changes the picture latency):
+
+1. Measure E with the C1's AV Sync Adjustment **Bypass on** (method §9.6).
+2. Measure E with **Bypass off, External Speaker 0**.
+3. Their difference is the TV's own optical-audio compensation; it confirms or refutes the reading of §4.1.
+
+Then:
+- **Audio early with Bypass on** by L ms: use Bypass on. The FIR's delay F up to L is free; choose the largest class with E_el (Bypass on, with the FIR) between 0 and +30 ms. If even class 1,024 leaves audio early, add AVR Audio Delay (or the C1's slider, Bypass off) to reach 0 to +30 ms.
+- **Audio in sync or late with Bypass on:** the TV cannot help. Use whichever setting gives the smaller E, and choose the class by the rule above.
+- Re-check after a TV firmware update, a picture-mode change or a change between 24p and 60p content.
+
 ### 4.4 Settings for measurement and use
 
 | Device | Setting |
 |---|---|
 | Apple TV | Enhance Dialogue **Off**; Reduce Loud Sounds **Off** (content-dependent, breaks a fixed correction); Audio Mode Auto (24-bit); Audio Format Auto or Stereo Only (compare the TV's and Apple TV's downmix by ear) |
 | Apple TV, high rates | tvOS 27 Hi-Res Lossless (up to 192 kHz over HDMI, **unverified**). If the TV passed 176.4/192 kHz to optical, the box mutes by design (it supports up to 96 kHz; the PLR135 tops out at 96 kHz). Check the rate in the status record |
-| TV | digital output **PCM**; optical delay 0 / Bypass; level fixed, not following TV volume (check with the peak meters, G7); sound effects off on the optical output; calibrate in the film picture mode, re-check at 24p and 60p |
+| TV (LG C1) | digital output **PCM**; AV Sync Adjustment as chosen by the Bypass test (§4.3a); level fixed, not following TV volume (check with the peak meters, G7); sound effects off on the optical output; calibrate in the film picture mode, re-check at 24p and 60p |
 | AVR | room EQ (Audyssey/YPAO/Dirac) **Off**; Dynamic EQ, Dynamic Volume and loudness **Off**; tone flat; one fixed listening mode, the same for measurement and use ("Direct" may drop the sub, **unverified**); mains' distances equal (the FIR aligns them); sub distance, level, phase and crossover set first (AVR's own setup or by hand), then fixed and written down; Audio Delay 0 for the baseline |
 
 ---
@@ -931,7 +946,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | **F2 Generator measurement features and status 6** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 6 with FIR bytes 0, FIFO 512); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`); `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact** | no |
 | **F3 Measurement tool** | `measure.py` (WASAPI exclusive), `model/meas.py`, `fdw.py`; pytest (§9.1); REW IR import | synthetic tests pass; electrical loopback (direct sequence → Juli@ as a "perfect mic") recovers an uploaded IIR's response within 0.01 dB and its group delay within 1 µs; at ±100 ppm resampling, GD error < 10 µs | no |
 | **F4 Living-room installation** | optical board built (or a TOSLINK-to-coax converter into input 2 as a stopgap); input 1 checked on the bench at 32–96 kHz with the VT1708S optical out; box-to-AVR link chosen (coax J304 or PLT133) and the AVR input confirmed; power and enclosure; control link from the seat (long USB cable, or the XIAO once its power question is closed and the wiring is requested) | the box plays TV programme dry for 1 h with no unlock; status shows PCM at 48 kHz from the TV | **yes (hardware, room)** |
-| **F5 Living-room baseline** | TV, AVR, sub and Apple TV settings (§4.4) checked with the F2 meters; 9-position dataset (§6.4) dry, plus the optional speaker data; lip-sync baseline at box latency 0.85 ms | all §6.4 gates pass; dataset archived; (A_tv − V) + R measured → **latency class chosen** (§4.3) | **yes (room, UMIK, laptop, phone)** |
+| **F5 Living-room baseline** | TV, AVR, sub and Apple TV settings (§4.4) checked with the F2 meters; 9-position dataset (§6.4) dry, plus the optional speaker data; lip-sync baseline at box latency 0.85 ms, including the C1 Bypass test (§4.3a) | all §6.4 gates pass; dataset archived; (A_tv − V) + R measured with Bypass on and off → **TV setting and latency class chosen** (§4.3, §4.3a) | **yes (room, UMIK, laptop, phone)** |
 | **F6 Design tool, IIR-only first** | `target.py`, `iir_cal.py`, `fir_design.py`, `fir_verify.py`, `fir_import.py`; run on F5's data; DRC-FIR cross-check on the same data; offline auralization; **upload the IIR calibration stages alone now** (the IIR exists) | float FIRs (options A, B, magnitude-only) pass §7.3; leave-one-out improves every position; IIR-only correction re-measured as predicted (§7.3 last row); 8,192 vs 10,240 taps decided from the data | **yes (re-measure, listen)** |
 | **F7 FIR and chain models** | `model/eq_fir.py`, `fir_coef.py`, extended `EqIir`/`EqCtl`, `Chain`, golden `eq_fir.json` | §9.1 identities and figures; chain-commit deviation ≤ −100 dBFS with a realistic FIR and preamp; 60 dB warm-up figure; numbers into `eq-fir-design.md` | no |
 | **F8 FIR engine RTL** | RAM-inference probe; NVC run-time estimate; `rtl/eq/eq_fir.vhd`; `tb_eq_fir` | bit-exact on NVC; OOC slack ≥ +1 ns at 90.625 MHz; 27 tiles, 32 DSP | no |
@@ -954,7 +969,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | 5 | 18-bit coefficients with normalization (8k taps) vs 25-bit (4k taps) | **18-bit, 8k** |
 | 6 | Split of the 32 IIR stages; limits on calibration cuts | **≤ 12 calibration (f0 ≥ 20 Hz, Q ≤ 20, cuts only), ≥ 20 user** |
 | 7 | Default house curve | **+4 dB low shelf below ~100 Hz**, editable |
-| 8 | TV, AVR and speaker models; port tuning; is there a subwoofer with bass management? | needed for F4/F5: decides the L+R rule, the subsonic corner and the AVR settings |
+| 8 | TV (answered 2026-12-13: **LG OLED C1**), AVR and speaker models; port tuning; is there a subwoofer with bass management? | needed for F4/F5: decides the L+R rule, the subsonic corner and the AVR settings |
 | 9 | Does the AVR have a coax or optical input for the box, and which one? | **coax (J304)**: the coax board is built and verified |
 | 10 | Optical input: build the optical board, or a TOSLINK-to-coax converter first | **build the optical board**; converter only as a stopgap |
 | 11 | Control link in the living room | a laptop on a long USB cable first; the XIAO when its power question is closed and the wiring is requested |
@@ -1022,6 +1037,7 @@ Read on 2026-12-13 by the research tracks and reviews. "Abstract" means only the
 - ITU-R BT.1359-1: https://www.itu.int/dms_pubrec/itu-r/rec/bt/R-REC-BT.1359-1-199811-I!!PDF-E.pdf ; EBU R37 and ATSC IS-191 via https://en.wikipedia.org/wiki/Audio-to-video_synchronization (primary documents not read)
 - Samsung: https://www.samsung.com/au/support/tv-audio-video/Audio-delay-on-tv , https://www.samsung.com/us/support/answer/ANS10005199/ , https://us.community.samsung.com/t5/LED-and-OLED-TVs/S95C-Audio-Delay-on-Output-to-External-Stereo/m-p/2774657/highlight/true
 - LG: https://www.lg.com/ca_en/support/product-help/CT20098005-1412236386115 , https://www.lg.com/us/support/help-library/lg-tv-troubleshooting-audio-and-video-out-of-sync-on-webos-60--20153130430724
+- LG, read 2026-12-13 for the C1 question (search snippets; no C1-specific page found): https://www.lg.com/ca_en/support/product-help/CT20098005-1399374324873-audio-out-of-sync , https://www.lg.com/ae/support/product-help/CT20076005-20153130430842 (Bypass, webOS 6.0 and later), https://www.lg.com/np/support/product-help/CT40009243-20153218948984OLT , https://www.lg.com/us/support/help-library/tv-audio-delay-issues--20150911461740 ; LG monitor manual, External Speaker 0–15: https://www.manualslib.com/manual/3334187/Lg-Magnit.html?page=63
 - Game-mode and soundbar-delay blogs (**unverified** claims): https://www.webs-tv.net/why-is-there-a-delay-between-my-tv-and-soundbar-audio , https://iptvmn.ca/blog/iptv-audio-out-of-sync-fix/
 - Denon: https://manuals.denon.com/avrx1700h/eu/en/DRDZSYdwbwwnyp.php , https://manuals.denon.com/avrs760h/EU/en/DRDZSYdwbwwnyp.php
 - AVR latency anecdote: https://forums.whathifi.com/threads/audio-delay-in-new-av-receiver-whats-normal.113439/latest
