@@ -221,3 +221,13 @@ gives). The first run failed the dual-sine tone (+6.17 ppm, so the sine fit's TH
 them right after a fresh lock, gave 0.000 ppm (cause not found).
 Input 2 (DIP pin 21) is not
 tested: only the coax output is plugged in (the pin shows no activity, as expected).
+
+2026-12-12, **one-hour soak** of the flash build (20:52–21:55): 28 rounds, each
+`--sensors` and then the full self-test with audio at every rate (`--rates
+off,32k,44.1k,48k,88.2k,96k`, about 2 min 13 s), all passed. Over all rounds: 280 tone
+checks at 0.000 ppm from the exact value, THD+N −107.5 to −108.1 dB, 1,260 link checks
+with no CRC error, FPGA drop or FIFO overflow; X501 50.000103–50.000119 MHz (+2.1 to
++2.4 ppm), die temperature 41.8–43.3 °C, the PLL locked throughout (no lock loss, no
+watchdog reset). The +6.17 ppm tone error of the first run that day did not recur, which
+points at the Juli@'s first recording after the test bed started rather than at the
+FPGA (not confirmed).
