@@ -406,10 +406,38 @@ Then:
 | (c) Multirate: full-rate FIR + decimated LF FIR (R = 8) | 4k at 48k + 4k at 6k ≈ LF reach of 32k | ~22 | ~28 | about +5 ms | alias and image residue must be ≤ −140 dB | high (RTL and host split) | later, only if < 5 Hz resolution is needed that the IIR cannot give |
 | (f) FIR at 181.25 MHz (second PLL output) | same | half | same | same | same | breaks the one-clock-domain rule | rejected: BRAM, not DSP, is the limit |
 
-**FFT memory, derivation.**
-- Partition spectra hold 2B reals per B taps, so the coefficients take 2 banks × 2N × 18 bits = 72N.
-- The frequency-domain delay line takes 2N × 32 bits = 64N.
-- Total 136N bits per channel. At 8k: 136 × 8,192 × 2 = 2.23 Mb > 1.49 Mb free.
+### 5.1a Why not FFT convolution on this chip
+
+**In short:** FFT convolution saves arithmetic and spends memory. On the XC7A35T, memory is the scarce resource and arithmetic is not. It solves a problem the design does not have and worsens the one it does.
+
+**Which resource is scarce.**
+- After the current design, 74 DSP48E1 are free but only 40.5 block RAM tiles (1.49 Mb).
+- Direct form at 8,192 taps per channel, both banks computed: 4 × 8,192 = 32,768 multiply-adds per sample, which is 32 DSPs busy for 1,024 of the 1,888 clocks. Plenty of DSPs remain.
+- Its memory: 24 bits of shared history + 2 × 18 bits of coefficients = 60 bits per tap per channel, 0.98 Mb (27 tiles) at 8k. That is the binding limit (ceiling about 10k taps, §5.4).
+
+**What FFT convolution changes.** Uniformly partitioned overlap-save cuts the filter into P = N/B partitions of B taps, transforms each input block, multiplies it by every partition's spectrum and transforms the sum back.
+- **Arithmetic:** for N = 16k and B = 256 (512-point FFTs, 257 bins), the spectral MACs are 64 × 257 × 4 real / 256 samples ≈ 257 per sample and the FFT plus IFFT ≈ 72 per sample. About 330 per sample per channel and bank, some 50× less than direct form; 4–8 DSPs would do.
+- **Memory about doubles**, for three reasons:
+  1. *Zero padding.* Filtering with B taps needs a 2B-point FFT, so each partition spectrum holds 2B reals for B taps: coefficients 2 banks × 2N × 18 = 72N bits per channel, against 36N.
+  2. *Frequency-domain delay line.* It stores the spectra of the last P input blocks, 2N reals instead of N samples.
+  3. *Wider words.* Values grow through the FFT and every butterfly rounds; keeping today's −149 dBFS floor needs about 32-bit spectra instead of 24-bit samples: 2N × 32 = 64N bits, against 24N.
+
+| Per channel, 2 banks | Direct form | Partitioned FFT |
+|---|---|---|
+| Coefficients | 36N bits | 72N bits |
+| Input history | 24N bits | 64N bits |
+| **Total** | **60N bits** | **136N bits** |
+| 8k taps, both channels | 0.98 Mb, fits | 136 × 8,192 × 2 = 2.23 Mb > 1.49 Mb free: **does not fit** |
+| 4k taps, both channels | 13.5 tiles | 30 tiles |
+
+The same block RAM holds fewer than half the taps, and taps are what buy bass resolution (8k: 6.7 Hz, 4k: 15.6 Hz, §3.2).
+
+**Further costs.**
+- **Latency:** a block of B samples must arrive before it is transformed: B to 2B samples, 5.3–10.7 ms at B = 256, on top of D. Non-uniform partitions (Gardner) avoid it only with a direct-form head, which means more hardware.
+- **Quality and modelling:** rounding moves inside the signal path, and a bit-exact Python model must copy the FFT's exact order of operations. Direct form with exact 48-bit sums is plain integer convolution.
+- **Effort and portability:** a portable FFT in VHDL is about 2,000–3,000 lines plus its model; Vivado's FFT IP breaks the rule of portable cores in `rtl/`.
+
+**Where it wins:** wherever memory is cheap and arithmetic is the cost: on a PC (CamillaDSP, BruteFIR use partitioned FFTs), on FPGAs with external DDR or far more block RAM per DSP, and for filters of 64k taps and more. The Cmod's external SRAM as the FFT's memory is studied separately.
 
 ### 5.2 Engine (a)
 
