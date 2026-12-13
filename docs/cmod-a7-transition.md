@@ -106,7 +106,9 @@ device stays free for the FIR.
   `AR1PA6Y0B`) and the LED expectations are board-specific.
 - **Both daughter boards and the cables W201/W301**: they plug into any 12-pin Pmod
   socket with the same pinout ([daughter-board-port.md](daughter-board-port.md)), but
-  some values must be rechecked ([7](#daughter-boards-on-the-cmod-a7)).
+  some values must be rechecked ([7](#daughter-boards-on-the-cmod-a7)). Since
+  2026-12-12 only the optical board goes on JA; the coax board goes on DIP pins 21
+  and 22, unchanged, with W301's host end re-pinned for the breadboard.
 - **The HIL rig** (test bed PC, Juli@ on `IEC958 In` while recording) and the XIAO
   control design ([control-design.md](control-design.md),
   [control-board.md](control-board.md)): the XIAO moves from MKR
@@ -234,9 +236,9 @@ against the board's silkscreen.
 | `uart_txd` | on-board (`uart_rxd_out`) | J18 | LVCMOS33, IOB | FPGA → PC |
 | `spdif_in1` | Pmod JA-1 | G17 | LVCMOS33, PULLUP | input 1, row 1 (optical board by default) |
 | `spdif_out1` | Pmod JA-3 | N18 | LVCMOS33, IOB, drive and slew to be set | row 1 |
-| `spdif_in2` | Pmod JA-7 | H17 | LVCMOS33, PULLUP | input 2, row 2 (coax board by default) |
-| `spdif_out2` | Pmod JA-9 | J19 | LVCMOS33, IOB, drive and slew to be set | row 2 |
-| (unused) | JA-2, JA-4, JA-8, JA-10 | G19, L18, H19, K18 | inputs, not driven | the misplug analysis needs them undriven |
+| `spdif_in2` | DIP `pio21` | N1 | LVCMOS33, PULLUP | input 2, the coax board (on JA-7, H17, until 2026-12-12) |
+| `spdif_out2` | DIP `pio22` | N2 | LVCMOS33, IOB, drive and slew to be set | the coax board (on JA-9, J19, until 2026-12-12) |
+| (unused) | JA-2, JA-4, JA-7 to JA-10 | G19, L18, H17, H19, J19, K18 | inputs, not driven | the misplug analysis needs them undriven |
 | `ctl_txd` | DIP `pio26` | R3 | LVCMOS33, IOB | to the XIAO; plain I/O, not clock-capable |
 | `ctl_rxd` | DIP `pio27` | T3 | LVCMOS33, PULLUP | from the XIAO |
 | `btn` | on-board button 0 | A18 | LVCMOS33 | cycles the input, as on the MAX1000 |
@@ -247,8 +249,10 @@ against the board's silkscreen.
 - JA keeps the MAX1000's port layout, so the cables need no change: in on position 1,
   out on 3, GND on 5, 3.3 V on 6, in both rows (JA's pins 5/11 GND and 6/12 3.3 V:
   manual, schematic). JA is a female socket like the MAX1000's J6, so the cables'
-  male 1 × 6 crimp ends plug in the same way. The coax board itself needs a change
-  for JA's 200 Ω resistors ([Daughter boards](#daughter-boards-on-the-cmod-a7)).
+  male 1 × 6 crimp ends plug in the same way. The coax board's output is too low
+  through JA's 200 Ω resistors, so it goes on DIP pins 21 and 22 instead (user
+  decision, 2026-12-12; [Daughter boards](#daughter-boards-on-the-cmod-a7)); JA's
+  lower row is unused.
 - The XIAO pins avoid the clock-capable DIP pins and the XADC pair. In the manual's
   DIP pin drawing (top view, JA at the top, USB at the bottom) pins 1–24 run down the
   left side and 25–48 up the right, so `pio26` and `pio27` are the two pins directly
@@ -394,8 +398,9 @@ What has to be rechecked before a daughter board goes onto JA:
    - **Coax output level: too low as the coax board is built.** With 200 Ω in series
      the 220/110 Ω divider sees 35 + 200 + 220 = 455 Ω in the arm: about 0.64 Vpp open
      circuit and an 89 Ω source, so about **0.29 Vpp into 75 Ω**, below the 0.4 Vpp
-     minimum (our estimate, with a 35 Ω pin). Two ways out, not decided yet
-     ([9](#9-open-questions)):
+     minimum (our estimate, with a 35 Ω pin). Two ways out; **(b) chosen** (user
+     decision, 2026-12-12: DIP pins 21 and 22,
+     [cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)):
      - **(a) Smaller R301 on the coax board,** so that pin + 200 Ω + R301 ≈ 255 Ω:
        about 20 Ω with a 35 Ω pin (the Artix-7 pin's resistance comes from its IBIS
        model; item 3). The level is then 0.49 Vpp again, and a ± 10 Ω spread in the
@@ -472,10 +477,12 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
    the 3.3 V rail on DIP pin 15, the oscillator's frequency) pass.
 9. Write the flash (`cmoda7/program.sh --flash <part>`); check that the board boots
    this image.
-10. Settle the coax output for JA's 200 Ω resistors (R301, or the coax board on DIP
-    pins: [Daughter boards](#daughter-boards-on-the-cmod-a7)) with the Artix-7 pin's
-    IBIS resistance, and redo the misplug and crosstalk models for JA.
-11. Coax board on JA row 2, output into the Juli@: `selftest.py` with audio, then the
+10. Settle the coax output for JA's 200 Ω resistors: **decided 2026-12-12**, the coax
+    board on DIP pins 21 and 22, unchanged
+    ([cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
+    Still to do: confirm its level with the Artix-7 pin's IBIS resistance, and redo
+    the misplug and crosstalk models for JA (optical board) and for pins 21 and 22.
+11. Coax board on DIP pins 21 and 22, output into the Juli@: `selftest.py` with audio, then the
     EQ test (`--eq`; the Cmod A7's EQ: 1024-word uploads and crossfades, found from the
     status record). Then the optical board on row 1, loopback, VT1708S input.
 12. A carrier for the Cmod (48-pin DIP in sockets on perfboard; the board is
@@ -512,9 +519,6 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 
 ## 9. Open questions
 
-- The coax output with JA's 200 Ω series resistors: (a) R301 ≈ 20 Ω on the coax board,
-  staying on the shared port, or (b) the coax board's signals on DIP pins
-  ([Daughter boards](#daughter-boards-on-the-cmod-a7)). Our suggestion is (a).
 - How the XIAO is powered on the Cmod, given the 0.55 V limit on unpowered pins
   ([control-board.md](control-board.md#on-the-cmod-a7)).
 - Vivado or the open toolchain (openXC7 + openFPGALoader) for the batch builds. Vivado

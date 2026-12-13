@@ -16,14 +16,15 @@
 --   btn        A18  BTN0, high when pressed: cycles the input 1 -> 2 -> 3 -> 1
 --   spdif_in1  G17  JA-1 (row 1, position 1) through the board's 200 ohm; pull-up
 --   spdif_out1 N18  JA-3 (row 1, position 3) through 200 ohm; OSERDESE2 in the IOB
---   spdif_in2  H17  JA-7 (row 2, position 1), as spdif_in1
---   spdif_out2 J19  JA-9 (row 2, position 3), as spdif_out1
+--   spdif_in2  N1   DIP pio21 (coax board, J301-1), no series resistor; pull-up
+--   spdif_out2 N2   DIP pio22 (coax board, J301-3), no series resistor; OSERDESE2 in
+--                   the IOB (on JA-7/JA-9 until 2026-12-12)
 --   led1, led2 A17, C16  LD1, LD2, on when high
 --   led_r/g/b  C17, B16, B17  RGB LED LD0, on when low (common anode on 3.3 V)
 --   vauxp4/n4  G3/G2  DIP pin 15 (AIN15) through the board's divider: XADC VAUX4
 --   vauxp12/n12 H2/J2 DIP pin 16 (AIN16), the same: XADC VAUX12
--- JA-2, -4, -8 and -10 are not in the design: they stay undriven (weak pull-down, the
--- bitstream default), as the misplug analysis needs.
+-- JA-2, -4 and JA's lower row (JA-7 to JA-10) are not in the design: they stay undriven
+-- (weak pull-down, the bitstream default), as the misplug analysis needs.
 --
 -- LEDs: LD1 = tracker locked and output unmuted. LD2 = the PLL on X501 is locked,
 -- straight from its LOCKED pin with no register, so it shows a missing or stopped
@@ -70,9 +71,9 @@ entity cmoda7_top is
     ctl_txd    : out std_logic;         -- DIP pio26
     btn        : in  std_logic;         -- BTN0, high = pressed
     spdif_in1  : in  std_logic;         -- JA-1
-    spdif_in2  : in  std_logic;         -- JA-7
+    spdif_in2  : in  std_logic;         -- DIP pio21
     spdif_out1 : out std_logic;         -- JA-3
-    spdif_out2 : out std_logic;         -- JA-9
+    spdif_out2 : out std_logic;         -- DIP pio22
     led1       : out std_logic;
     led2       : out std_logic;
     led_r      : out std_logic;         -- low = on

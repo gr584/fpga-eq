@@ -20,8 +20,11 @@ was sections 5–7) on 2026-12-06.
 and every figure that depends on the host's pins (signal integrity, misplug currents,
 and above all the output level, which assumes the host pin's ≈ 35 Ω), come from that
 host. The next host is the Digilent Cmod A7-35T, whose Pmod pins have 200 Ω series
-resistors: **as built, this board's output is too low there** (about 0.29 Vpp into
-75 Ω; [Host dependence](#coax-output-isolated)). What has to be rechecked for it is in
+resistors: as built, this board's output is too low there (about 0.29 Vpp into 75 Ω;
+[Host dependence](#coax-output-isolated)). So on the Cmod the board connects to DIP
+pins 21 (input) and 22 (output), which have none, and keeps its parts (user decision,
+2026-12-12; [cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
+What has to be rechecked for it is in
 [cmod-a7-transition.md](cmod-a7-transition.md#daughter-boards-on-the-cmod-a7).
 
 Designators: 3xx for this board and its default cable W301 (W301, J301–J305, T301,
@@ -231,10 +234,10 @@ open circuit from an 89 Ω source, so about **0.29 Vpp into 75 Ω**, below the 0
 minimum (our estimate, with a 35 Ω pin). Either R301 drops to about 20 Ω (the exact
 value once the Artix-7 pin's resistance is known from its IBIS model), which brings
 back 0.49 Vpp, or the board's signals go to the Cmod's DIP pins, which have no series
-resistors. Not decided yet
-([cmod-a7-transition.md](cmod-a7-transition.md#daughter-boards-on-the-cmod-a7)). With
-R301 ≈ 20 Ω the board must not go back on the MAX1000: there it would give about
-1.5 Vpp into 75 Ω from a 37 Ω source (our estimate).
+resistors. **Decided 2026-12-12 (user): DIP pins 21 and 22**, R301 and R302 unchanged
+([cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)): about
+0.45–0.52 Vpp into 75 Ω for an Artix-7 pin of 60–20 Ω (our estimate; its value from
+the IBIS model is still to be read).
 
 Calculated with the pin's own ≈ 35 Ω output resistance from the IBIS model, through
 T301 (our estimate, frequency-domain model at 1 MHz: magnetising inductance 2.5 mH,
@@ -281,8 +284,8 @@ Why these values:
   impedance and terminates; a secondary resistor would lower both. TI's and Murata's
   figures have none. No common-mode choke is needed for a bench or home link (our
   estimate).
-- **Drive strength:** keep `spdif_out1` and `spdif_out2` at 8 mA (the coax board may be
-  on either row). The values assume the 8 mA pin's ≈ 35 Ω; at 4 mA the level would drop
+- **Drive strength:** keep the output pin at 8 mA (on the Cmod A7: `spdif_out2`, DIP
+  pin 22). The values assume the 8 mA pin's ≈ 35 Ω; at 4 mA the level would drop
   to about 0.41–0.44 Vpp, at the spec limit.
 
 T301 (Pulse datasheet T601.G, 10/13, p.1):

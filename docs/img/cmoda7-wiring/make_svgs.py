@@ -50,8 +50,8 @@ LEFT = [(1, "pio1", "M3", "", "free"),
         (18, "pio18", "N3", "clk50m ← X501 OUT (direct)", "osc"),
         (19, "pio19", "P3", "MRCC N: no clock (PLIO-9)", "free"),
         (20, "pio20", "M2", "", "free"),
-        (21, "pio21", "N1", "", "free"),
-        (22, "pio22", "N2", "", "free"),
+        (21, "pio21", "N1", "spdif_in2 ← coax board J301-1", "sig"),
+        (22, "pio22", "N2", "spdif_out2 → coax board J301-3", "sig"),
         (23, "pio23", "P1", "", "free"),
         (24, "VU", "", "5 V: no supply while USB is in", "pwr")]
 # Right side, pin 25 (USB end) to pin 48 (JA end)
@@ -111,7 +111,7 @@ def dip_header():
         s.text(bx0 - 70, cy + 4.5, ball, size=12, anchor="end", color=MUTED)
         if use:
             s.text(bx0 - 116, cy + 4.5, use, size=12.5, anchor="end",
-                   color=use_color(kind), weight="600" if pin in (15, 18) else "normal")
+                   color=use_color(kind), weight="600" if pin in (15, 18, 21, 22) else "normal")
     for pin, name, ball, use, kind in RIGHT:
         cy = y1 + (48 - pin) * P
         s.wire((xr + 9, cy), (bx1 + 12, cy), net=BORDER, w=1.2)
@@ -120,14 +120,14 @@ def dip_header():
         s.text(bx1 + 70, cy + 4.5, ball, size=12, color=MUTED)
         if use:
             s.text(bx1 + 108, cy + 4.5, use, size=12.5, color=use_color(kind))
-    # the pins in use (2026-12-11): a ring around each
-    for pin, col in ((15, PWR), (18, OSC)):
+    # the pins in use (2026-12-11; the coax board 2026-12-12): a ring around each
+    for pin, col in ((15, PWR), (18, OSC), (21, SIG), (22, SIG)):
         s.el.append(f'<circle cx="{xl}" cy="{y1 + (pin - 1) * P}" r="14" fill="none" '
                     f'stroke="{col}" stroke-width="2.2"/>')
 
     y = yb1 + 40
     x = 30
-    for kind, t in (("osc", "oscillator input"), ("prop", "planned"),
+    for kind, t in (("osc", "oscillator input"), ("sig", "S/PDIF"), ("prop", "planned"),
                     ("pwr", "3.3 V / 5 V"), ("gnd", "GND"), ("dnc", "analog only"),
                     ("free", "unused (pulled down)")):
         pad(s, x + 9, y, kind, False, r=8)
@@ -142,6 +142,10 @@ def dip_header():
         "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
         "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
         "rail: 'V' command, selftest.py --sensors.",
+        "Coax board (2026-12-12, ringed blue): input 2 on pin 21 (from U301 through "
+        "R308), its output network (R301) on pin 22; its GND from the breadboard's GND "
+        "rail (pin 25), its 3.3 V from pin 15's row. Pin 24 (VU, 5 V) is two rows below "
+        "the output: keep pin 23's row empty.",
         "The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven "
         "while the Cmod is unpowered (0.55 V absolute maximum)."], 840)
     s.h = round(y + 2)
@@ -269,8 +273,8 @@ def osc_x501():
 JA_TOP = [(1, "spdif_in1", "G17", "sig"), (2, "unused", "G19", "free"),
           (3, "spdif_out1", "N18", "sig"), (4, "unused", "L18", "free"),
           (5, "GND", "", "gnd"), (6, "3.3 V", "", "pwr")]
-JA_BOT = [(7, "spdif_in2", "H17", "sig"), (8, "unused", "H19", "free"),
-          (9, "spdif_out2", "J19", "sig"), (10, "unused", "K18", "free"),
+JA_BOT = [(7, "unused", "H17", "free"), (8, "unused", "H19", "free"),
+          (9, "unused", "J19", "free"), (10, "unused", "K18", "free"),
           (11, "GND", "", "gnd"), (12, "3.3 V → X501", "", "pwr")]
 
 
@@ -340,7 +344,7 @@ def ja_header():
 
     y = yi + 166
     x = 30
-    for kind, t in (("pwr", "3.3 V"), ("gnd", "GND"), ("sig", "S/PDIF in / out (planned use)"),
+    for kind, t in (("pwr", "3.3 V"), ("gnd", "GND"), ("sig", "S/PDIF in / out (optical board, planned)"),
                     ("free", "unused (pulled down)")):
         pad(s, x + 9, y, kind, False, r=8)
         s.text(x + 24, y + 4.5, t, size=12.5, color=MUTED)
@@ -350,10 +354,13 @@ def ja_header():
         "board's own rail (VCC3V3, 0.6 A regulator, shared with the FPGA's I/O, the SRAM "
         "and the USB chip): it is off whenever the Cmod is off.",
         "In use (2026-12-11): pin 12 feeds 3.3 V to the breadboard row of DIP pin 15, "
-        "which powers the oscillator X501. Nothing else is connected.",
+        "which powers the oscillator X501 (and, once wired, the coax board). Nothing "
+        "else is connected.",
         "Every signal pin passes a 200 Ω series resistor on the board. While this "
-        "project's bitstream runs, pins 3 and 9 carry the S/PDIF output; pins 1 and 7 "
-        "are inputs with pull-ups. Don't drive any JA pin above 3.4 V."], 840)
+        "project's bitstream runs, pin 3 carries the S/PDIF output and pin 1 is an input "
+        "with a pull-up (the optical board's row). The lower row's signal pins are "
+        "unused since 2026-12-12: the coax board moved to DIP pins 21 and 22, which "
+        "have no series resistors. Don't drive any JA pin above 3.4 V."], 840)
     s.h = round(y + 2)
     s.save()
 

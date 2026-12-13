@@ -710,7 +710,9 @@ def gen_checks(link: Link, rec: juli.JuliRec, args, check) -> bool:
     locked_ok(cap, "sweep")
     st = cap.st
     n_frames = -(-((hi - lo) << 24) // step)                 # ceil
-    spacing = n_frames * 2.0 ** 28 / st.ui_inc               # output samples per sweep
+    # output samples per sweep: n_frames frames of 2^39 / ui_inc clocks, out_div clocks
+    # per output (2^28 / ui_inc per frame with the MAX1000's 2048)
+    spacing = n_frames * 2.0 ** 39 / (st.ui_inc * st.out_div)
     x = cap.a.astype(float)
     starts = juli.sweep_starts(x)
     gaps = np.diff(starts)

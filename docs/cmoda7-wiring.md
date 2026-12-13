@@ -5,8 +5,9 @@ How to connect the Digilent Cmod A7-35T to everything outside it, the counterpar
 map, Pmod JA's pinout and the first external part, the 50 MHz oscillator X501 (Abracon
 ACHL-50.000MHZ-EK), wired on the breadboard and measured the same day. Still to come
 here: the
-daughter boards on Pmod JA, the XIAO control module on `pio26`/`pio27`, the carrier or
-breadboard layout and a bring-up checklist; until then they are planned in
+optical board on Pmod JA, the XIAO control module on `pio26`/`pio27`, the carrier or
+breadboard layout and a bring-up checklist (the coax board's pins on the DIP header are
+in [4](#4-the-coax-board-on-dip-pins-21-and-22), since 2026-12-12); until then they are planned in
 [cmod-a7-transition.md](cmod-a7-transition.md) (pin plan, clock plan, what to recheck
 for the daughter boards). The daughter boards and the control module have their own
 documents: [daughter-board-port.md](daughter-board-port.md),
@@ -65,7 +66,7 @@ from above with JA up, as in the DIP drawing, the opening faces away from you:
 | | Pin 1 end (left) | | | | | 3.3 V end (right) |
 |---|---|---|---|---|---|---|
 | Upper row (away from the board) | 1 `spdif_in1` G17 | 2 G19 | 3 `spdif_out1` N18 | 4 L18 | **5 GND** | **6 3.3 V** |
-| Lower row (on the board) | 7 `spdif_in2` H17 | 8 H19 | 9 `spdif_out2` J19 | 10 K18 | **11 GND** | **12 3.3 V** |
+| Lower row (on the board) | 7 H17 | 8 H19 | 9 J19 | 10 K18 | **11 GND** | **12 3.3 V** |
 
 - **3.3 V on pins 6 and 12, GND on pins 5 and 11**, the two columns at the right-hand end
   (toward the DIP header's pin 48 side). The 3.3 V is the board's own rail (VCC3V3 from
@@ -82,9 +83,12 @@ from above with JA up, as in the DIP drawing, the opening faces away from you:
   200 Ω series resistor on the board. In use (2026-12-11): only pin 12, the 3.3 V for
   X501; the signal names are this project's planned use
   ([cmod-a7-transition.md](cmod-a7-transition.md#5-pin-plan)).
-  While this project's bitstream runs, pins 3 and 9 already carry the S/PDIF output and
-  pins 1 and 7 are inputs with pull-ups; pins 2, 4, 8 and 10 are unused inputs. Never
-  drive a JA pin above 3.4 V (manual).
+  While this project's bitstream runs, pin 3 already carries the S/PDIF output and
+  pin 1 is an input with a pull-up (the optical board's row); pins 2 and 4 and the whole
+  lower row's signal pins (7–10) are unused inputs. The lower row carried input and
+  output 2 until 2026-12-12; they moved to DIP pins 21 and 22 for the coax board
+  ([4](#4-the-coax-board-on-dip-pins-21-and-22)). Never drive a JA pin above 3.4 V
+  (manual).
 
 ## 3. The 50 MHz oscillator X501
 
@@ -182,8 +186,10 @@ there (2026-12-12).
   SRAM; that the shipped image matches it is **unverified**). A 33–100 Ω resistor at
   X501's output would only matter as protection against a wrong bitstream driving the
   pin.
-- **Later:** when both daughter-board cables fill JA, JA has no free 3.3 V pin left for
-  X501; its supply then needs another tap (open).
+- **JA-12 stays X501's 3.3 V:** only the optical board goes on JA (upper row, its
+  3.3 V from JA-6), since the coax board moved to DIP pins 21 and 22 (2026-12-12). The
+  coax board takes its 3.3 V from the same breadboard row as X501
+  ([4](#4-the-coax-board-on-dip-pins-21-and-22)).
 
 ### Checking it: the board sensors
 
@@ -216,6 +222,53 @@ comes from the board's 12 MHz (the FTDI chip's crystal), so it is the sum of bot
 crystals' errors. The 3.3 V reading has the divider's tolerance (1 % resistors: about
 ±0.05 V) and reads full scale from 3.32 V up, so a rail above 3.32 V shows only as "at
 least 3.32 V".
+
+## 4. The coax board on DIP pins 21 and 22
+
+**Decided 2026-12-12 (user), not wired yet.** Input 2 (`spdif_in2`) is on DIP pin 21
+(`pio21`, N1) and output 2 (`spdif_out2`) on DIP pin 22 (`pio22`, N2), both bank 35
+([cmoda7.xdc](../cmoda7/cmoda7.xdc), which has them as before on JA: input with a
+pull-up, output 8 mA, slow slew, from an OSERDESE2).
+
+**Why not JA:** JA's 200 Ω series resistors drop the coax board's output to about
+0.29 Vpp into 75 Ω, below the 0.4 Vpp minimum. The DIP pins have none, as the MAX1000's
+pins had none, so **the coax board stays as built** (R301 220 Ω, R302 110 Ω). The level
+depends little on the Artix-7 pin's own output resistance, still to be read from AMD's
+IBIS model: about 0.52, 0.49 and 0.45 Vpp into 75 Ω for 20, 35 and 60 Ω, all inside
+0.4–0.6 Vpp (our estimate, the coax board's network with T301 taken as ideal). The
+pin still sources and sinks only about ±5.6 mA (C301,
+[coax-board.md](coax-board.md#coax-output-isolated)).
+
+**Connections** (the coax board's J301 positions, [daughter-board-port.md](daughter-board-port.md#the-port)):
+
+| J301 | Signal | Cmod side |
+|---|---|---|
+| 1 | S/PDIF into the FPGA (U301 through R308 47 Ω) | the breadboard row of **DIP pin 21** |
+| 3 | S/PDIF out of the FPGA (into R301) | the breadboard row of **DIP pin 22** |
+| 5 | GND | the breadboard's GND rail (fed from DIP pin 25) |
+| 6 | 3.3 V (about 5 mA) | the breadboard row of DIP pin 15, the 3.3 V tap fed from JA-12, as X501's VDD |
+
+- **Cable:** W301's host end is a 1 × 6 housing for a Pmod socket and does **not** go
+  into the breadboard as one piece (its six positions would land in six neighbouring
+  rows, pin 24's VU among them). The host end needs four separate single contacts
+  instead (planned: W301 re-pinned into 1 × 1 housings, or a cable of its own), keeping
+  W301's pairs twisted up to the breadboard: position 1 with GND, position 3 with
+  3.3 V.
+- **Neighbours:** pins 21 and 22 sit in neighbouring breadboard rows, so the input and
+  the output run side by side for the last few centimetres. The input is driven by
+  U301 through 47 Ω, a stiff source, and the output edge is slowed by `SLEW = SLOW`;
+  the crosstalk check for the Cmod's non-Schmitt inputs
+  ([cmod-a7-transition.md](cmod-a7-transition.md#daughter-boards-on-the-cmod-a7)) has to
+  cover this layout.
+- **Misplugs:** the DIP pins have no series resistors, so a wire in the wrong row is not
+  current-limited as it is on JA. Pin 23 (`pio23`, unused, an input) lies between the
+  output and pin 24 (VU, 5 V with USB attached): keep pin 23's row empty and check the
+  rows before power-up.
+- **Unpowered pins:** the coax board takes its 3.3 V from the Cmod, so it is off
+  whenever the Cmod is off and cannot drive an unpowered pin (0.55 V limit); its input
+  side's far end (the Juli@) is behind T302.
+- **No swap:** the coax board no longer shares the port with the optical board, so the
+  two boards can't change places; JA's lower row is unused.
 
 ## Sources
 

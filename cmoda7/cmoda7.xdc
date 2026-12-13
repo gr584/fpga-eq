@@ -19,13 +19,16 @@ set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_
 set_property -dict {PACKAGE_PIN R3 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_ports ctl_txd]
 set_property -dict {PACKAGE_PIN T3 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ctl_rxd]
 
-## Pmod JA: both daughter-board rows (200 ohm series resistors on the board).
-## Inputs pulled up (a missing board idles high); outputs slow-slew as the starting
-## point for the crosstalk check (docs/cmod-a7-transition.md, "Daughter boards").
+## S/PDIF ports. Inputs pulled up (a missing board idles high); outputs slow-slew as
+## the starting point for the crosstalk check (docs/cmod-a7-transition.md, "Daughter
+## boards"). Port 1: the optical board on Pmod JA's upper row (200 ohm series resistors
+## on the board). Port 2: the coax board on DIP pins 21 (pio21, N1) and 22 (pio22, N2),
+## which have no series resistors, so the coax board's output network works as built
+## (2026-12-12). JA's lower row (H17, H19, J19, K18) is unused.
 set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in1]
 set_property -dict {PACKAGE_PIN N18 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out1]
-set_property -dict {PACKAGE_PIN H17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in2]
-set_property -dict {PACKAGE_PIN J19 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out2]
+set_property -dict {PACKAGE_PIN N1 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in2]
+set_property -dict {PACKAGE_PIN N2 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out2]
 
 ## Button and LEDs
 set_property -dict {PACKAGE_PIN A18 IOSTANDARD LVCMOS33} [get_ports btn]

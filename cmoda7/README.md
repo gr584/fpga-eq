@@ -43,8 +43,8 @@ one.
 | `uart_txd` | J18 | on-board | out | LVCMOS33, 8 mA, slow, IOB | FPGA → PC (Digilent's `uart_rxd_out`) |
 | `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | row 1, position 1 (optical board by default) |
 | `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | row 1, position 3 |
-| `spdif_in2` | H17 | JA-7 | in | LVCMOS33, pull-up | row 2, position 1 (coax board by default) |
-| `spdif_out2` | J19 | JA-9 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | row 2, position 3 |
+| `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax board's J301-1 (U301's output); on JA-7 until 2026-12-12 |
+| `spdif_out2` | N2 | DIP 22 (`pio22`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | the coax board's J301-3 (R301); on JA-9 until 2026-12-12 |
 | `ctl_txd` | R3 | DIP 26 (`pio26`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO (R402 at the XIAO) |
 | `ctl_rxd` | T3 | DIP 27 (`pio27`) | in | LVCMOS33, pull-up | from the XIAO (R401 at the XIAO) |
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input |
@@ -54,16 +54,19 @@ one.
 | `vauxp4`, `vauxn4` | G3, G2 | DIP 15 (AIN15) | analog | LVCMOS33 | XADC VAUX4 through the board's 2.32 k / 1 k divider; the 3.3 V rail on the breadboard |
 | `vauxp12`, `vauxn12` | H2, J2 | DIP 16 (AIN16) | analog | LVCMOS33 | XADC VAUX12, the same divider; open |
 
-JA's signal pins have 200 Ω series resistors on the board: **the coax board's output
-is too low on JA as built** (about 0.29 Vpp; see
-[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)). JA-2, -4, -8, -10 are
-not in the design and stay undriven (the bitstream's default weak pull-down).
+JA's signal pins have 200 Ω series resistors on the board, and the coax board's output
+is too low through them (about 0.29 Vpp; see
+[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)). So since 2026-12-12
+the coax board connects to DIP pins 21 and 22, which have none, and keeps its parts as
+built ([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
+JA-2, -4 and JA's lower row (JA-7 to JA-10) are not in the design and stay undriven
+(the bitstream's default weak pull-down).
 
 **LEDs:** LD1 = tracker locked and output unmuted; LD2 = the PLL on X501 is locked (its
 LOCKED pin, no register: it works with no clock, so DONE lit and LD2 dark means X501 is
 missing or stopped). Until 2026-12-12, LD1 showed the receiver's lock (the RGB's blinking
 shows it too) and LD2 the tracker's lock and unmute. RGB = the selected input, green = input 1 (JA-1), blue = input 2
-(JA-7), red = the generator, blinking while the receiver is not locked; at 1/8 duty
+(DIP pin 21), red = the generator, blinking while the receiver is not locked; at 1/8 duty
 (Digilent: no more than 50 %). The board's own LEDs: yellow DONE (LD3, near the FPGA)
 and red power (LD5, by the USB connector), as identified on 2026-12-12.
 **Button:** BTN0 cycles the input 1 → 2 → 3 → 1, as USER_BTN on the MAX1000.
@@ -204,3 +207,17 @@ serializers' output), LD2 with X501 unplugged.
 `mx25l3273f-spi-x1_x2_x4`), and the FPGA booted it: `--sensors` passes right after
 (X501 50.000080 MHz, PLL locked). The board now starts this design at power-up; the
 factory image is in `cmoda7/build/factory_flash.mcs`.
+
+2026-12-12, **the coax board on DIP pins 21 and 22** (SRAM first, then written to the
+flash the same day and booted from it: `--sensors` and the tone checks pass again): the build met timing (+2.889 ns setup), `--sensors` passes (the 3.3 V
+rail 3.279 V with the coax board on it). **First audio through the serializers:** the
+full self-test with audio on the generator (`selftest.py --board cmoda7`, output on
+DIP pin 22 → coax board → Juli@ coax in) passes: tones within 0.001 ppm of the exact
+value, THD+N −107.7 / −107.9 dB, glitch concealment, non-audio mute, the EQ upload,
+crossfade, bypass and edit, the generator's sine, channel routing, silence, white and
+pink noise and the sweep (48001 output samples per sweep, as 1888 clocks per output
+gives). The first run failed the dual-sine tone (+6.17 ppm, so the sine fit's THD+N
+−29 dB) once, the first recording after the test bed came back up; five reruns, two of
+them right after a fresh lock, gave 0.000 ppm (cause not found).
+Input 2 (DIP pin 21) is not
+tested: only the coax output is plugged in (the pin shows no activity, as expected).
