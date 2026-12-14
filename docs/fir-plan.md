@@ -401,7 +401,7 @@ Then:
 |---|---|---|---|---|---|---|---|
 | **(a) Direct form, 1K-tap lanes in lockstep, 18-bit coefficients, both banks computed** | **8,192** (ceiling 10,240) | **32** | **27** | D + 1 period | −74 dB rms coefficient error; exact accumulation | lowest: one address counter, inferred RAMs and DSPs, trivial bit-exact model | **chosen** |
 | (a') same, 25–27-bit coefficients (2 DSP per MAC) | 8,192 | 64 → 80 of 90 | 34.7 | same | −116 dB | medium | too tight; 4k would fit but halves the LF resolution |
-| (a'') one resident bank, new sets staged in the 512 KB SRAM | 12,288–16,384 | 24–32 | 28–37.5 | same | a change = fade out → copy → fade in, so the correction is briefly missing | medium-high | rejected: Q4 not met |
+| (a'') one resident bank, new sets staged in the 512 KB SRAM | 12,288–16,384 | 24–32 | 28–37.5 | same | a change = fade out → copy → fade in, so the correction is briefly missing | medium-high | rejected: Q4 not met; an in-place morph does not meet it either ([sram-study.md](sram-study.md) §6.3) |
 | (b) Partitioned FFT convolution (B = 256) | 4k: 30 tiles; 8k does not fit | ~4–8 | 136N bits/ch against 60N | ≥ B–2B samples (5–11 ms) without a direct-form head | FFT rounding in the signal path; ≥ 32-bit data needed | high (~2–3k lines) | rejected: saves MACs (plentiful), costs BRAM (scarce) |
 | (c) Multirate: full-rate FIR + decimated LF FIR (R = 8) | 4k at 48k + 4k at 6k ≈ LF reach of 32k | ~22 | ~28 | about +5 ms | alias and image residue must be ≤ −140 dB | high (RTL and host split) | later, only if < 5 Hz resolution is needed that the IIR cannot give |
 | (f) FIR at 181.25 MHz (second PLL output) | same | half | same | same | same | breaks the one-clock-domain rule | rejected: BRAM, not DSP, is the limit |
@@ -437,7 +437,7 @@ The same block RAM holds fewer than half the taps, and taps are what buy bass re
 - **Quality and modelling:** rounding moves inside the signal path, and a bit-exact Python model must copy the FFT's exact order of operations. Direct form with exact 48-bit sums is plain integer convolution.
 - **Effort and portability:** a portable FFT in VHDL is about 2,000–3,000 lines plus its model; Vivado's FFT IP breaks the rule of portable cores in `rtl/`.
 
-**Where it wins:** wherever memory is cheap and arithmetic is the cost: on a PC (CamillaDSP, BruteFIR use partitioned FFTs), on FPGAs with external DDR or far more block RAM per DSP, and for filters of 64k taps and more. The Cmod's external SRAM as the FFT's memory is studied separately.
+**Where it wins:** wherever memory is cheap and arithmetic is the cost: on a PC (CamillaDSP, BruteFIR use partitioned FFTs), on FPGAs with external DDR or far more block RAM per DSP, and for filters of 64k taps and more. The Cmod's external SRAM as the FFT's memory, and every other use of it, is studied in [sram-study.md](sram-study.md): usable, but no quality gain worth its cost.
 
 ### 5.2 Engine (a)
 
