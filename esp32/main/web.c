@@ -9,10 +9,15 @@
  *                              last command frames sent (EQ_DEBUG_API)
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
+ *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
  *   GET  /, /app.js, /style.css
  *
  * A changing request answers with the status once a record newer than the command
  * shows the change: 200; 409 if the FPGA did not apply it; 504 if no record came.
+ *
+ * The password (EQ_PASSWORD in wifi_secrets.h) goes by HTTP basic authentication, any
+ * user name. For now only /api/ota asks for it; a firmware built without one refuses
+ * updates over Wi-Fi (403), so the next update has to go over USB.
  */
 #include "web.h"
 
@@ -24,14 +29,28 @@
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "fpga_link.h"
 #include "mdns.h"
+#include "ota.h"
 #include "sdkconfig.h"
 #include "wifi.h"
+
+#ifndef EQ_NO_WIFI_SECRETS
+#include "wifi_secrets.h"
+#endif
+#ifdef EQ_PASSWORD
+_Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
+               "EQ_PASSWORD in wifi_secrets.h must be 8 to 64 characters");
+#endif
 
 #define CMD_TIMEOUT_MS 300   /* a 'T' answer takes about 1 ms; periodic records 85 ms */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
+#define OTA_CHUNK      4096
+#define OTA_IDLE_MAX   6     /* receive timeouts (5 s each) in a row before giving up */
+#define OTA_DRAIN_MAX  (2u << 20) /* a refused body up to this size is read and dropped */
+#define OTA_RESTART_MS 1000
 
 static const char *TAG = "web";
 
@@ -155,10 +174,26 @@ static cJSON *fpga_json(const fpga_status_t *st)
     return o;
 }
 
+static cJSON *app_json(const ota_info_t *info)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "slot", info->slot);
+    cJSON_AddStringToObject(o, "version", info->version);
+    cJSON_AddStringToObject(o, "built", info->built);
+    cJSON_AddStringToObject(o, "elf_sha256", info->elf_sha256);
+    return o;
+}
+
 static cJSON *status_json(void)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddStringToObject(o, "firmware", esp_app_get_description()->version);
+
+    ota_info_t app;
+    ota_running(&app);
+    cJSON *a = app_json(&app);
+    cJSON_AddBoolToObject(a, "on_trial", ota_on_trial());
+    cJSON_AddItemToObject(o, "app", a);
 
     char ip[16];
     int rssi;
@@ -341,6 +376,186 @@ static esp_err_t post_debug_commands(httpd_req_t *req)
 }
 #endif
 
+/* ---- password ------------------------------------------------------------------------- */
+
+#ifdef EQ_PASSWORD
+static int b64_value(char c)
+{
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+') return 62;
+    if (c == '/') return 63;
+    return -1;
+}
+
+/* Decode base64 (padding optional); returns the length, or -1 if invalid or too long. */
+static int b64_decode(const char *in, uint8_t *out, size_t max)
+{
+    size_t n = 0;
+    uint32_t acc = 0;
+    int bits = 0;
+    for (; *in && *in != '='; in++) {
+        const int v = b64_value(*in);
+        if (v < 0) {
+            return -1;
+        }
+        acc = (acc << 6) | (uint32_t)v;
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            if (n == max) {
+                return -1;
+            }
+            out[n++] = (uint8_t)(acc >> bits);
+        }
+    }
+    return (int)n;
+}
+#endif
+
+typedef enum { AUTH_OK, AUTH_WRONG, AUTH_NONE_SET } auth_t;
+
+/* HTTP basic authentication: any user name, the password EQ_PASSWORD. */
+static auth_t check_password(httpd_req_t *req)
+{
+#ifndef EQ_PASSWORD
+    (void)req;
+    return AUTH_NONE_SET;
+#else
+    static const char want[] = EQ_PASSWORD;
+    char hdr[160];
+    uint8_t cred[120];
+    if (httpd_req_get_hdr_value_str(req, "Authorization", hdr, sizeof hdr) != ESP_OK ||
+        strncmp(hdr, "Basic ", 6) != 0) {
+        return AUTH_WRONG;
+    }
+    const int n = b64_decode(hdr + 6, cred, sizeof cred);
+    const uint8_t *colon = n > 0 ? memchr(cred, ':', (size_t)n) : NULL;
+    if (!colon) {
+        return AUTH_WRONG;
+    }
+    const uint8_t *got = colon + 1;
+    const size_t len = (size_t)n - (size_t)(got - cred);
+    uint8_t diff = len != sizeof want - 1;
+    for (size_t i = 0; i < sizeof want - 1; i++) { /* time independent of where it differs */
+        diff |= (uint8_t)((i < len ? got[i] : 0) ^ (uint8_t)want[i]);
+    }
+    memset(cred, 0, sizeof cred);
+    return diff ? AUTH_WRONG : AUTH_OK;
+#endif
+}
+
+/* ---- firmware update -------------------------------------------------------------------- */
+
+/* Read and drop the rest of a refused body, so the answer reaches a client that sends
+ * the whole body before it reads (closing with unread data would reset the connection). */
+static bool drain(httpd_req_t *req, size_t left)
+{
+    char buf[512];
+    int idle = 0;
+    while (left > 0) {
+        const int n = httpd_req_recv(req, buf, left < sizeof buf ? left : sizeof buf);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < OTA_IDLE_MAX) {
+            continue;
+        }
+        if (n <= 0) {
+            return false;
+        }
+        idle = 0;
+        left -= (size_t)n;
+    }
+    return true;
+}
+
+static const char *ota_status(esp_err_t err)
+{
+    switch (err) {
+    case ESP_ERR_INVALID_ARG:
+    case ESP_ERR_INVALID_SIZE:
+    case ESP_ERR_OTA_VALIDATE_FAILED:
+        return "400 Bad Request";
+    case ESP_ERR_INVALID_STATE:
+        return "409 Conflict";
+    default:
+        return "500 Internal Server Error";
+    }
+}
+
+/* POST /api/ota: the body is the app image. 200 {"installed": {...}, "restart_ms": n},
+ * then the XIAO restarts into it; 400 if the image is refused (wrong file, chip or
+ * project, or corrupted), 401 without the password, 403 if this firmware has none. */
+static esp_err_t post_ota(httpd_req_t *req)
+{
+    char why[160] = "";
+    const char *status = NULL;
+    size_t left = req->content_len;
+    ota_job_t *job = NULL;
+    ota_info_t info;
+
+    const auth_t auth = check_password(req);
+    if (auth == AUTH_NONE_SET) {
+        status = "403 Forbidden";
+        snprintf(why, sizeof why, "this firmware has no password (EQ_PASSWORD in "
+                 "wifi_secrets.h), so it takes no updates over Wi-Fi: flash over USB");
+    } else if (auth == AUTH_WRONG) {
+        status = "401 Unauthorized";
+        snprintf(why, sizeof why, "wrong or missing password");
+        httpd_resp_set_hdr(req, "WWW-Authenticate", "Basic realm=\"FPGA EQ\"");
+    } else {
+        esp_err_t err = ota_open(left, &job, why, sizeof why);
+        uint8_t *buf = err == ESP_OK ? malloc(OTA_CHUNK) : NULL;
+        if (err == ESP_OK && !buf) {
+            err = ESP_ERR_NO_MEM;
+            snprintf(why, sizeof why, "out of memory");
+        }
+        int idle = 0;
+        while (err == ESP_OK && left > 0) {
+            const int n = httpd_req_recv(req, (char *)buf, left < OTA_CHUNK ? left : OTA_CHUNK);
+            if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < OTA_IDLE_MAX) {
+                continue;
+            }
+            if (n <= 0) {
+                ESP_LOGW(TAG, "update broke off with %u bytes to go", (unsigned)left);
+                ota_abort(job);
+                free(buf);
+                return ESP_FAIL; /* closes the connection */
+            }
+            idle = 0;
+            left -= (size_t)n;
+            err = ota_feed(job, buf, (size_t)n, why, sizeof why);
+        }
+        free(buf);
+        if (err == ESP_OK) {
+            err = ota_finish(job, &info, why, sizeof why); /* frees the job */
+        } else {
+            ota_abort(job);
+        }
+        if (err != ESP_OK) {
+            status = ota_status(err);
+        }
+    }
+
+    if (status) {
+        ESP_LOGW(TAG, "update refused: %s", why);
+        if (left > OTA_DRAIN_MAX) {
+            httpd_resp_set_hdr(req, "Connection", "close");
+            send_error(req, status, why);
+            return ESP_FAIL; /* closes the connection: too much to read */
+        }
+        if (!drain(req, left)) {
+            return ESP_FAIL;
+        }
+        return send_error(req, status, why);
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddItemToObject(o, "installed", app_json(&info));
+    cJSON_AddNumberToObject(o, "restart_ms", OTA_RESTART_MS);
+    const esp_err_t res = send_json(req, "200 OK", o);
+    ota_restart_after(OTA_RESTART_MS);
+    return res;
+}
+
 /* ---- the page ----------------------------------------------------------------------- */
 
 extern const uint8_t index_html_start[] asm("_binary_index_html_start");
@@ -409,6 +624,7 @@ void web_start(void)
         {.uri = "/api/status", .method = HTTP_GET, .handler = get_status},
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
+        {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},
         {.uri = "/api/debug/commands", .method = HTTP_POST, .handler = post_debug_commands},

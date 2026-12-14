@@ -9,13 +9,17 @@ Design: [docs/control-design.md](../docs/control-design.md); hardware:
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
 bypass, the FPGA's status. The FPGA is the **mock** (in software) until the XIAO is
 wired; the UART link is written but not tested. Not yet: EQ settings and filter design,
-presets, WebSocket, OTA updates, password.
+presets, WebSocket, the password on the other changing requests.
+
+**OTA (2026-12-13):** firmware updates over Wi-Fi (`POST /api/ota`, with the password)
+work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 
 ## Files
 
 | Path | What |
 |---|---|
 | `main/main.c` | start-up, LED, status log, marks an OTA app valid |
+| `main/ota.c` | updates over Wi-Fi: checks an image, writes the spare slot, makes it the boot app |
 | `main/board.c` | the XIAO's pins: RF switch, antenna select, LED |
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
@@ -25,6 +29,7 @@ presets, WebSocket, OTA updates, password.
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of `max1000/host/selftest_proto.py` |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` |
+| `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
 
 ## Wi-Fi credentials
 
@@ -33,6 +38,10 @@ name and password. Git ignores `wifi_secrets.h`. The credentials are compiled in
 firmware, so they are in the XIAO's flash. Without the file the firmware still builds
 (with a CMake warning), and the XIAO stays off the network and says so on the console.
 The ESP32-C6 uses 2.4 GHz only; WPA2 and WPA3 (personal) both work.
+
+The same file holds `EQ_PASSWORD` (8 to 64 characters), the password for updates over
+Wi-Fi. A firmware built without it refuses them (403), so the next update has to go over
+USB.
 
 ## Build, flash, console (Windows)
 
@@ -67,11 +76,12 @@ is at `/`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/status` | firmware, Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind, size, bypass, bank, CRC, commits), `null` before the first |
+| `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind, size, bypass, bank, CRC, commits), `null` before the first |
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = J6 row 1, 2 = row 2, 3 = test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
 | `GET /api/debug/record` | the latest record as received (hex) and decoded, the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |
+| `POST /api/ota`, body: the app image | needs the password; see [Updates over Wi-Fi](#updates-over-wi-fi) |
 
 A changing request answers once a status record newer than its command shows the
 change: **200** with the status; **409** if the FPGA did not apply it (rejected, or a
@@ -83,6 +93,38 @@ Check from the PC (all checks passed with the mock, 2026-12-07):
 ```sh
 uv run python esp32/host/check_api.py --host eq.local
 ```
+
+## Updates over Wi-Fi
+
+The first build with OTA goes on over USB (`idf.py -p COM4 flash`); after that:
+
+```sh
+idf.py build                                         # in esp32/, ESP-IDF shell
+uv run python esp32/host/ota.py --host eq.local      # sends build/eq_ctl.bin
+```
+
+`POST /api/ota` takes the app image (`build/eq_ctl.bin`) as the body, with
+Content-Length, and the password by HTTP basic authentication (any user name; `ota.py`
+reads it from `wifi_secrets.h`). Before anything is erased the firmware checks the
+image's head: an ESP app image, for the ESP32-C6, of this project (`eq_ctl`). It writes
+the spare slot, checks the whole image (checksum, SHA-256), makes it the boot app,
+answers **200** `{"installed": {slot, version, built, elf_sha256}, "restart_ms": 1000}`
+and restarts. Refusals: **401** without the password, **403** if the firmware has none,
+**400** for a wrong or corrupted image, **409** while the running app is still on trial.
+A refused upload installs nothing, but one that got past the head check has overwritten
+the spare slot, which held the previous app.
+
+The new app runs on trial and marks itself valid once the Wi-Fi has an address; if it
+never does, the next reset (power, button, or `python -m esptool --port COM4 --after
+hard-reset chip-id`) goes back to the previous app. `ota.py` waits for the restart and
+checks `/api/status`: the new slot, the image's ELF SHA-256 and `on_trial` false.
+
+Tested on the XIAO 2026-12-13 (at −85 dBm): updates both ways (`ota_0` → `ota_1` →
+`ota_0`), 1.06 MB in 7 to 9 s, back on the network 5 s later; `ota.py --refusals` (no or
+wrong password, not an image, another chip, another project, empty, truncated: all
+refused, the running app unchanged); rollback: a build without Wi-Fi credentials,
+installed over Wi-Fi, ran on trial, and after a reset over USB the bootloader went back
+to the previous app; an update into the slot it had left then worked.
 
 ## Flash layout
 
@@ -103,8 +145,8 @@ together, and flashing never overwrites the presets.
 Only a USB flash can change this table, not an OTA update; after a change, flash with
 `idf.py -p COM4 erase-flash flash`. Rollback is on in the bootloader: an app that an OTA
 update installed runs on trial and marks itself valid once the Wi-Fi has an address;
-otherwise the next reset goes back to the previous app. The app (step 2) is 1.03 MB,
-68 % of a slot.
+otherwise the next reset goes back to the previous app. The app is 1.04 MB,
+69 % of a slot (with OTA, 2026-12-13).
 
 ## On the board
 

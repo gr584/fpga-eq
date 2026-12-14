@@ -8,8 +8,9 @@ tested in simulation) and the EQ commands (2026-12-05, tested in simulation and 
 PC over USB on the board; [section 4](#4-fpga-side)). The XIAO's firmware is **started**
 (2026-12-07, [esp32/README.md](../esp32/README.md)): Wi-Fi, mDNS (`eq.local`), the FPGA
 link with the mock FPGA, and part of the API (status, input, bypass) with a status page,
-all tested on the XIAO over Wi-Fi. Not yet: EQ settings and filter design, presets,
-WebSocket, OTA, password; no wiring (the UART link is written, not tested). The wiring
+all tested on the XIAO over Wi-Fi; firmware updates over Wi-Fi with a password and
+rollback (2026-12-13). Not yet: EQ settings and filter design, presets, WebSocket, the
+password on the other changing requests; no wiring (the UART link is written, not tested). The wiring
 is in [control-board.md](control-board.md).
 
 Marks as in the wiring document: **unverified** (no primary source read, or our own

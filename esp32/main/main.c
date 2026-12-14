@@ -22,6 +22,7 @@
 
 #include "board.h"
 #include "fpga_link.h"
+#include "ota.h"
 #include "web.h"
 #include "wifi.h"
 
@@ -31,19 +32,12 @@
 
 static const char *TAG = "main";
 
-static bool app_on_trial(void)
-{
-    esp_ota_img_states_t state;
-    return esp_ota_get_state_partition(esp_ota_get_running_partition(), &state) == ESP_OK &&
-           state == ESP_OTA_IMG_PENDING_VERIFY;
-}
-
 static void log_app(void)
 {
     const esp_partition_t *p = esp_ota_get_running_partition();
     ESP_LOGI(TAG, "EQ controller %s, running from %s (0x%06lx)%s",
              esp_app_get_description()->version, p->label, (unsigned long)p->address,
-             app_on_trial() ? ", on trial until the Wi-Fi is up" : "");
+             ota_on_trial() ? ", on trial until the Wi-Fi is up" : "");
 }
 
 void app_main(void)
@@ -65,7 +59,7 @@ void app_main(void)
     wifi_start();
     web_start();
 
-    bool trial = app_on_trial();
+    bool trial = ota_on_trial();
     for (unsigned tick = 1;; tick++) {
         board_led(wifi_connected() || (tick & 1));
         if (trial && wifi_connected()) {
