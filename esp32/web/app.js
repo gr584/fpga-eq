@@ -20,6 +20,86 @@ function rate(hz) {
   return hz ? `${hz / 1000} kHz` : "–";
 }
 
+function uptime(sec) {
+  const d = Math.floor(sec / 86400), h = Math.floor(sec / 3600) % 24;
+  const m = Math.floor(sec / 60) % 60, x = sec % 60;
+  if (d) return `${d} d ${h} h ${m} min`;
+  if (h) return `${h} h ${m} min`;
+  if (m) return `${m} min ${x} s`;
+  return `${x} s`;
+}
+
+// Limits as selftest.py --sensors: AMD DS181 (speed grade -1), the 3.3 V rail +/-5 %,
+// the oscillator +/-100 ppm.
+const LIMITS = { vccint_v: [0.95, 1.05], vccaux_v: [1.71, 1.89], vccbram_v: [0.95, 1.05],
+                 dip15_v: [3.135, 3.465], temperature_c: [0, 85] };
+
+function inLimits(v, key) {
+  const [lo, hi] = LIMITS[key];
+  return v >= lo && v <= hi;
+}
+
+function volts(x, key) {
+  const v = x[key];
+  if (v === null) return setText(`sens-${key.replace("_v", "")}`, "–");
+  setText(`sens-${key.replace("_v", "")}`, `${v.toFixed(3)} V`, inLimits(v, key) ? "" : "warn");
+}
+
+function renderSensors(s) {
+  const x = s.xiao;
+  if (x) {
+    setText("xiao-uptime", uptime(x.uptime_s));
+    setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
+            x.temperature_c > 80 ? "warn" : "");
+  }
+
+  const n = s.fpga_sensors;
+  const none = $("sens-none");
+  if (!n) {
+    none.textContent = s.fpga && s.fpga.eq.kind !== "Cmod A7" ? "This board has no sensors."
+                                                              : "No sensor reading yet.";
+    none.hidden = false;
+    $("sens-list").hidden = true;
+    return;
+  }
+  none.hidden = true;
+  $("sens-list").hidden = false;
+
+  if (n.xadc_valid) {
+    setText("sens-temp", `${n.temperature_c.toFixed(1)} °C`,
+            inLimits(n.temperature_c, "temperature_c") ? "" : "warn");
+    if (n.dip15_full_scale) {
+      setText("sens-3v3", "≥ 3.32 V (full scale)", "warn");
+    } else {
+      setText("sens-3v3", `${n.dip15_v.toFixed(3)} V`, inLimits(n.dip15_v, "dip15_v") ? "" : "warn");
+    }
+    volts(n, "vccint_v");
+    volts(n, "vccaux_v");
+    volts(n, "vccbram_v");
+  } else {
+    for (const id of ["sens-temp", "sens-3v3", "sens-vccint", "sens-vccaux", "sens-vccbram"]) {
+      setText(id, "not read yet");
+    }
+  }
+
+  if (n.oscillator_hz !== null) {
+    const ppm = n.oscillator_ppm;
+    setText("sens-osc", `${(n.oscillator_hz / 1e6).toFixed(6)} MHz (${ppm >= 0 ? "+" : ""}${ppm.toFixed(1)} ppm)`,
+            Math.abs(ppm) <= 100 ? "" : "warn");
+  } else {
+    setText("sens-osc", n.count_valid ? "no count" : "not measured yet", "warn");
+  }
+  const trouble = n.pll_lock_losses || n.watchdog_resets;
+  setText("sens-pll", `${n.pll_locked ? "locked" : "NOT locked"}, ` +
+          `${n.pll_lock_losses} lock losses, ${n.watchdog_resets} watchdog resets`,
+          !n.pll_locked ? "bad" : trouble ? "warn" : "ok");
+
+  // Readings refresh while this page polls; an old one means the FPGA stopped answering.
+  const stale = n.age_ms > 3000;
+  $("sens-age-dt").hidden = $("sens-age").hidden = !stale;
+  if (stale) setText("sens-age", `${Math.round(n.age_ms / 1000)} s old`, "warn");
+}
+
 function render(s) {
   const badge = $("link-badge");
   const f = s.fpga;
@@ -43,6 +123,7 @@ function render(s) {
   setText("records", `${s.link.records}, CRC errors ${s.link.crc_errors}` +
           (s.link.wrong_format ? `, ${s.link.wrong_format} of another format` : ""),
           s.link.crc_errors || s.link.wrong_format ? "warn" : "");
+  renderSensors(s);
   if (!f) return;
 
   for (const b of document.querySelectorAll("#inputs button")) {

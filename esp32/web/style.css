@@ -27,6 +27,7 @@
 }
 
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* also on elements with a display rule (dl) */
 
 body {
   margin: 0;
@@ -40,18 +41,21 @@ header {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  max-width: 60rem;
+  max-width: 72rem;
   margin: 0 auto 1rem;
 }
 
 h1 { font-size: 1.4rem; margin: 0; }
 h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+h3 { font-size: 0.85rem; margin: 0.9rem 0 0.4rem; color: var(--muted); font-weight: 600; }
+h2 + h3 { margin-top: 0; }
+.note { margin: 0; color: var(--muted); }
 
 main {
   display: grid;
   gap: 1rem;
   grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-  max-width: 60rem;
+  max-width: 72rem;
   margin: 0 auto;
 }
 
@@ -74,7 +78,7 @@ section {
 .badge.bad { color: var(--bad); border-color: var(--bad); }
 
 .message {
-  max-width: 60rem;
+  max-width: 72rem;
   margin: 0 auto 1rem;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--bad);

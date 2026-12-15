@@ -186,19 +186,101 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_MAX], const fpga_status_t *st)
     out[6 + FPGA_STATUS_LEN] = (uint8_t)crc;
 }
 
+void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *p)
+{
+    memset(s, 0, sizeof *s);
+    s->seq = seq;
+    s->xadc_ok = p[0] & 1;
+    s->count_ok = p[0] & 2;
+    s->pll_locked = p[0] & 4;
+    s->version = p[1];
+    for (int i = 0; i < 6; i++) {
+        s->raw[i] = get16(&p[2 + 2 * i]);
+    }
+    s->count = get32(&p[14]);
+    s->gate = get32(&p[18]);
+    s->pll_losses = p[22];
+    s->wd_resets = p[23];
+}
+
+void fpga_sensors_packet(uint8_t out[FPGA_SENSORS_PACKET], const fpga_sensors_t *s)
+{
+    uint8_t *p = &out[5];
+    out[0] = 0xA5;
+    out[1] = 0x5A;
+    out[2] = FPGA_T_SENSORS;
+    out[3] = s->seq;
+    out[4] = FPGA_SENSORS_LEN;
+    p[0] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | s->pll_locked << 2);
+    p[1] = s->version;
+    for (int i = 0; i < 6; i++) {
+        put16(&p[2 + 2 * i], s->raw[i]);
+    }
+    put32(&p[14], s->count);
+    put32(&p[18], s->gate);
+    p[22] = s->pll_losses;
+    p[23] = s->wd_resets;
+    const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_SENSORS_LEN, 0xFFFF);
+    out[5 + FPGA_SENSORS_LEN] = (uint8_t)(crc >> 8);
+    out[6 + FPGA_SENSORS_LEN] = (uint8_t)crc;
+}
+
+static unsigned sens_code(const fpga_sensors_t *s, int i)
+{
+    return s->raw[i] >> 4;
+}
+
+double fpga_sens_temp_c(const fpga_sensors_t *s)
+{
+    return sens_code(s, FPGA_SENS_TEMP) * 503.975 / 4096 - 273.15;
+}
+
+double fpga_sens_supply_v(const fpga_sensors_t *s, int which)
+{
+    return sens_code(s, which) / 4096.0 * 3.0;
+}
+
+double fpga_sens_dip_v(const fpga_sensors_t *s, int pin)
+{
+    return sens_code(s, pin == 15 ? FPGA_SENS_DIP15 : FPGA_SENS_DIP16) / 4096.0 *
+           FPGA_DIP_AIN_DIVIDER;
+}
+
+bool fpga_sens_full_scale(const fpga_sensors_t *s, int pin)
+{
+    return sens_code(s, pin == 15 ? FPGA_SENS_DIP15 : FPGA_SENS_DIP16) >= 4095;
+}
+
+double fpga_sens_osc_hz(const fpga_sensors_t *s, uint32_t clk_hz)
+{
+    if (!s->gate || !s->count || !clk_hz) {
+        return 0;
+    }
+    if (s->version >= 2) {
+        return FPGA_REF_NOMINAL_HZ * s->gate / s->count * FPGA_OSC_NOMINAL_HZ / clk_hz;
+    }
+    return (double)s->count * clk_hz / s->gate;
+}
+
+double fpga_sens_ref_hz(const fpga_sensors_t *s, uint32_t clk_hz)
+{
+    return s->version >= 2 && s->gate ? (double)s->count * clk_hz / s->gate : 0;
+}
+
 void fpga_parser_init(fpga_parser_t *p)
 {
     memset(p, 0, sizeof *p);
 }
 
-/* Status payload lengths accepted (format 5 and older, so a host can report the
+/* Payload lengths accepted (status: format 5 and older, so a host can report the
  * version mismatch), as selftest_proto.LEN_OK. */
 static bool len_ok(uint8_t type, uint8_t len)
 {
-    return type == FPGA_T_STATUS && (len == 63 || len == 62 || len == 57 || len == 42);
+    return (type == FPGA_T_STATUS && (len == 63 || len == 62 || len == 57 || len == 42)) ||
+           (type == FPGA_T_SENSORS && len == FPGA_SENSORS_LEN);
 }
 
-static void scan(fpga_parser_t *p, fpga_status_cb cb, void *ctx)
+static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void *ctx)
 {
     uint8_t *b = p->buf;
     const size_t n = p->n;
@@ -238,12 +320,20 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, void *ctx)
             p->skipped++;
             continue;
         }
-        fpga_status_t st;
-        fpga_status_decode(&st, seq, &b[i + 5], len);
         p->synced = true;
         p->packets++;
-        if (cb) {
-            cb(&st, &b[i], end - i, ctx);
+        if (type == FPGA_T_SENSORS) {
+            fpga_sensors_t s;
+            fpga_sensors_decode(&s, seq, &b[i + 5]);
+            if (scb) {
+                scb(&s, &b[i], end - i, ctx);
+            }
+        } else {
+            fpga_status_t st;
+            fpga_status_decode(&st, seq, &b[i + 5], len);
+            if (cb) {
+                cb(&st, &b[i], end - i, ctx);
+            }
         }
         i = end;
     }
@@ -252,7 +342,7 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, void *ctx)
 }
 
 void fpga_parser_feed(fpga_parser_t *p, const uint8_t *data, size_t len, fpga_status_cb cb,
-                      void *ctx)
+                      fpga_sensors_cb scb, void *ctx)
 {
     while (len) {
         const size_t room = sizeof p->buf - p->n;
@@ -262,6 +352,6 @@ void fpga_parser_feed(fpga_parser_t *p, const uint8_t *data, size_t len, fpga_st
         p->bytes += (uint32_t)k;
         data += k;
         len -= k;
-        scan(p, cb, ctx);
+        scan(p, cb, scb, ctx);
     }
 }

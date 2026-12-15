@@ -5,10 +5,14 @@
  *   GPIO15 user LED (orange), active low: the page does not say, checked on the board
  *          2026-12-07.
  * GPIO15 is also a strapping pin; driving it after boot is fine.
+ *
+ * The temperature sensor is the ESP32-C6's own (on the die, not the board's air): it
+ * reads some degrees above the room, more while the Wi-Fi transmits.
  */
 #include "board.h"
 
 #include "driver/gpio.h"
+#include "driver/temperature_sensor.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -20,6 +24,26 @@
 #define LED_ON_LEVEL        0
 
 static const char *TAG = "board";
+
+static temperature_sensor_handle_t s_tsens;
+
+static void start_temperature(void)
+{
+    const temperature_sensor_config_t cfg = TEMPERATURE_SENSOR_CONFIG_DEFAULT(-10, 80);
+    esp_err_t err = temperature_sensor_install(&cfg, &s_tsens);
+    if (err == ESP_OK) {
+        err = temperature_sensor_enable(s_tsens);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "temperature sensor: %s", esp_err_to_name(err));
+        s_tsens = NULL;
+    }
+}
+
+bool board_temperature(float *celsius)
+{
+    return s_tsens && temperature_sensor_get_celsius(s_tsens, celsius) == ESP_OK;
+}
 
 void board_init(void)
 {
@@ -40,6 +64,7 @@ void board_init(void)
     ESP_ERROR_CHECK(gpio_set_level(PIN_ANTENNA_SELECT, 0));
     ESP_LOGI(TAG, "antenna: ceramic, on the board");
 #endif
+    start_temperature();
 }
 
 void board_led(bool on)

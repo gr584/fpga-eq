@@ -7,7 +7,8 @@ Design: [docs/control-design.md](../docs/control-design.md); hardware:
 **Status (2026-12-14): step 2, on the real UART link.** The XIAO joins the Wi-Fi
 (reconnecting after any loss), announces itself as `eq.local`, talks to the FPGA over
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
-bypass, the FPGA's status. Since 2026-12-14 the build uses the **UART link** (D9 TX,
+bypass, the FPGA's status, and a Status card (the XIAO's uptime and chip temperature,
+the Cmod A7's sensors: FPGA temperature, 3.3 V rail, supplies, oscillator, PLL). Since 2026-12-14 the build uses the **UART link** (D9 TX,
 D10 RX) by default and runs on the XIAO, which sits on the breadboard with the Cmod
 A7, powered from its VU, with no USB cable: updates go over Wi-Fi only. The link to
 the real FPGA works: `host/check_api.py` passed over it the same day
@@ -24,11 +25,11 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 |---|---|
 | `main/main.c` | start-up, LED, status log, marks an OTA app valid |
 | `main/ota.c` | updates over Wi-Fi: checks an image, writes the spare slot, makes it the boot app |
-| `main/board.c` | the XIAO's pins: RF switch, antenna select, LED |
+| `main/board.c` | the XIAO's pins: RF switch, antenna select, LED; the chip's temperature sensor |
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
-| `main/fpga_mock.c` | the mock FPGA: takes command frames, keeps the FPGA's state, sends format-5 records every 85 ms and per `T`; checks EQ uploads (whole bank, CRC-32) |
+| `main/fpga_mock.c` | the mock FPGA: takes command frames, keeps the FPGA's state, sends format-5 records every 85 ms and per `T`; checks EQ uploads (whole bank, CRC-32); as the Cmod A7 answers `V` with fixed sensor readings |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of `max1000/host/selftest_proto.py` |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
@@ -80,10 +81,10 @@ is at `/`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind, size, bypass, bank, CRC, commits), `null` before the first |
+| `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `xiao` (`uptime_s`, `temperature_c`: the ESP32-C6's die, not the air), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind, size, bypass, bank, CRC, commits), `null` before the first; `fpga_sensors`: the latest sensor packet in units (temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15 = the 3.3 V rail, DIP 16, oscillator Hz and ppm, the 12 MHz, PLL lock, lock losses, watchdog resets, `age_ms`), `null` before the first. On the Cmod A7 this request first sends `V` if the latest packet is older than 0.5 s (at most one per 0.5 s, none while a command sequence runs) and waits up to 50 ms for the answer; the MAX1000 has no sensors and gets no `V` |
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = J6 row 1, 2 = row 2, 3 = test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
-| `GET /api/debug/record` | the latest record as received (hex) and decoded, the last 8 command frames sent |
+| `GET /api/debug/record` | the latest record and sensor packet (`sensors`) as received (hex) and decoded, the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |
 | `POST /api/ota`, body: the app image | needs the password; see [Updates over Wi-Fi](#updates-over-wi-fi) |
 

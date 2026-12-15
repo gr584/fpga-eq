@@ -7,7 +7,9 @@
  * 3, the test generator, locks at its rate. The EQ is the MAX1000's (16 biquads, 256-word
  * uploads, instant switches) or, with EQ_FPGA_MOCK_A7, the Cmod A7's (32 biquads,
  * 1024 words, and A, X, Y rejected while a change runs, here for 100 ms). Uploads are
- * checked as the FPGA checks them: whole bank, then the CRC-32 in 'X'.
+ * checked as the FPGA checks them: whole bank, then the CRC-32 in 'X'. As the Cmod A7
+ * it also answers 'V' with a sensor packet (format 2) of plausible fixed readings; as
+ * the MAX1000 it rejects 'V', as that board does.
  */
 #include "fpga_transport.h"
 
@@ -20,7 +22,9 @@
 #include "fpga_proto.h"
 #include "sdkconfig.h"
 
-#define CLK_HZ           98307692u  /* the MAX1000's core clock (12 MHz through the PLL) */
+#define CLK_HZ_M10       98307692u  /* the MAX1000's core clock (12 MHz through the PLL) */
+#define CLK_HZ_A7        90625000u  /* the Cmod A7's (clock plan D) */
+#define GATE_A7          (1u << 26) /* cmoda7_sensors' gate */
 #define RECORD_PERIOD_US 85333      /* every 4096 outputs at 48 kHz */
 #define OUT_FIFO         256        /* the FPGA's status FIFO: three records */
 #define CHANGE_US        100000     /* Cmod A7: how long a change runs here */
@@ -39,6 +43,7 @@ static struct {
 static int64_t s_change_until;
 static uint8_t s_frame[FPGA_CMD_LEN];
 static size_t s_frame_n;
+static uint8_t s_sens_seq;
 
 /* IEC 60958-3 consumer fs code (channel-status bits 24..27) per rate code */
 static const uint8_t CS_FS[] = {0, 0x3, 0x0, 0x2, 0x8, 0xA};
@@ -47,7 +52,7 @@ static void set_rate(uint8_t code)
 {
     s_st.src_rate = code;
     const double fs = fpga_rate_hz(code);
-    s_st.ui_inc = (uint32_t)(fs * 128.0 / CLK_HZ * 4294967296.0 + 0.5);
+    s_st.ui_inc = (uint32_t)(fs * 128.0 / s_st.clk_hz * 4294967296.0 + 0.5);
 }
 
 static bool changing(void)
@@ -90,6 +95,37 @@ static void emit(bool requested)
     s_st.seq++;
 }
 
+/* XADC result register for a code (12 bits in bits 15..4) */
+static uint16_t xadc(double code)
+{
+    return (uint16_t)((unsigned)(code + 0.5) << 4);
+}
+
+/* The Cmod A7's answer to 'V': 41 degC, nominal supplies, 3.28 V on DIP 15, nothing on
+ * DIP 16, X501 at +2.4 ppm, PLL locked since configuration. */
+static void emit_sensors(void)
+{
+    const double ppm = 2.4;
+    fpga_sensors_t s = {
+        .seq = s_sens_seq,
+        .xadc_ok = true,
+        .count_ok = true,
+        .pll_locked = true,
+        .version = 2,
+        .raw = {xadc((41.0 + 273.15) * 4096 / 503.975), xadc(1.0 / 3 * 4096),
+                xadc(1.8 / 3 * 4096), xadc(1.0 / 3 * 4096),
+                xadc(3.28 / FPGA_DIP_AIN_DIVIDER * 4096), 0},
+        .gate = GATE_A7,
+        .count = (uint32_t)(FPGA_REF_NOMINAL_HZ * GATE_A7 / s_st.clk_hz / (1 + ppm * 1e-6) + 0.5),
+    };
+    uint8_t pkt[FPGA_SENSORS_PACKET];
+    fpga_sensors_packet(pkt, &s);
+    if (xStreamBufferSpacesAvailable(s_out) >= sizeof pkt) {
+        xStreamBufferSend(s_out, pkt, sizeof pkt, 0);
+        s_sens_seq++;
+    }
+}
+
 static bool exec(char c, uint32_t d)
 {
     const bool a7 = s_st.eq_kind == FPGA_EQ_KIND_A7;
@@ -105,6 +141,8 @@ static bool exec(char c, uint32_t d)
     case 'U':
         s_st.ui_inc = d;
         return true;
+    case 'V':
+        return a7;
     case 'T':
     case 'N':
     case 'G':
@@ -194,6 +232,7 @@ static void on_frame(const uint8_t *frame)
     if (exec(c, d)) {
         s_st.cmd_ok++;
         if (c == 'T') emit(true);
+        if (c == 'V') emit_sensors();
     } else {
         s_st.cmd_bad++;
     }
@@ -239,18 +278,19 @@ static esp_err_t mock_init(void)
     /* the state after FPGA configuration and reset */
     memset(&s_st, 0, sizeof s_st);
     s_st.version = FPGA_STATUS_VERSION;
-    s_st.clk_hz = CLK_HZ;
+#if CONFIG_EQ_FPGA_MOCK_A7
+    s_st.clk_hz = CLK_HZ_A7;
+    s_st.eq_kind = FPGA_EQ_KIND_A7;
+    s_st.eq_stage_log2 = 5;
+#else
+    s_st.clk_hz = CLK_HZ_M10;
+    s_st.eq_kind = FPGA_EQ_KIND_M10;
+    s_st.eq_stage_log2 = 4;
+#endif
     s_st.input_sel = FPGA_INPUT_ROW1;
     set_rate(3);
     s_st.route_a = s_st.route_b = true;
     s_st.eq_bypass = true;
-#if CONFIG_EQ_FPGA_MOCK_A7
-    s_st.eq_kind = FPGA_EQ_KIND_A7;
-    s_st.eq_stage_log2 = 5;
-#else
-    s_st.eq_kind = FPGA_EQ_KIND_M10;
-    s_st.eq_stage_log2 = 4;
-#endif
     s_bank_words = fpga_eq_bank_words(s_st.eq_kind, s_st.eq_stage_log2);
 
     const esp_timer_create_args_t args = {.callback = on_period, .name = "fpga_mock"};

@@ -9,9 +9,15 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the command frames the firmware sends equal selftest_proto.command();
 - PUT /api/input and /api/bypass take effect and refuse bad requests;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
-  mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected.
+  mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
+- the XIAO's uptime and temperature are there; on the Cmod A7 (or the mock as one) the
+  latest sensor packet as received parses with selftest_proto's Parser and the
+  firmware's values in units match selftest_proto.Sensors.
 On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ;
 the input and bypass are restored at the end, the uploaded EQ bank is not.
+
+Close the web page while this runs: on the Cmod A7 every poll of the page may send a
+'V' command, which can land between an upload's counters and fail the count check.
 """
 
 from __future__ import annotations
@@ -88,8 +94,61 @@ def compare_record(api: Api) -> None:
     check(s.version == sp.ST_VERSION, f"status format {s.version} == {sp.ST_VERSION}")
 
 
+def compare_sensors(api: Api, st: dict) -> None:
+    x = st.get("xiao") or {}
+    check(isinstance(x.get("uptime_s"), (int, float)) and x["uptime_s"] >= 0,
+          f"XIAO uptime {x.get('uptime_s')} s")
+    t = x.get("temperature_c")
+    check(t is not None and 0 < t < 90, f"XIAO temperature {t} degC (0..90)")
+
+    a7 = st["fpga"]["eq"]["kind"] == "Cmod A7"
+    api.call("GET", "/api/status")          # asks for a fresh packet (Cmod A7)
+    _, rec = api.call("GET", "/api/debug/record")
+    sens = rec.get("sensors")
+    if not a7:
+        check(sens is None and st.get("fpga_sensors") is None,
+              "no sensor packet (a board without sensors)")
+        return
+    check(sens is not None, "GET /api/debug/record has a sensor packet (Cmod A7)")
+    if not sens:
+        return
+    parser = sp.Parser()
+    parser.feed(bytes.fromhex(sens["packet"]))
+    check(len(parser.sensors) == 1 and parser.crc_errors == 0 and parser.skipped == 0,
+          "selftest_proto.Parser takes the sensor packet whole")
+    if len(parser.sensors) != 1:
+        return
+    n, d = parser.sensors[0], sens["decoded"]
+    clk = rec["decoded"]["clock_hz"]
+    osc = n.osc_hz(clk) if n.osc_ok and n.osc_count else None
+    ref = n.ref_hz(clk) if n.osc_ok and n.counts_ref and n.osc_count else None
+    py = {"seq": n.seq, "format": n.version, "xadc_valid": n.xadc_ok,
+          "temperature_c": n.temp_c, "vccint_v": n.vccint, "vccaux_v": n.vccaux,
+          "vccbram_v": n.vccbram, "dip15_v": n.dip_v(15), "dip16_v": n.dip_v(16),
+          "dip15_full_scale": n.dip_full_scale(15), "dip16_full_scale": n.dip_full_scale(16),
+          "count_valid": n.osc_ok, "oscillator_hz": osc,
+          "oscillator_ppm": None if osc is None else (osc / sp.OSC_NOMINAL_HZ - 1) * 1e6,
+          "ref_12mhz_hz": ref, "pll_locked": n.pll_locked,
+          "pll_lock_losses": n.pll_losses, "watchdog_resets": n.wd_resets}
+    if not n.xadc_ok:
+        for k in ("temperature_c", "vccint_v", "vccaux_v", "vccbram_v", "dip15_v", "dip16_v"):
+            py[k] = None
+
+    def same(a, b):
+        if isinstance(a, float) and isinstance(b, (int, float)):
+            return abs(a - b) <= 1e-9 * max(1.0, abs(a))
+        return a == b
+
+    bad = [k for k in py if not same(py[k], d.get(k))]
+    check(not bad, "the firmware's sensor values equal selftest_proto.Sensors"
+          + (f" (differs: {bad})" if bad else ""))
+    print(f"      {n.line(clk)}")
+
+
 def last_commands(api: Api) -> list[str]:
-    return api.call("GET", "/api/debug/record")[1]["commands"]
+    """The last command frames sent, without the 'V' requests of status polls."""
+    v = sp.command("V").hex()
+    return [c for c in api.call("GET", "/api/debug/record")[1]["commands"] if c != v]
 
 
 def check_input(api: Api) -> int:
@@ -144,14 +203,15 @@ def check_upload(api: Api) -> None:
     def counters(rec):
         return rec["commands"]["accepted"], rec["commands"]["rejected"], rec["eq"]["commits"]
 
-    _, before = api.call("GET", "/api/status")
-    ok0, bad0, com0 = counters(before["fpga"])
+    # Not GET /api/status: its 'V' (Cmod A7) would follow the record it answers with.
+    _, before = upload(api, [("T", 0)])
+    ok0, bad0, com0 = counters(before)
     code, rec = upload(api, body + [("X", crc)])
     check(code == 200, f"upload of a whole bank ({n} words) answered")
     if code == 200:
         ok1, bad1, com1 = counters(rec)
         check(rec["eq"]["crc"] == f"{crc:08x}" and (com1 - com0) % 256 == 1
-              and rec["eq"]["bank"] != before["fpga"]["eq"]["bank"],
+              and rec["eq"]["bank"] != before["eq"]["bank"],
               f"  committed: active CRC {rec['eq']['crc']} = zlib {crc:08x}, bank switched")
         check((bad1 - bad0) % 256 == 0 and (ok1 - ok0) % 256 == (n + 3) % 256,
               f"  all {n + 3} commands accepted (A, {n} D, X, T)")
@@ -181,6 +241,7 @@ def main() -> int:
           f"Wi-Fi {st['wifi']['rssi_dbm']} dBm, EQ {st['fpga']['eq']['kind']}")
 
     compare_record(api)
+    compare_sensors(api, st)
     original_input = check_input(api)
     original_bypass = check_bypass(api)
     check_upload(api)

@@ -24,6 +24,7 @@ static const fpga_transport_t *const s_tr = &fpga_transport_uart;
 static SemaphoreHandle_t s_lock;        /* the fields below */
 static SemaphoreHandle_t s_cmd_lock;    /* one command sequence at a time */
 static SemaphoreHandle_t s_new_record;  /* given for every record */
+static SemaphoreHandle_t s_new_sensors; /* given for every sensor packet */
 
 static fpga_parser_t s_parser;
 static fpga_status_t s_latest;
@@ -32,6 +33,11 @@ static size_t s_packet_len;
 static int64_t s_latest_us;
 static uint32_t s_count;
 static uint32_t s_wrong_version;
+static fpga_sensors_t s_sens;
+static uint8_t s_sens_packet[FPGA_SENSORS_PACKET];
+static int64_t s_sens_us;
+static uint32_t s_sens_count;
+static int64_t s_sens_asked_us;         /* when the last 'V' went out (0: never) */
 static uint8_t s_hist[HISTORY][FPGA_CMD_LEN];
 static size_t s_hist_n;                 /* frames sent so far (ring index = n % HISTORY) */
 
@@ -51,6 +57,17 @@ static void on_record(const fpga_status_t *st, const uint8_t *packet, size_t len
     }
 }
 
+/* parser callback; runs with s_lock held */
+static void on_sensors(const fpga_sensors_t *s, const uint8_t *packet, size_t len, void *ctx)
+{
+    s_sens = *s;
+    memcpy(s_sens_packet, packet, len);
+    s_sens_us = esp_timer_get_time();
+    if (s_sens_count++ == 0) {
+        ESP_LOGI(TAG, "first sensor packet (format %u)", s->version);
+    }
+}
+
 static void link_task(void *arg)
 {
     uint8_t buf[128];
@@ -60,12 +77,16 @@ static void link_task(void *arg)
             continue;
         }
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        const uint32_t before = s_count;
-        fpga_parser_feed(&s_parser, buf, n, on_record, NULL);
+        const uint32_t before = s_count, sens_before = s_sens_count;
+        fpga_parser_feed(&s_parser, buf, n, on_record, on_sensors, NULL);
         const bool fresh = s_count != before;
+        const bool fresh_sens = s_sens_count != sens_before;
         xSemaphoreGive(s_lock);
         if (fresh) {
             xSemaphoreGive(s_new_record);
+        }
+        if (fresh_sens) {
+            xSemaphoreGive(s_new_sensors);
         }
     }
 }
@@ -75,7 +96,8 @@ void fpga_link_start(void)
     s_lock = xSemaphoreCreateMutex();
     s_cmd_lock = xSemaphoreCreateMutex();
     s_new_record = xSemaphoreCreateBinary();
-    assert(s_lock && s_cmd_lock && s_new_record);
+    s_new_sensors = xSemaphoreCreateBinary();
+    assert(s_lock && s_cmd_lock && s_new_record && s_new_sensors);
     fpga_parser_init(&s_parser);
     ESP_ERROR_CHECK(s_tr->init());
     xTaskCreate(link_task, "fpga_link", 4096, NULL, 6, NULL);
@@ -103,7 +125,30 @@ void fpga_link_stats(fpga_link_stats_t *stats)
     stats->skipped = s_parser.skipped;
     stats->bytes = s_parser.bytes;
     stats->wrong_version = s_wrong_version;
+    stats->sensor_packets = s_sens_count;
     xSemaphoreGive(s_lock);
+}
+
+bool fpga_link_sensors(fpga_sensors_t *s, uint32_t *age_ms)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool have = s_sens_count > 0;
+    *s = s_sens;
+    if (age_ms) {
+        *age_ms = have ? (uint32_t)((esp_timer_get_time() - s_sens_us) / 1000) : 0;
+    }
+    xSemaphoreGive(s_lock);
+    return have;
+}
+
+size_t fpga_link_last_sensor_packet(uint8_t buf[FPGA_SENSORS_PACKET], fpga_sensors_t *s)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const size_t len = s_sens_count ? FPGA_SENSORS_PACKET : 0;
+    memcpy(buf, s_sens_packet, len);
+    *s = s_sens;
+    xSemaphoreGive(s_lock);
+    return len;
 }
 
 size_t fpga_link_last_packet(uint8_t buf[FPGA_PACKET_MAX], fpga_status_t *st)
@@ -136,6 +181,38 @@ static void send(char cmd, uint32_t value)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     memcpy(s_hist[s_hist_n++ % HISTORY], frame, sizeof frame);
     xSemaphoreGive(s_lock);
+}
+
+void fpga_link_refresh_sensors(uint32_t max_age_ms, uint32_t timeout_ms)
+{
+    const int64_t now = esp_timer_get_time(), max_age_us = (int64_t)max_age_ms * 1000;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool want = s_count > 0 && s_latest.eq_kind == FPGA_EQ_KIND_A7 &&
+                      (s_sens_count == 0 || now - s_sens_us > max_age_us) &&
+                      (s_sens_asked_us == 0 || now - s_sens_asked_us > max_age_us);
+    xSemaphoreGive(s_lock);
+    if (!want || xSemaphoreTake(s_cmd_lock, 0) != pdTRUE) {
+        return;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const uint32_t start = s_sens_count;
+    s_sens_asked_us = esp_timer_get_time();
+    xSemaphoreGive(s_lock);
+    xSemaphoreTake(s_new_sensors, 0); /* forget packets from before */
+    send('V', 0);
+
+    const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
+    for (;;) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        const bool fresh = s_sens_count != start;
+        xSemaphoreGive(s_lock);
+        const int64_t left_us = deadline - esp_timer_get_time();
+        if (fresh || left_us <= 0) {
+            break;
+        }
+        xSemaphoreTake(s_new_sensors, pdMS_TO_TICKS(left_us / 1000) + 1);
+    }
+    xSemaphoreGive(s_cmd_lock);
 }
 
 esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
