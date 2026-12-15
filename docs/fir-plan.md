@@ -69,7 +69,7 @@ Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on f
 - **Control:**
   - New commands: `H` (FIR upload open), `J` (FIR words, 18-bit taps **packed**, 16 taps in 9 words) and `Z` (seal: CRC-32 plus the Σ|h| check).
   - `A` gains a FIR-source field, so one `X` commits IIR + FIR + preamp + D_c atomically. `Y` gains a tap code (chain / dry / FIR only).
-  - Status format 6.
+  - Status format 6, which also takes in the board sensors; the `V` command and its packet go (§8.3).
   - A FIR upload is 9,218 frames = **0.645 s** at 1 Mbaud. It goes into the inactive bank while audio plays.
   - Switching costs an IIR re-upload (72 ms), a warm-up from the slowest new pole (0.41–2.1 s, §8.1), and a 21 ms fade.
 - **Measurement:**
@@ -507,7 +507,7 @@ The risks are fan-out, the fabric sum and **hold** slack (today +0.006 ns), not 
 | FFs (estimate) | +2,500–3,000 (lane-sum registers 32 × 48 = 1,536; leaving-word register 384; control) | |
 
 - The generic `G_FIR_SEGS` (segments per channel) is 8 in the first build. 10 is allowed if F6's data show a benefit and timing allows.
-- Status FIFO: grows from 256 to 512 bytes (one RAMB18 or LUTRAM) for the longer record (§8.3).
+- Status FIFO: grows from 256 to 512 bytes (one RAMB18 or LUTRAM) for the longer record, which includes the board sensors (§8.3).
 - **Power:** +32 DSP48E1 and 27 RAMB36 active every clock. Run `report_power` in F9 and compare with the board's regulator and the USB 500 mA budget (**unverified**, not in the repo).
 
 ### 5.5 Timing inside the 1,888-clock sample
@@ -755,7 +755,7 @@ External FIRs know nothing about our IIR calibration stages: leave those empty. 
 
 ### 8.1 Commands
 
-**Letters.** In use: `I R U T C N G W F L S E K V A D X Y`. `Q` is reserved. `M` (the removed stream mode) is not reused. New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` stays free.
+**Letters.** In use: `I R U T C N G W F L S E K V A D X Y`. `Q` is reserved. `M` (the removed stream mode) is not reused. New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` stays free. `V` (sensor packet) is removed in F2 (§8.3): it is rejected from then on, and the letter is not reused.
 
 The core's decoder ([eq_board_core.vhd](../rtl/system/eq_board_core.vhd)) routes A, D, X and Y to the EQ and everything else to the generator, so it gains H, J and Z. There is one FIR upload pointer for both ports, as for the IIR: `H` from either port restarts it, and interleaved `J` words from two ports fail the CRC.
 
@@ -802,7 +802,7 @@ Host sequence for a preset with a new FIR:
 
 ### 8.3 Status format 6
 
-`ST_VERSION` 6; `LEN_STATUS` 63 → 92 (packet 5 + 92 + 2 = 99 bytes, 0.99 ms at 1 Mbaud). The FIFO grows to 512 bytes: two records plus a sensor packet are 2 × 99 + 31 = 229 bytes, which no longer fits 256 with the pipeline margin.
+`ST_VERSION` 6; `LEN_STATUS` 63 → 116 (packet 5 + 116 + 2 = 123 bytes, 1.23 ms at 1 Mbaud; about 1.4 kB/s at one record per 85 ms). The FIFO grows to 512 bytes: two records are 246 bytes, which leaves only 8 spare in 256 after the pipeline margin, and a third would not fit.
 
 The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 0 until F9, and byte 63 b0 = 0 means "no FIR".
 
@@ -821,8 +821,17 @@ The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 
 | 86 | generator: b0 direct, b4..1 segment index |
 | 87 | sequence count |
 | 88..91 | `out_count` latched at sequence start |
+| 92..115 | board sensors: the 24 bytes of today's `V` packet, same layout (format 2, [cmoda7_sensors.vhd](../cmoda7/rtl/cmoda7_sensors.vhd)); byte 93, their format version, = 0 means "no sensors" |
 
-Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 92), `fpga_mock.c`, `check_api.py`, and the command and record tables in [max1000/README.md](../max1000/README.md).
+**Board sensors move into the record** (user decision, 2026-12-14). The separate packet was there to leave the MAX1000's record and build unchanged, and that board is retired. Format 6 changes every decoder anyway.
+
+- **No timer and no extra cache.** `cmoda7_sensors` already holds the latest readings: the XADC results are refreshed after every sequence (well under 1 ms), the 12 MHz count every 0.74 s, the PLL's lock and counters at once. Each record carries what the registers hold, at the record's own rate (every 85 ms and per `T`); between updates a value repeats.
+- **Snapshot:** the core still copies all 24 bytes in one clock as the record starts (`sens_snap`), so no 16- or 32-bit field can change while it is being sent.
+- **Removed from the core:** `V` (`CMD_SENS`), the packet type `PK_SENS`, its sequence counter and the generic `G_SENSORS`. A board without sensors leaves the `sens` port at its default, all zeros.
+- **Removed from the hosts:** the second packet decoder in `selftest_proto` and `fpga_proto`, and the XIAO's request-and-wait code (`fpga_link_refresh_sensors`). The field decoding and unit conversions stay and read from offset 92.
+- **Kept:** `selftest.py --sensors` (it uses a status record) and the API's `fpga_sensors` object with its values in units, `null` without sensors. Its `seq` and `age_ms` go, as do `link.sensor_packets` and the separate sensor packet in `/api/debug/record`: the record's own apply.
+
+Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 116), `fpga_link.c`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py --sensors`, and the command and record tables in [max1000/README.md](../max1000/README.md). The XIAO's new firmware goes on first, then the FPGA build: today's firmware skips a 116-byte record as garbage, while the new decoders keep accepting the older record lengths, to report the version mismatch. The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
 
 ### 8.4 XIAO side
 
@@ -895,7 +904,8 @@ Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (
 - **`tb_eq_system`**, a `_fir` configuration: tones through a known FIR × IIR; latency constant at 2 periods + D_c for every tap, source and fade.
 - **`tb_selftest`:**
   - `fir_a7`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 6, `I 4`.
-  - The "must be rejected" list changes to `I` 5 and `W` 8 (or another code that stays invalid).
+  - The "must be rejected" list changes to `I` 5 and `W` 8 (or another code that stays invalid), and `V` is rejected in every configuration.
+  - `sensors`: the testbench's byte pattern arrives in bytes 92..115 of the status records, each record one snapshot; zeros with the port left open.
 - **`tb_testgen`:** W 6, W 7, `O`, `P`, safety.
 - The whole existing suite still passes, including the IIR-only `--eq` paths.
 
@@ -971,7 +981,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 |---|---|---|---|
 | **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 6 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmod-a7-transition.md](cmod-a7-transition.md) Phase 3, [control-design.md](control-design.md) (§3 upload figures and ≤ 2.83 Mbaud; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [max1000/README.md](../max1000/README.md); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
 | **F1 Bench latency rig and input 2** | J305 wired from the Juli@ coax out; first test of input 2; `juli.py` play-and-record; cross-correlation latency script | input 2 passes the status and audio checks at 48 kHz; latency equal within ±0.1 sample across today's IIR presets, bypass and relocks; absolute total reported | **yes (wiring)** |
-| **F2 Generator measurement features and status 6** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 6 with FIR bytes 0, FIFO 512); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`); `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact** | no |
+| **F2 Generator measurement features and status 6** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 6 with FIR bytes 0 and the board sensors in it, `V` and its packet removed, FIFO 512); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`), the XIAO's sensor request code removed; `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact**; `selftest.py --sensors` and `check_api.py` pass on the board with the sensors from the record | no |
 | **F3 Measurement tool** | `measure.py` (WASAPI exclusive), `model/meas.py`, `fdw.py`; pytest (§9.1); REW IR import | synthetic tests pass; electrical loopback (direct sequence → Juli@ as a "perfect mic") recovers an uploaded IIR's response within 0.01 dB and its group delay within 1 µs; at ±100 ppm resampling, GD error < 10 µs | no |
 | **F4 Living-room installation** | optical board built (or a TOSLINK-to-coax converter into input 2 as a stopgap); input 1 checked on the bench at 32–96 kHz with the VT1708S optical out; box-to-AVR link chosen (coax J304 or PLT133) and the AVR input confirmed; power and enclosure; control link from the seat (long USB cable, or the XIAO once its power question is closed and the wiring is requested) | the box plays TV programme dry for 1 h with no unlock; status shows PCM at 48 kHz from the TV | **yes (hardware, room)** |
 | **F5 Living-room baseline** | TV, AVR, sub and Apple TV settings (§4.4) checked with the F2 meters; 9-position dataset (§6.4) dry, plus the optional speaker data; lip-sync baseline at box latency 0.85 ms, including the C1 Bypass test (§4.3a) | all §6.4 gates pass; dataset archived; (A_tv − V) + R measured with Bypass on and off → **TV setting and latency class chosen** (§4.3, §4.3a) | **yes (room, UMIK, laptop, phone)** |
