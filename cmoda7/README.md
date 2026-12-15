@@ -45,8 +45,8 @@ one.
 | `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | row 1, position 3 |
 | `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax board's J301-1 (U301's output); on JA-7 until 2026-12-12 |
 | `spdif_out2` | N2 | DIP 22 (`pio22`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | the coax board's J301-3 (R301); on JA-9 until 2026-12-12 |
-| `ctl_txd` | R3 | DIP 26 (`pio26`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO (R402 at the XIAO) |
-| `ctl_rxd` | T3 | DIP 27 (`pio27`) | in | LVCMOS33, pull-up | from the XIAO (R401 at the XIAO) |
+| `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
+| `ctl_rxd` | C15 | DIP 5 (`pio5`) | in | LVCMOS33, pull-up | from the XIAO's D9 (R401 at the XIAO); on DIP 27 (T3) until 2026-12-14 |
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input |
 | `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high; LD2 straight from the PLL's LOCKED |
 | `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |

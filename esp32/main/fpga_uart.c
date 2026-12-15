@@ -1,6 +1,7 @@
-/* The real link: UART1 at 1 Mbaud, 8N1, on D4 (GPIO22, TX -> FPGA ctl_rxd) and D5
- * (GPIO23, RX <- FPGA ctl_txd), docs/control-design.md section 2 and 3.
- * Not yet tested against the FPGA (nothing wired, 2026-12-07). */
+/* The real link: UART1 at 1 Mbaud, 8N1, on D9 (GPIO20, TX -> FPGA ctl_rxd, Cmod A7 DIP
+ * pin 5) and D10 (GPIO18, RX <- FPGA ctl_txd, DIP pin 4), docs/control-design.md
+ * section 2 and 3 (on D4/D5, GPIO22/23, until 2026-12-14).
+ * Works with the Cmod A7 (check_api.py passed, 2026-12-14). */
 #include "fpga_transport.h"
 
 #include "driver/gpio.h"
@@ -8,8 +9,8 @@
 
 #define LINK_UART  UART_NUM_1
 #define LINK_BAUD  1000000
-#define PIN_TX     GPIO_NUM_22
-#define PIN_RX     GPIO_NUM_23
+#define PIN_TX     GPIO_NUM_20   /* D9 */
+#define PIN_RX     GPIO_NUM_18   /* D10 */
 #define RX_BUF     2048
 
 static esp_err_t uart_init(void)

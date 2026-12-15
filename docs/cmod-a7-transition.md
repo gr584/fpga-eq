@@ -112,7 +112,7 @@ device stays free for the FIR.
 - **The HIL rig** (test bed PC, Juli@ on `IEC958 In` while recording) and the XIAO
   control design ([control-design.md](control-design.md),
   [control-board.md](control-board.md)): the XIAO moves from MKR
-  J2-3/J2-4 to two DIP pins.
+  J2-3/J2-4 to two DIP pins (4 and 5, since 2026-12-14).
 
 ## 4. What has to change
 
@@ -239,8 +239,8 @@ against the board's silkscreen.
 | `spdif_in2` | DIP `pio21` | N1 | LVCMOS33, PULLUP | input 2, the coax board (on JA-7, H17, until 2026-12-12) |
 | `spdif_out2` | DIP `pio22` | N2 | LVCMOS33, IOB, drive and slew to be set | the coax board (on JA-9, J19, until 2026-12-12) |
 | (unused) | JA-2, JA-4, JA-7 to JA-10 | G19, L18, H17, H19, J19, K18 | inputs, not driven | the misplug analysis needs them undriven |
-| `ctl_txd` | DIP `pio26` | R3 | LVCMOS33, IOB | to the XIAO; plain I/O, not clock-capable |
-| `ctl_rxd` | DIP `pio27` | T3 | LVCMOS33, PULLUP | from the XIAO |
+| `ctl_txd` | DIP `pio4` (pin 4; on `pio26`, R3, until 2026-12-14) | K3 | LVCMOS33, IOB | to the XIAO's D10; plain I/O |
+| `ctl_rxd` | DIP `pio5` (pin 5; on `pio27`, T3, until 2026-12-14) | C15 | LVCMOS33, PULLUP | from the XIAO's D9 |
 | `btn` | on-board button 0 | A18 | LVCMOS33 | cycles the input, as on the MAX1000 |
 | `led` | 2 LEDs + RGB | A17, C16, C17, B16, B17 | LVCMOS33 | mapping in [4.2](#42-top-level-and-board-files) |
 | `clk50m` | DIP `pio18` (wired 2026-12-11; was planned on `pio46`, then `pio3`) | N3 (MRCC P) | LVCMOS33, PULLDOWN | the 50 MHz oscillator X501, clock step 3 ([Clock](#clock)); until then only counted (board sensors). [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501) |
@@ -253,12 +253,11 @@ against the board's silkscreen.
   through JA's 200 Ω resistors, so it goes on DIP pins 21 and 22 instead (user
   decision, 2026-12-12; [Daughter boards](#daughter-boards-on-the-cmod-a7)); JA's
   lower row is unused.
-- The XIAO pins avoid the clock-capable DIP pins and the XADC pair. In the manual's
-  DIP pin drawing (top view, JA at the top, USB at the bottom) pins 1–24 run down the
-  left side and 25–48 up the right, so `pio26` and `pio27` are the two pins directly
-  above GND (pin 25), next to the USB end: the three wires land on three neighbouring
-  pins. Check against
-  the silkscreen when the board is in hand.
+- The XIAO pins: planned on `pio26` and `pio27`, the two pins directly above GND
+  (pin 25), avoiding the clock-capable DIP pins and the XADC pair. The user moved them
+  to pins 4 and 5 on 2026-12-14, when the XIAO went on the breadboard (powered from VU,
+  pin 24); `pio5` is clock-capable (SRCC P), which no longer matters with X501 on
+  `pio18` ([control-board.md](control-board.md#on-the-cmod-a7)).
 
 ## Clock
 
@@ -487,8 +486,8 @@ to be rebuilt for the Cmod (and kept this time, under `model/`).
     status record). Then the optical board on row 1, loopback, VT1708S input.
 12. A carrier for the Cmod (48-pin DIP in sockets on perfboard; the board is
     0.7 × 2.75 inch with 100 mil pitch (manual); the row spacing is measured in step 7)
-    and the XIAO on `pio26` and `pio27` when its firmware exists, powered as decided
-    in [control-board.md](control-board.md#on-the-cmod-a7).
+    and the XIAO: on the breadboard since 2026-12-14, powered from VU, its UART on
+    DIP pins 4 and 5, the link working ([control-board.md](control-board.md#on-the-cmod-a7)).
 
 Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 
@@ -519,7 +518,8 @@ Phase 1 runs on clock step 1 (12 MHz, no oscillator, the current RTL).
 
 ## 9. Open questions
 
-- How the XIAO is powered on the Cmod, given the 0.55 V limit on unpowered pins
+- How the XIAO is powered on the Cmod, given the 0.55 V limit on unpowered pins:
+  **settled 2026-12-14**, from the Cmod's VU
   ([control-board.md](control-board.md#on-the-cmod-a7)).
 - Vivado or the open toolchain (openXC7 + openFPGALoader) for the batch builds. Vivado
   is the safe choice for timing closure; the open flow suits Linux and CI.

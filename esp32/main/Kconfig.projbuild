@@ -15,12 +15,12 @@ menu "EQ controller"
 
     choice EQ_FPGA_LINK
         prompt "FPGA link"
-        default EQ_FPGA_LINK_MOCK
+        default EQ_FPGA_LINK_UART
         help
             Where the commands go and the status records come from.
 
         config EQ_FPGA_LINK_UART
-            bool "UART1 to the FPGA (D4 TX, D5 RX, 1 Mbaud)"
+            bool "UART1 to the FPGA (D9 TX, D10 RX, 1 Mbaud)"
         config EQ_FPGA_LINK_MOCK
             bool "Mock FPGA in software (nothing wired)"
     endchoice

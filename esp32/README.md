@@ -4,11 +4,15 @@ Firmware for the Seeed XIAO ESP32C6 that will control the FPGA's EQ over Wi-Fi.
 Design: [docs/control-design.md](../docs/control-design.md); hardware:
 [docs/control-board.md](../docs/control-board.md).
 
-**Status (2026-12-07): step 2, with the mock FPGA.** The XIAO joins the Wi-Fi
+**Status (2026-12-14): step 2, on the real UART link.** The XIAO joins the Wi-Fi
 (reconnecting after any loss), announces itself as `eq.local`, talks to the FPGA over
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
-bypass, the FPGA's status. The FPGA is the **mock** (in software) until the XIAO is
-wired; the UART link is written but not tested. Not yet: EQ settings and filter design,
+bypass, the FPGA's status. Since 2026-12-14 the build uses the **UART link** (D9 TX,
+D10 RX) by default and runs on the XIAO, which sits on the breadboard with the Cmod
+A7, powered from its VU, with no USB cable: updates go over Wi-Fi only. The link to
+the real FPGA works: `host/check_api.py` passed over it the same day
+([control-board.md](../docs/control-board.md#checks-and-tests)). Until then the FPGA
+was the **mock** (in software), still available in menuconfig. Not yet: EQ settings and filter design,
 presets, WebSocket, the password on the other changing requests.
 
 **OTA (2026-12-13):** firmware updates over Wi-Fi (`POST /api/ota`, with the password)
@@ -23,7 +27,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/board.c` | the XIAO's pins: RF switch, antenna select, LED |
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
-| `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D4 TX / D5 RX |
+| `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA: takes command frames, keeps the FPGA's state, sends format-5 records every 85 ms and per `T`; checks EQ uploads (whole bank, CRC-32) |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of `max1000/host/selftest_proto.py` |
@@ -66,7 +70,7 @@ state 5 s after boot and every minute after that, for example
 changing `sdkconfig.defaults`, delete `sdkconfig` before building.
 
 Options in `idf.py menuconfig` → `EQ controller`: host name (`eq`), external antenna,
-**FPGA link** (mock, the default for now, or UART), the mock's EQ (MAX1000, default, or
+**FPGA link** (UART, the default since 2026-12-14, or the mock), the mock's EQ (MAX1000, default, or
 Cmod A7), debug API (on).
 
 ## API

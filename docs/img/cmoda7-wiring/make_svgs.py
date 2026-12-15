@@ -33,8 +33,8 @@ KINDS["osc"] = (OSC, "#dafbe1")
 LEFT = [(1, "pio1", "M3", "", "free"),
         (2, "pio2", "L3", "", "free"),
         (3, "pio3", "A16", "MRCC P: oscillator possible", "osc"),
-        (4, "pio4", "K3", "", "free"),
-        (5, "pio5", "C15", "SRCC P: oscillator possible", "osc"),
+        (4, "pio4", "K3", "ctl_txd → R402 → U401 D10", "prop"),
+        (5, "pio5", "C15", "ctl_rxd ← R401 ← U401 D9", "prop"),
         (6, "pio6", "H1", "", "free"),
         (7, "pio7", "A15", "", "free"),
         (8, "pio8", "B15", "SRCC N: no clock (PLIO-9)", "free"),
@@ -53,11 +53,11 @@ LEFT = [(1, "pio1", "M3", "", "free"),
         (21, "pio21", "N1", "spdif_in2 ← coax board J301-1", "sig"),
         (22, "pio22", "N2", "spdif_out2 → coax board J301-3", "sig"),
         (23, "pio23", "P1", "", "free"),
-        (24, "VU", "", "5 V: no supply while USB is in", "pwr")]
+        (24, "VU", "", "5 V → XIAO (U401) 5V pad", "pwr")]
 # Right side, pin 25 (USB end) to pin 48 (JA end)
 RIGHT = [(25, "GND", "", "GND: breadboard rail (X501)", "gnd"),
-         (26, "pio26", "R3", "ctl_txd → U401 (planned)", "prop"),
-         (27, "pio27", "T3", "ctl_rxd ← U401 (planned)", "prop")]
+         (26, "pio26", "R3", "", "free"),
+         (27, "pio27", "T3", "", "free")]
 _RB = {28: "R2", 29: "T1", 30: "T2", 31: "U1", 32: "W2", 33: "V2", 34: "W3", 35: "V3",
        36: "W5", 37: "V4", 38: "U4", 39: "V5", 40: "W4", 41: "U5", 42: "U2", 43: "W6",
        44: "U3", 45: "U7", 46: "W7", 47: "U8", 48: "V8"}
@@ -120,14 +120,16 @@ def dip_header():
         s.text(bx1 + 70, cy + 4.5, ball, size=12, color=MUTED)
         if use:
             s.text(bx1 + 108, cy + 4.5, use, size=12.5, color=use_color(kind))
-    # the pins in use (2026-12-11; the coax board 2026-12-12): a ring around each
-    for pin, col in ((15, PWR), (18, OSC), (21, SIG), (22, SIG)):
+    # the pins in use (2026-12-11; the coax board 2026-12-12; the XIAO's power
+    # 2026-12-14): a ring around each
+    for pin, col in ((4, KINDS['prop'][0]), (5, KINDS['prop'][0]), (15, PWR), (18, OSC),
+                     (21, SIG), (22, SIG), (24, PWR)):
         s.el.append(f'<circle cx="{xl}" cy="{y1 + (pin - 1) * P}" r="14" fill="none" '
                     f'stroke="{col}" stroke-width="2.2"/>')
 
     y = yb1 + 40
     x = 30
-    for kind, t in (("osc", "oscillator input"), ("sig", "S/PDIF"), ("prop", "planned"),
+    for kind, t in (("osc", "oscillator input"), ("sig", "S/PDIF"), ("prop", "XIAO UART"),
                     ("pwr", "3.3 V / 5 V"), ("gnd", "GND"), ("dnc", "analog only"),
                     ("free", "unused (pulled down)")):
         pad(s, x + 9, y, kind, False, r=8)
@@ -137,7 +139,7 @@ def dip_header():
         "Oscillator inputs on the left side (green): the P pins of clock-capable "
         "pairs. Vivado 2026.2 placed and routed a 50 MHz input into a PLL (×29, 362.5 "
         "and 90.625 MHz) on pio3, pio5 and pio18, and refused pio8 and pio19, the N pins "
-        "of their pairs (DRC PLIO-9), on 2026-12-11.",
+        "of their pairs (DRC PLIO-9), on 2026-12-11. pio5 carries ctl_rxd since 2026-12-14.",
         "Wired 2026-12-11 (ringed): X501 beside the left pins, its output in pin 18's "
         "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
         "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
@@ -146,6 +148,9 @@ def dip_header():
         "R308), its output network (R301) on pin 22; its GND from the breadboard's GND "
         "rail (pin 25), its 3.3 V from pin 15's row. Pin 24 (VU, 5 V) is two rows below "
         "the output: keep pin 23's row empty.",
+        "XIAO ESP32C6 (U401, 2026-12-14): on the breadboard, its 5V pad on pin 24 (VU, "
+        "ringed; no diode), its USB-C unplugged; its UART on pins 4 (ctl_txd → R402 → D10) "
+        "and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO. The link works.",
         "The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven "
         "while the Cmod is unpowered (0.55 V absolute maximum)."], 840)
     s.h = round(y + 2)

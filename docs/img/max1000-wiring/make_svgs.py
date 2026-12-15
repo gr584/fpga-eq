@@ -426,14 +426,14 @@ XIAO_LEFT = [("D0", "GPIO0 (A0)", "free: W5500 reset, later", "free"),
              ("D1", "GPIO1 (A1)", "free: W5500 interrupt, later", "free"),
              ("D2", "GPIO2 (A2)", "free: W5500 chip select, later", "free"),
              ("D3", "GPIO21", "free", "free"),
-             ("D4", "GPIO22 (SDA)", "UART1 TX → R401 → J2-4 ctl_rxd", "prop"),
-             ("D5", "GPIO23 (SCL)", "UART1 RX ← R402 ← J2-3 ctl_txd", "prop"),
+             ("D4", "GPIO22 (SDA)", "free (the UART until 2026-12-14)", "free"),
+             ("D5", "GPIO23 (SCL)", "free (the UART until 2026-12-14)", "free"),
              ("D6", "GPIO16 (TX)", "UART0 TX, boot log: not used", "dnc")]
-XIAO_RIGHT = [("5V", "VBUS", "leave unwired (USB-C feeds the board)", "pwr"),
-              ("GND", "", "GND → W401 middle wire → J2-11", "gnd"),
+XIAO_RIGHT = [("5V", "VBUS", "← Cmod A7 VU (DIP 24); USB-C unplugged", "pwr"),
+              ("GND", "", "GND → Cmod A7 GND (DIP 25)", "gnd"),
               ("3V3", "3V3_OUT", "regulator output: leave unwired", "pwr"),
-              ("D10", "GPIO18 (MOSI)", "free: W5500 SPI, later", "free"),
-              ("D9", "GPIO20 (MISO)", "free: W5500 SPI, later", "free"),
+              ("D10", "GPIO18 (MOSI)", "UART1 RX ← R402 ← DIP 4 ctl_txd", "prop"),
+              ("D9", "GPIO20 (MISO)", "UART1 TX → R401 → DIP 5 ctl_rxd", "prop"),
               ("D8", "GPIO19 (SCK)", "free: W5500 SPI, later", "free"),
               ("D7", "GPIO17 (RX)", "UART0 RX: not used", "dnc")]
 
@@ -441,9 +441,9 @@ XIAO_RIGHT = [("5V", "VBUS", "leave unwired (USB-C feeds the board)", "pwr"),
 def xiao_top():
     S = 14                      # px per mm
     x0, y0 = 440, 160           # board corner: USB end, left side
-    s = Sheet("xiao-top", 1110, 900, "XIAO ESP32C6 (U401, planned): what goes where",
-              "Top view (component side), USB-C up. The UART to the FPGA is on D4 "
-              "and D5, not on the pads Seeed labels TX / RX.")
+    s = Sheet("xiao-top", 1110, 900, "XIAO ESP32C6 (U401): what goes where",
+              "Top view (component side), USB-C up. The UART to the FPGA is on D9 "
+              "and D10 (since 2026-12-14), not on the pads Seeed labels TX / RX.")
     s.text(24, 84, "Pad order from Seeed's pinout drawing; other parts placed roughly "
            "from the same drawing: check against your board.", size=12.5, color=WARN)
 
@@ -457,8 +457,8 @@ def xiao_top():
         return by(XIAO_FIRST + k * PITCH)
 
     xl, xr = bx(XIAO_ROWS[0]), bx(XIAO_ROWS[1])
-    # the two UART pads: highlight band behind their rows
-    s.rect(20, pady(4) - 17, xl + 14 - 20, pady(5) - pady(4) + 34, rx=8,
+    # the two UART pads (D10, D9: the right edge's 4th and 5th): highlight band
+    s.rect(xr - 14, pady(3) - 17, 1090 - (xr - 14), pady(4) - pady(3) + 34, rx=8,
            fill=WARN_BG, stroke=WARN, sw=1.2, dash="5 3")
     # board, USB-C, shield, buttons, LEDs, U.FL, antenna
     s.rect(x0, y0, round(XIAO_W * S), round(XIAO_L * S), rx=22, fill="#eef1f4",
@@ -487,7 +487,7 @@ def xiao_top():
            color=MUTED)
     s.text(bx(11.8), by(XIAO_L) + 20, "ceramic antenna", size=11.5, anchor="middle",
            color=MUTED)
-    s.text(bx(XIAO_W / 2), by(XIAO_L) + 38, "↓ antenna end: away from the MAX1000",
+    s.text(bx(XIAO_W / 2), by(XIAO_L) + 38, "↓ antenna end: away from the FPGA board",
            size=12, anchor="middle", color="#3d7a46")
 
     def use_color(kind):
@@ -511,17 +511,18 @@ def xiao_top():
         s.text(xr + 166, cy + 4.5, use, size=12.5, color=use_color(kind))
     y = by(XIAO_L) + 80
     x = 30
-    for kind, t in (("prop", "planned: UART to the FPGA"), ("gnd", "GND"),
-                    ("pwr", "power pads: leave unwired"),
+    for kind, t in (("prop", "UART to the FPGA"), ("gnd", "GND"),
+                    ("pwr", "power: 5V from the Cmod's VU, 3V3 unwired"),
                     ("dnc", "UART0: not used"), ("free", "free")):
         mkr_pad(s, x + 9, y, kind, False, r=8)
         s.text(x + 24, y + 4.5, t, size=12.5, color=MUTED)
         x += 50 + len(t) * 7.4
     y = s.para(30, y + 36, [
         "D6 / D7 (Seeed's TX / RX) are the ESP32-C6's UART0, which prints the boot "
-        "log after every reset; the firmware routes UART1 to D4 / D5 instead. R401 and "
-        "R402 (1 kΩ) sit at the XIAO, so the MAX1000's carrier gets only the three "
-        "wires of W401: J2-3, J2-11 (GND, the middle wire) and J2-4.",
+        "log after every reset; the firmware routes UART1 to D9 / D10 instead (D4 / D5 "
+        "until 2026-12-14). R401 and R402 (1 kΩ) sit at the XIAO, so the host gets only "
+        "wires: on the Cmod A7, DIP pins 4 (ctl_txd) and 5 (ctl_rxd), with 5V from VU "
+        "(pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while VU feeds it.",
         "Back side (not drawn, nothing used): the battery pads BAT− (towards D8) and "
         "BAT+ (towards D5) at the antenna end, and eight pads near the USB end: "
         "MTDO, MTDI, GND, EN, MTCK, MTMS, 3V3, BOOT (GPIO9).",

@@ -15,9 +15,10 @@ set_max_delay -datapath_only -from [get_cells u_sens/gref_reg[*]] -to [get_cells
 set_property -dict {PACKAGE_PIN J17 IOSTANDARD LVCMOS33} [get_ports uart_rxd]
 set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports uart_txd]
 
-## XIAO control port on DIP pins (no series resistors on the board; R401/R402 at the XIAO)
-set_property -dict {PACKAGE_PIN R3 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_ports ctl_txd]
-set_property -dict {PACKAGE_PIN T3 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ctl_rxd]
+## XIAO control port on DIP pins 4 (pio4, K3) and 5 (pio5, C15) since 2026-12-14 (on
+## pio26/pio27, R3/T3, before). No series resistors on the board; R401/R402 at the XIAO.
+set_property -dict {PACKAGE_PIN K3 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_ports ctl_txd]
+set_property -dict {PACKAGE_PIN C15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ctl_rxd]
 
 ## S/PDIF ports. Inputs pulled up (a missing board idles high); outputs slow-slew as
 ## the starting point for the crosstalk check (docs/cmod-a7-transition.md, "Daughter

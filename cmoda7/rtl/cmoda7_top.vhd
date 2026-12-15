@@ -11,8 +11,9 @@
 --   clk12m     L17  12 MHz from the FT2232HQ: only counted (board sensors)
 --   uart_rxd   J17  FT2232HQ -> FPGA (Digilent's uart_txd_in)
 --   uart_txd   J18  FPGA -> FT2232HQ (Digilent's uart_rxd_out); register in the IOB
---   ctl_rxd    T3   DIP pio27 <- XIAO D4 through R401 1 kohm; pull-up
---   ctl_txd    R3   DIP pio26 -> XIAO D5 through R402 1 kohm; register in the IOB
+--   ctl_rxd    C15  DIP pin 5 (pio5) <- XIAO D9 through R401 1 kohm; pull-up
+--   ctl_txd    K3   DIP pin 4 (pio4) -> XIAO D10 through R402 1 kohm; register in
+--                   the IOB (both on pio27/pio26, T3/R3, until 2026-12-14)
 --   btn        A18  BTN0, high when pressed: cycles the input 1 -> 2 -> 3 -> 1
 --   spdif_in1  G17  JA-1 (row 1, position 1) through the board's 200 ohm; pull-up
 --   spdif_out1 N18  JA-3 (row 1, position 3) through 200 ohm; OSERDESE2 in the IOB
@@ -67,8 +68,8 @@ entity cmoda7_top is
     clk12m     : in  std_logic;
     uart_rxd   : in  std_logic;
     uart_txd   : out std_logic;
-    ctl_rxd    : in  std_logic;         -- DIP pio27
-    ctl_txd    : out std_logic;         -- DIP pio26
+    ctl_rxd    : in  std_logic;         -- DIP pio5
+    ctl_txd    : out std_logic;         -- DIP pio4
     btn        : in  std_logic;         -- BTN0, high = pressed
     spdif_in1  : in  std_logic;         -- JA-1
     spdif_in2  : in  std_logic;         -- DIP pio21

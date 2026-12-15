@@ -5,7 +5,8 @@ How to connect the Digilent Cmod A7-35T to everything outside it, the counterpar
 map, Pmod JA's pinout and the first external part, the 50 MHz oscillator X501 (Abracon
 ACHL-50.000MHZ-EK), wired on the breadboard and measured the same day. Still to come
 here: the
-optical board on Pmod JA, the XIAO control module on `pio26`/`pio27`, the carrier or
+optical board on Pmod JA, the XIAO control module (on DIP pins 4 and 5 and
+powered from VU since 2026-12-14, the link works: [control-board.md](control-board.md#on-the-cmod-a7)), the carrier or
 breadboard layout and a bring-up checklist (the coax board's pins on the DIP header are
 in [4](#4-the-coax-board-on-dip-pins-21-and-22), since 2026-12-12); until then they are planned in
 [cmod-a7-transition.md](cmod-a7-transition.md) (pin plan, clock plan, what to recheck
@@ -51,6 +52,11 @@ the breadboard's numbered rows.
   design reads it with the XADC ([3](#3-the-50-mhz-oscillator-x501)); pin 16 is open.
 - **Pin 24, VU:** the board's 5 V. With USB attached it carries the USB voltage and can
   feed external parts; never connect a supply to it while USB is attached (Digilent).
+  **It powers the XIAO (U401) since 2026-12-14**, on the XIAO's 5V pad, with the XIAO's
+  own USB-C unplugged ([control-board.md](control-board.md#on-the-cmod-a7)).
+- **Pins 4 and 5:** the XIAO's UART since 2026-12-14, `ctl_txd` on pin 4 (`pio4`, K3)
+  and `ctl_rxd` on pin 5 (`pio5`, C15), wired to the XIAO's D10 and D9 through
+  R402/R401 (1 kΩ); the link works.
 - **Pin 25, GND.** The DIP header has **no 3.3 V pin**: 3.3 V is only on JA pins 6 and 12.
 - The DIP pins go **straight to the FPGA** (no series resistors, unlike JA's 200 Ω), and
   no pin may be driven while the Cmod is unpowered: 0.55 V absolute maximum (DS181).
@@ -119,7 +125,8 @@ comparison, the right side's `pio46` (W7, MRCC P, the pin planned until now) als
 and `pio43` (W6, MRCC N) is refused the same way.
 
 **In use: `pio18`** (N3, bank 35), chosen when X501 was wired (2026-12-11); `pio3` had
-been suggested as the pin nearest JA, and `pio3` and `pio5` stay possible. `cmoda7.xdc`
+been suggested as the pin nearest JA, and `pio3` stays possible (`pio5` carries the
+XIAO's `ctl_rxd` since 2026-12-14). `cmoda7.xdc`
 has it as `clk50m` (with a pull-down, so an unplugged oscillator counts 0).
 
 ### The part and its pins

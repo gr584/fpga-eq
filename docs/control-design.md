@@ -65,7 +65,8 @@ Rules that follow from this split:
 
 ## 2. The XIAO ESP32C6
 
-Seeed Studio XIAO ESP32C6, in hand, not connected. From the Seeed wiki (read
+Seeed Studio XIAO ESP32C6, in hand, wired to the Cmod A7 since 2026-12-14
+([control-board.md](control-board.md#on-the-cmod-a7)). From the Seeed wiki (read
 2026-12-03, page dated 2024-08-05):
 
 | Item | Value |
@@ -88,22 +89,23 @@ Pins (Seeed's pin map; where they sit on the board:
 | D1 | GPIO1 | ADC | free (later: W5500 interrupt) |
 | D2 | GPIO2 | ADC | free (later: W5500 chip select) |
 | D3 | GPIO21 | – | free |
-| **D4** | **GPIO22** | SDA | **UART1 TX → FPGA `ctl_rxd`** |
-| **D5** | **GPIO23** | SCL | **UART1 RX ← FPGA `ctl_txd`** |
+| D4 | GPIO22 | SDA | free (the UART to the FPGA until 2026-12-14) |
+| D5 | GPIO23 | SCL | free (the same) |
 | D6 | GPIO16 | TX | **not for the FPGA**: UART0, see below |
 | D7 | GPIO17 | RX | **not for the FPGA**: UART0 |
 | D8 | GPIO19 | SCK | free (later: W5500 SPI clock) |
-| D9 | GPIO20 | MISO | free (later: W5500 SPI) |
-| D10 | GPIO18 | MOSI | free (later: W5500 SPI) |
-| 5V, GND, 3V3 | – | power | 5V in from USB-C; GND to the MAX1000; 3V3 unused |
+| **D9** | **GPIO20** | MISO | **UART1 TX → FPGA `ctl_rxd`** (Cmod A7 DIP pin 5) |
+| **D10** | **GPIO18** | MOSI | **UART1 RX ← FPGA `ctl_txd`** (Cmod A7 DIP pin 4) |
+| 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the host; 3V3 unused |
 
-Why D4/D5 and not the pads labelled TX/RX: on the ESP32-C6, GPIO16/GPIO17 are UART0,
+Why not the pads labelled TX/RX: on the ESP32-C6, GPIO16/GPIO17 are UART0,
 where the boot ROM prints its log at every reset and where ESP-IDF puts its console by
 default (our reading of the ESP32-C6 datasheet and ESP-IDF; **unverified** for this
 board). On those pads the FPGA would receive boot text after every XIAO reset. The
-ESP32's GPIO matrix routes UART1 to any pad, and GPIO22/23 are not strapping pins
-(the ESP32-C6's strapping pins are GPIO4, 5, 8, 9 and 15; **unverified**). D8–D10 stay
-free for SPI.
+ESP32's GPIO matrix routes UART1 to any pad, and GPIO18/20 are not strapping pins
+(the ESP32-C6's strapping pins are GPIO4, 5, 8, 9 and 15; **unverified**). The UART
+was on D4/D5 (GPIO22/23) until 2026-12-14, when the user moved it to D9/D10 for the
+breadboard with the Cmod A7; so a W5500 would now need other pads for its SPI.
 
 Also from the ESP32-C6 datasheet, not re-read for this document (**unverified**):
 3.3 V I/O, **not 5 V tolerant**; a built-in USB Serial/JTAG controller (so USB-C
@@ -111,8 +113,8 @@ should show up as a COM port with no driver, for flashing and the console; the S
 page does not say); Wi-Fi transmit peaks of a few hundred mA.
 
 **Wired LAN:** the ESP32-C6 has no Ethernet MAC. If Wi-Fi is not good enough in the
-final place, add a WIZnet W5500 module on SPI (D8–D10 plus D0–D2), which ESP-IDF
-supports. Not planned for now.
+final place, add a WIZnet W5500 module on SPI (D8 and two of D3–D5, since D9/D10 now
+carry the FPGA's UART; plus D0–D2), which ESP-IDF supports. Not planned for now.
 
 ## 3. Link to the FPGA
 
@@ -148,8 +150,8 @@ The letters in use are `I R U T C N G W F L S E K` and `A D X Y` for the EQ (`M`
 stream mode, went with the audio stream and is now rejected); the test suite uses `Q` as
 its example of a rejected letter, so `Q` stays unused.
 
-**Second command port (built).** `ctl_rxd` (MKR J2-4) and `ctl_txd` (J2-3) beside the
-USB port, equal rights, usable at the same time
+**Second command port (built).** `ctl_rxd` and `ctl_txd` (on the Cmod A7 DIP pins 5 and
+4 since 2026-12-14; on the MAX1000 MKR J2-4 and J2-3) beside the USB port, equal rights, usable at the same time
 ([max1000/README.md, Link](../max1000/README.md#link)):
 
 - Each port (`st_cmd_port` in `rtl/system/selftest_uart.vhd`) has its own receiver and
@@ -164,7 +166,9 @@ USB port, equal rights, usable at the same time
   2026-12-04); with the audio stream gone the whole design shrank by 165 LEs to 7,320.
 - Tested in `tb_selftest`'s `ports` test (frames on both ports on the same clock,
   interleaved, a bad checksum on one against a good frame on the other, `T` on each).
-  Not yet on hardware: nothing is wired to J2-3/J2-4.
+  On hardware since 2026-12-14 (Cmod A7, XIAO on DIP pins 4 and 5): the XIAO's
+  `check_api.py` passed over the real link while the USB port was in use too
+  ([control-board.md](control-board.md#checks-and-tests)).
 
 **Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
 **shadow** (commands write it). Each board has its own EQ behind the same commands
