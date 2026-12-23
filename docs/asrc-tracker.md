@@ -3,11 +3,21 @@
 Implementation notes for `rtl/track/asrc_track.vhd`. The interface and requirements
 are in [rx-asrc-design.md](rx-asrc-design.md#asrc_track-rtltrackasrc_trackvhd--rate-and-phase-tracker).
 The bit-exact reference is [model/track_model.py](../model/track_model.py)
-(`uv run python -m model.track_model` prints every number quoted below).
+(`uv run python -m model.track_model` prints every number quoted below for its default
+clock; the Cmod A7 figures are marked).
 
-Status 2026-11-30: RTL, model, VUnit testbench (GHDL + NVC, bit-exact against the
-model) and Quartus check done. Not yet run against the real `spdif_rx` /
-`asrc_datapath` (system integration is a separate part).
+Status 2026-11-30: RTL, model and VUnit testbench (bit-exact against the model) done.
+Since then it runs in the system (`eq_rx_asrc`, simulated in `tb_eq_system`) and on the
+Cmod A7 (since 2026-12-11; with clock plan D the tracker period of the 48 kHz generator at
++150 ppm reads 1887.7377 clocks, [cmoda7/README.md](../cmoda7/README.md#on-the-board)).
+
+**Clock.** The Cmod A7 runs the tracker at 90.625 MHz (clock plan D,
+[cmoda7-board.md](cmoda7-board.md#clock)), with 1888 clocks per 48 kHz output. The model
+and `tb_asrc_track` run at the simulation default, 98.304 MHz and 2048 clocks per
+output (`CLK_HZ_NOMINAL`), and the figures below are from that clock unless marked as
+the Cmod's. The loop itself counts in input samples, so its gears, corners, lock times
+and gear schedule do not depend on the clock; the numbers in clocks do, and they are
+given for both where it matters.
 
 ## What it computes
 
@@ -48,8 +58,9 @@ Per output tick:
 
 so `p(t_o) = n_last + (t_o - T_hat) / P_hat`. `P16` is the period truncated to 16
 fraction bits (relative error < 3e-8; position error < 1e-6 sample). The divider
-needs no reciprocal state: 2048 clocks per output leave plenty of time, and one
-division per tick (29 clocks) keeps `rd_valid` latency fixed.
+needs no reciprocal state: 1888 clocks per output on the Cmod A7 (2048 in simulation)
+leave plenty of time, and one division per tick (29 clocks) keeps `rd_valid` latency
+fixed.
 
 ### Acquisition and gear shifting
 
@@ -83,14 +94,17 @@ output is the fallback `n_last - G_DELAY` (frac 0). It is still inside written d
 but frozen, and the system mutes on `locked = '0'` anyway. Restarted, the position is
 recomputed from the newest timestamps, which re-centres the read point.
 
-Accepted periods 512..4095 clocks: 24 kHz .. 192 kHz in timestamps. 176.4/192 kHz
-inputs never reach the tracker (`spdif_rx` reports them as unsupported).
+Accepted periods 512..4095 clocks: 22.1 kHz .. 177 kHz in timestamps at 90.625 MHz
+(24 kHz .. 192 kHz at 98.304 MHz). The supported rates sit well inside: 32 kHz at
+−1000 ppm is 2,835 clocks at 90.625 MHz, and 88.2/96 kHz inputs reach the tracker after
+the 2:1 decimator, at 44.1/48 kHz. 176.4/192 kHz inputs never reach the tracker
+(`spdif_rx` reports them as unsupported).
 
 ## Generics
 
 | Generic | Default | Meaning |
 |---|---|---|
-| `G_DELAY` | 40 | read point behind `p(t_o)`, input samples (spec). `asrc_coef_pkg.ASRC_DELAY` recommends 36 |
+| `G_DELAY` | 40 | read point behind `p(t_o)`, input samples (spec); `eq_rx_asrc` sets it to `asrc_coef_pkg.ASRC_DELAY`, also 40 |
 | `G_KP_FIRST` | 2 | widest gear |
 | `G_KP_LAST` | 13 | final gear: -3 dB 0.90 / 1.25 / 1.36 / 2.71 Hz at 32 / 44.1 / 48 / 96 kHz |
 | `G_KI_OFS` | 1 | `ki = 2 kp + G_KI_OFS` |
@@ -108,19 +122,20 @@ Simulation may shorten the schedule with `G_KP_LAST = 10, G_DWELL_OFS = 1`.
 
 - Update: a sample is captured on `s_valid`. The state commits **35 clocks** later
   (`8 + 2*G_KP_LAST + G_KI_OFS`). A second `s_valid` inside that window would be
-  ignored; samples are >= 1000 clocks apart.
+  ignored; in the system samples are at least about 1,886 clocks apart (48 kHz +
+  1000 ppm at 90.625 MHz), and even a 96 kHz stream fed straight in would leave 944.
 - Position: snapshot at the `out_tick` edge, `rd_valid` 33 clocks later.
 - One clock per step: each step is a single add, compare or 1-bit shift.
-- Quartus Prime Lite 25.1, 10M08SAU169C8G, standalone with virtual pins:
-  **1,263 LEs, 807 registers, 0 multipliers, 0 memory bits**; Fmax **123.7 MHz** at
-  slow 1200 mV 85 °C (slack 2.1 ns at 98.3 MHz). Worst paths are the 42-bit `e`
-  versus threshold compare and the 33-bit divider subtract.
+- Vivado 2026.2, `tools/vivado_check.sh -c 90.625 asrc_track` (out of context,
+  post-synthesis estimate), 2026-12-22: **655 LUTs, 804 registers, 0 DSP48E1, 0 block
+  RAM**; setup slack +5.557 ns at 90.625 MHz.
 
 ## Performance (Python model, bit-exact with the RTL)
 
 Source: ideal at `fs (1 + ppm)`, timestamps rounded to the clock, plus 2 ns RMS
 Gaussian jitter. Error = `rd - (p(t_o) - G_DELAY)`. RMS is in the final gear after
-it settles; sideband = `20 log10(2 pi 20 kHz sigma_t)`.
+it settles; sideband = `20 log10(2 pi 20 kHz sigma_t)`. At the model's default clock,
+98.304 MHz (`uv run python -m model.track_model`):
 
 | fs | ppm | lock [ms] | max \|err\| locked [sample] | RMS [clk] | 20 kHz sideband |
 |---|---|---|---|---|---|
@@ -129,8 +144,25 @@ it settles; sideband = `20 log10(2 pi 20 kHz sigma_t)`.
 | 48000 | -1000 / 0 / +1000 | 5.35 | 1.1e-4 | 0.0024 / 0.0011 / 0.0021 | -110.3 / -117.1 / -111.6 dB |
 | 96000 | -1000 / 0 / +1000 | 2.7 | 2.2e-4 | 0.0019 / 0.0012 / 0.0018 | -112.5 / -116.5 / -112.6 dB |
 
-Why `G_KP_LAST = 13` and not 12: the white-noise floor is about
-`0.35 clk * sqrt(Kp/2)`, where 0.35 clk = 2 ns jitter plus rounding. That gives
+At the Cmod A7's clock: the same model with its clock set to 90.625 MHz and 1888 clocks
+per output (2026-12-22; `CLK_HZ`, `OUT_DIV` and `Source.clk_hz` overridden from a
+script, not an option of the model). RMS in clocks of 11.03 ns:
+
+| fs | ppm | lock [ms] | max \|err\| locked [sample] | RMS [clk] | 20 kHz sideband |
+|---|---|---|---|---|---|
+| 32000 | -1000 / 0 / +1000 | 8.0 | 3.0e-5 | 0.0024 / 0.0021 / 0.0026 | -109.4 / -110.5 / -108.8 dB |
+| 44100 | -1000 / 0 / +1000 | 5.8 | 5.5e-5 | 0.0021 / 0.0017 / 0.0035 | -110.5 / -112.4 / -106.3 dB |
+| 48000 | -1000 / 0 / +1000 | 5.35 | 7.6e-5 | 0.0018 / 0.0021 / 0.0017 | -112.2 / -110.7 / -112.6 dB |
+| 96000 | -1000 / 0 / +1000 | 2.7 | 1.0e-4 | 0.0020 / 0.0015 / 0.0018 | -111.3 / -113.7 / -111.9 dB |
+
+Lock times and the final gear (683 ms at 48 kHz, 1024 ms at 32 kHz) are the same at
+both clocks; the sidebands stay below −104 dB (worst −106.3 dB). The 0 ppm rows differ
+most, because at 98.304 MHz a nominal 32, 48 or 96 kHz source has a whole-number period
+([below](#known-limitation-clock-ratio-within-01-ppm-of-an-integer-period)).
+
+Why `G_KP_LAST = 13` and not 12 (analysed at 98.304 MHz): the white-noise floor is
+about `0.35 clk * sqrt(Kp/2)`, where 0.35 clk = 2 ns jitter plus rounding (at 90.625 MHz
+about 0.34 of a longer clock, 3.8 ns instead of 3.6 ns: our estimate). That gives
 -106 dB at kp 12 and -109 dB at kp 13. On top of it, the rounding error forms beat
 patterns that the loop's 20 dB/decade roll-off only partly removes. Worst of
 ppm in {-1000, -300, +450, +1000}:
@@ -149,10 +181,11 @@ the threshold up to ~1 ppm/s at 32 kHz, ~1.4 ppm/s at 48 kHz.
 
 ### Known limitation: clock ratio within ~0.1 ppm of an integer period
 
-When the input period is within ~0.1 ppm of a whole number of clocks (48 kHz source
-vs 98.304 MHz / 2048 = 48 kHz), the rounding error of successive timestamps is not
-noise. It is a sawtooth repeating at `|Δppm| · 1e-6 · 2048 · fs` Hz, below the
-loop corner, so it passes into the read position. 48 kHz model, sideband:
+When the input period is within ~0.1 ppm of a whole number of clocks, the rounding
+error of successive timestamps is not noise. It is a sawtooth repeating at
+`|Δppm| · 1e-6 · P · fs` Hz (P the period in clocks), below the loop corner, so it
+passes into the read position. In the model at 98.304 MHz a nominal 48 kHz source has
+P = 2048 exactly. 48 kHz model at 98.304 MHz, sideband:
 
 | ppm from integer | no jitter | 0.5 ns | 2 ns |
 |---|---|---|---|
@@ -161,6 +194,16 @@ loop corner, so it passes into the read position. 48 kHz model, sideband:
 | 0.01 | -71 dB | -71 dB | -77 dB |
 | 0.1 | -91 dB | -91 dB | -98 dB |
 | 1 | -111 dB | -110 dB | -109 dB |
+
+On the Cmod A7 (90.625 MHz) the nominal rates are not whole periods: 48 kHz is
+1888.021 clocks, 32 kHz 2832.031 (both 11.0 ppm from a whole number), 44.1 kHz
+2054.989 (5.5 ppm); 88.2 and 96 kHz reach the tracker decimated, as 44.1 and 48 kHz. So
+the case arises only when the source runs about 11.0 ppm fast (32, 48, 96 kHz) or
+5.5 ppm slow (44.1, 88.2 kHz) against X501 (±30 ppm, measured +2.4 ppm), which a real
+source can do (our estimate). The model at 90.625 MHz gives the same picture
+(2026-12-22, sideband without / with 2 ns jitter): −75 / −79 dB at 0.01 ppm from the
+whole period, −89 / −96 dB at 0.1 ppm, −110 / −106 dB at 1 ppm; a nominal 48 kHz source
+(11 ppm away) −130 / −111 dB.
 
 The modulation is a sub-Hz wow (sidebands < 1 Hz from the tone, peak ±~2.5 ns).
 It is inaudible but shows in a jitter number. It only happens while the two

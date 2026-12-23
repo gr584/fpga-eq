@@ -4,8 +4,8 @@ fixed-point engine, crossfaded changes and the command layer.
 The quality figures (quantization error, error against the same cascade in double
 precision, change transients) are printed with
 `uv run pytest -s model/tests/test_eq_iir.py` and recorded in docs/eq-iir-design.md.
-The filter designs themselves are tested in model/tests/test_eq_iir_m10.py (shared
-module model/biquad.py).
+The filter designs themselves (model/biquad.py) are tested in
+model/tests/test_biquad.py.
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ import pytest
 from scipy.signal import freqz
 
 from model import eq_iir as eq
-from model import eq_iir_m10 as m10
 from model.eq_iir import Request as Rq
 
 FS = 48000
@@ -79,15 +78,12 @@ EXTREME = [eq.peak(20, 10, -12), eq.peak(20, 10, 12), eq.peak(12, 16, -10), eq.p
 def test_quantized_response(bq):
     """48-bit Q4.44 coefficients keep the response within 0.001 dB (10 Hz .. 20 kHz) of
     the unquantized design, also for the low-frequency, high-Q filters whose poles sit
-    closest to z = 1; the MAX1000's Q3.29 words are printed for comparison (up to
-    0.05 dB, and several dB in the null of a 15 Hz Q 30 notch)."""
+    closest to z = 1."""
     f = np.geomspace(10, 20000, 2000)
     ref = _db(bq, f)
     d = np.abs(_db(eq.words_biquad(eq.stage_words(bq)), f) - ref)
-    d10 = np.abs(_db(m10.words_biquad(m10.stage_words(bq)), f) - ref)
-    print(f"{bq}: max quantization error {d.max():.2e} dB (MAX1000's Q3.29: {d10.max():.2e} dB)")
+    print(f"{bq}: max quantization error {d.max():.2e} dB")
     assert d.max() < 1e-3
-    assert d.max() <= d10.max()
 
 
 # --- layout and upload ---------------------------------------------------------------------
@@ -228,23 +224,13 @@ def test_settle_samples():
 def test_headroom_inside_the_cascade():
     """+18 dB, then -18 dB at the same frequency on a full-scale tone: the node between
     them holds 8 x full scale (+24 dB headroom), so nothing clips and the tone comes out
-    at its own level (the MAX1000's +12 dB nodes clip here)."""
+    at its own level (with only +12 dB of node headroom it would clip)."""
     up, down = eq.peak(1000, 1, 18), eq.peak(1000, 1, -18)
     x = _tone(1000, 4000, -0.1)
     e = _engine(eq.ChannelEq([eq.stage_words(up), eq.stage_words(down)]))
     y = e.run(x, x)[0]
     assert e.sat[eq.NODE_W] == 0 and e.sat[eq.SAMPLE_W] == 0
     assert np.max(np.abs(y[1000:] - x[1000:])) <= 2
-    up10, down10 = m10.peak(1000, 1, 11.9), m10.peak(1000, 1, -11.9)
-    em = m10.EqIir(1)
-    for ad, w in m10.bank_writes(0, m10.ChannelEq([m10.stage_words(up10), m10.stage_words(down10),
-                                                   m10.stage_words(up10)]), m10.ChannelEq(), 2):
-        em.write(ad, w)
-    em = m10.EqIir(2)
-    for ad, w in m10.bank_writes(0, m10.ChannelEq([m10.stage_words(up10)] * 2), m10.ChannelEq(), 2):
-        em.write(ad, w)
-    em.run(x, x)
-    assert em.sat[m10.STATE_W] > 0
 
 
 def test_output_and_node_saturation():
@@ -323,8 +309,8 @@ def test_change_timing_and_status():
 
 def test_clear_restarts_and_handoff_continues():
     """Clear: from the switch on, the new bank's output equals a fresh engine's. Handoff
-    (fade 0): the same as the MAX1000's switch without clear, i.e. the new filters
-    continue from the old ones' history; a big change that way rings at full scale."""
+    (fade 0): a hard switch without clear, i.e. the new filters continue from the old
+    ones' history; a big change that way rings at full scale."""
     old = eq.ChannelEq([eq.stage_words(eq.peak(900, 0.7, 6)), eq.stage_words(eq.peak(200, 1, -6))])
     new = eq.ChannelEq([eq.stage_words(eq.notch(50, 20)), eq.stage_words(eq.peak(42, 8, -12))])
     x = _tone(61, 3000, -4) + _tone(997, 3000, -12)
@@ -410,7 +396,7 @@ def _switch_transient(warm: int, fade: int, clear: bool = True) -> float:
 
 
 def test_change_transients():
-    """A preset switch with clear: a hard switch (the MAX1000's way) starts the new
+    """A preset switch with clear: a hard switch (no warm-up, fade 0) starts the new
     filters with the transient response of a 40 Hz resonator, heard at once; a crossfade
     alone lets it in more slowly; a warm-up of the settling time (the new bank settles
     while the old one is still heard, warm_code) takes it away."""

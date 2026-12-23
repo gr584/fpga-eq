@@ -1,7 +1,7 @@
 -- Single-clock simple dual-port RAM (one write port, one registered read port).
--- Written in the Quartus "simple dual-port, single clock" template so it infers
--- block RAM (M9K). Read latency 1 clock. A read of the address being written in the
--- same clock returns the OLD contents (simulation); the datapath never relies on it.
+-- Written in the usual simple dual-port, single-clock template so it infers block RAM.
+-- Read latency 1 clock. A read of the address being written in the same clock returns
+-- the OLD contents (simulation); the datapath never relies on it.
 -- No initial contents (block RAM power-up contents are don't-care).
 library ieee;
 use ieee.std_logic_1164.all;

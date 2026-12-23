@@ -1,22 +1,24 @@
--- The board design shared by every board top (max1000/rtl/max1000_top.vhd, later the
--- Cmod A7's): everything except the clock tile and the reset. The pin names below
--- (J6-1, J6-7, USER_BTN) are the MAX1000's.
--- Usage, commands and formats: max1000/README.md, "Test generator and UART link".
+-- The board design that the board top (cmoda7/rtl/cmoda7_top.vhd) wraps: everything
+-- except the clock tile, the reset and the output serializers. The pin names below are
+-- the Cmod A7's (cmoda7/cmoda7.xdc): input 1 = Pmod JA-1 (the optical board), input 2 =
+-- DIP pin 21 (the coax board), the button = BTN0.
+-- Usage, commands and formats: docs/uart-link.md; host parser host/selftest_proto.py.
 --
---   spdif_in1 (J6-1) --2FF--+                         +--> activity bits (status)
---   spdif_in2 (J6-7) --2FF--+--> input selector ------+--> eq_rx_asrc --> spdif_out (48 kHz,
---   internal source --------+    (1 / 2 / 3, gap)            ^              both J6 rows)
+--   spdif_in1 (JA-1)   --2FF--+                       +--> activity bits (status)
+--   spdif_in2 (DIP 21) --2FF--+--> input selector ----+--> eq_rx_asrc --> spdif_out (48 kHz,
+--   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 22)
 --     (NCO + spdif_tx + testgen)                             | EQ commands A D X Y
 --                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
 --   ctl_rxd (XIAO) --> command port 2 --+--> arbiter --> command decoder        (top: both
 --                                                                               TX pins)
 --
--- Input selector: input 1 = J6-1, 2 = J6-7, 3 = the internal source (test mode). Set by
--- the 'I' command or USER_BTN (cycles 1 -> 2 -> 3 -> 1). Every switch holds the
--- receiver's line low for 2^G_GAP_LOG2 clocks (41.7 us), so spdif_rx's silence timeout
--- unlocks it: the output mutes (zeros, the S/PDIF output keeps running) and the new
--- input is acquired from scratch; no half-decoded frames of two sources reach the ASRC.
+-- Input selector: input 1 = JA-1, 2 = DIP 21, 3 = the internal source (test mode). Set by
+-- the 'I' command or the button (cycles 1 -> 2 -> 3 -> 1). Every switch holds the
+-- receiver's line low for 2^G_GAP_LOG2 clocks (45.2 us at 90.625 MHz), so spdif_rx's
+-- silence timeout unlocks it: the output mutes (zeros, the S/PDIF output keeps running)
+-- and the new input is acquired from scratch; no half-decoded frames of two sources
+-- reach the ASRC.
 -- Inputs not selected are ignored; their synchronisers run on for the activity bits.
 --
 -- Internal source: spdif_tx whose ui_tick is the carry of a 32-bit NCO (rate 128 * fs *
@@ -25,8 +27,9 @@
 -- (rtl/testgen/testgen.vhd; dual sine after reset, sine, log sweep, white / pink noise,
 -- silence; level and per-channel routing). It runs all the time, whatever input is
 -- selected. With the dual sine both the source and the output run from the same clock,
--- so the output tone is known exactly: cycles per output sample = k * ui_inc / 2^40
--- (host: f = 48000 * that, in nominal-48 kHz units).
+-- so the output tone is known exactly: cycles per output sample = k * ui_inc * out_div /
+-- 2^51 (k * ui_inc / 2^40 at out_div 2048; host: f = 48000 * that, in nominal-48 kHz
+-- units; docs/uart-link.md#test-signals).
 --
 -- Control: two command ports with equal rights, the USB UART (uart_rxd, FT2232H) and
 -- the control port for the XIAO ESP32C6 (ctl_rxd); docs/control-design.md. Each port
@@ -39,10 +42,9 @@
 -- must be concealed), ask for a status record now ('T'), set the generator (letters it
 -- handles are forwarded to it), and load the EQ: 'A' starts an upload of a whole
 -- coefficient bank ('D' words) into the bank not in use, 'X' commits it if its CRC-32
--- matches (then it goes live: on the Cmod A7 crossfaded, with the restart, warm-up and
--- fade that 'A' asked for), 'Y' sets the bypass (on after reset). The EQ is the board's
--- (G_EQ_M10): the Cmod A7's rtl/eq/eq_block.vhd (docs/eq-iir-design.md) or the
--- MAX1000's max1000/rtl/eq/eq_block_m10.vhd (docs/max1000-eq-iir.md), inside eq_rx_asrc.
+-- matches (then it goes live, crossfaded, with the restart, warm-up and fade that 'A'
+-- asked for), 'Y' sets the bypass (on after reset). The EQ is rtl/eq/eq_block.vhd
+-- (docs/eq-iir-design.md), inside eq_rx_asrc.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
 -- ports run at one baud rate): status records only, "A5 5A 54 seq 63 payload crc_hi
@@ -53,12 +55,13 @@
 -- carried the 48 kHz output as audio packets; since version 3 the audio is checked on a
 -- recording of the S/PDIF output.)
 --
--- Board sensors (G_SENSORS, the Cmod A7): 'V' asks for one sensor packet, "A5 5A 56 seq
--- 24 payload crc_hi crc_lo" with its own sequence counter, sent after any pending status
--- record. The payload is the `sens` port's LEN_SENS bytes (byte i = sens(8i+7 downto
--- 8i)), taken in one clock as the packet starts; the board top fills them (supply
--- voltages, temperature, oscillator count and PLL lock: cmoda7/rtl/cmoda7_sensors.vhd). Without G_SENSORS 'V'
--- goes to the generator like any unknown letter and is rejected.
+-- Board sensors (G_SENSORS, on in cmoda7_top): 'V' asks for one sensor packet, "A5 5A
+-- 56 seq 24 payload crc_hi crc_lo" with its own sequence counter, sent after any pending
+-- status record. The payload is the `sens` port's LEN_SENS bytes (byte i = sens(8i+7
+-- downto 8i)), taken in one clock as the packet starts; the board top fills them
+-- (supply voltages, temperature, oscillator count and PLL lock:
+-- cmoda7/rtl/cmoda7_sensors.vhd). Without G_SENSORS 'V' goes to the generator like any
+-- unknown letter and is rejected.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -68,25 +71,26 @@ use work.selftest_pkg.all;
 
 entity eq_board_core is
   generic (
-    G_CLK_HZ      : natural := 98_307_692;
+    G_CLK_HZ      : natural := 98_307_692;  -- the clock, Hz (status record bytes 38..41):
+                                            -- cmoda7_top sets 90_625_000; the default
+                                            -- goes with G_OUT_DIV's default 2048
     G_FS_CODE     : natural := 2;     -- internal source after reset: 0 off, 1..5 = 32 .. 96 kHz
     G_PPM         : integer := 150;   -- internal source clock offset (table rates)
     G_BAUD        : natural := 1_000_000;  -- both ports
-    G_INPUT       : natural := 1;     -- input after reset: 1 = J6-1, 2 = J6-7, 3 = generator
+    G_INPUT       : natural := 1;     -- input after reset: 1 = JA-1, 2 = DIP 21, 3 = generator
     G_GAP_LOG2    : natural := 12;    -- input switch: receiver line held low 2^n clocks
-    G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.67 ms)
+    G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.72 ms)
     G_STATUS_LOG2 : natural := 12;    -- status record every 2^n outputs (85 ms)
-    G_BTN_LOG2    : natural := 20;    -- button sampled every 2^n clocks (10.7 ms)
+    G_BTN_LOG2    : natural := 20;    -- button sampled every 2^n clocks (11.6 ms)
     G_HEART_BIT   : natural := 25;    -- input LEDs blink with this bit of a clock counter
     G_KP_LAST     : natural := 13;    -- asrc_track gears (hardware defaults)
     G_DWELL_OFS   : natural := 2;
     G_LOCK_KP     : natural := 6;
     G_PINK        : boolean := true;  -- false: the generator has no pink noise
-    G_EQ_M10      : boolean := false; -- true: the MAX1000's EQ (16 biquads, Q3.29, no fades)
-    G_EQ_STAGE_LOG2 : positive := 5;  -- the Cmod A7's EQ: 2^n biquads per channel
+    G_EQ_STAGE_LOG2 : positive := 5;  -- the EQ: 2^n biquads per channel
     G_SENSORS     : boolean := false; -- true: 'V' sends the sens bytes (board sensors)
-    G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 2048 at 98.3 MHz,
-                                          -- 1888 at 90.625 MHz (clock plan D)
+    G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 1888 at 90.625 MHz
+                                          -- (clock plan D, cmoda7_top); default 2048
     G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
                                       -- 4:1 serializer in the top, eq_rx_asrc)
   );
@@ -96,11 +100,12 @@ entity eq_board_core is
     ctl_rxd   : in  std_logic;        -- command port 2: from the XIAO (asynchronous)
     txd       : out std_logic;        -- status records; the top drives both TX pins from it
     btn_n     : in  std_logic;        -- user button, low = pressed (asynchronous)
-    spdif_in1 : in  std_logic;        -- J6-1, asynchronous
-    spdif_in2 : in  std_logic;        -- J6-7, asynchronous
-    spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output; the top drives both pins from it
+    spdif_in1 : in  std_logic;        -- JA-1 (optical board), asynchronous
+    spdif_in2 : in  std_logic;        -- DIP pin 21 (coax board), asynchronous
+    spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output, one bit per clock
     spdif_out4 : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits per
-                                      -- clock, bit 0 first (for a serializer)
+                                      -- clock, bit 0 first: cmoda7_top drives both output
+                                      -- pins from it through OSERDESE2s
     led       : out std_logic_vector(7 downto 0);
     sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0')
   );
@@ -121,9 +126,9 @@ architecture rtl of eq_board_core is
   signal rx_line  : std_logic := '0';
   signal in1_q    : std_logic := '0';
   signal in2_q    : std_logic := '0';
-  signal stk1     : std_logic := '0';     -- an edge on J6-1 in the current window
+  signal stk1     : std_logic := '0';     -- an edge on input 1 in the current window
   signal stk2     : std_logic := '0';
-  signal act1     : std_logic := '0';     -- an edge on J6-1 in the last window
+  signal act1     : std_logic := '0';     -- an edge on input 1 in the last window
   signal act2     : std_logic := '0';
   signal act_cnt  : unsigned(G_ACT_LOG2 - 1 downto 0) := (others => '0');
 
@@ -177,11 +182,10 @@ architecture rtl of eq_board_core is
   signal period       : unsigned(31 downto 0);
 
   -- EQ commands A D X Y (the EQ is in eq_rx_asrc)
-  -- status byte 62: the EQ's kind (0 = the MAX1000's, 1 = the Cmod A7's) and log2 of
-  -- its biquads per channel (the upload is 2^(n + 4) words, x 2 on the Cmod A7)
-  constant EQ_KIND    : natural := 1 - boolean'pos(G_EQ_M10);
-  constant EQ_SL      : natural := 4 * boolean'pos(G_EQ_M10)
-                                   + G_EQ_STAGE_LOG2 * (1 - boolean'pos(G_EQ_M10));
+  -- status byte 62: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
+  -- channel (the upload is 2^(n + 5) words)
+  constant EQ_KIND    : natural := 1;
+  constant EQ_SL      : natural := G_EQ_STAGE_LOG2;
   signal e_start, e_word, e_commit, e_byp : std_logic;   -- decoded strobes (with c_go)
   signal e_busy       : std_logic;
   signal e_ok, e_bad  : std_logic;
@@ -255,7 +259,7 @@ architecture rtl of eq_board_core is
   signal s1_kind   : unsigned(1 downto 0) := K_DATA;
   signal crc       : std_logic_vector(15 downto 0) := (others => '1');
 
-  -- byte FIFO (256 x 8, one M9K: three records) -> UART
+  -- byte FIFO (256 x 8: three records) -> UART
   constant FIFO_BYTES    : natural := 256;
   constant ST_PKT_BYTES  : natural := LEN_STATUS + 7;   -- 70
   -- `used` (wp - rp) lags the packetizer by up to 2 bytes (s1_we -> f_we -> wp), so a
@@ -306,9 +310,8 @@ begin
 
   -- Arbiter: a frame is taken only while the decoder is free (no frame being decoded,
   -- no forwarded command waiting for the generator, which can take up to ~400 clocks,
-  -- no EQ word in work: its CRC, 32 clocks, and on the MAX1000 its write, up to ~400
-  -- clocks), port 1 first. A waiting frame stays in its port: the port's next frame is
-  -- at least two byte times (20 us at 1 Mbaud) away.
+  -- no EQ word in work: its CRC, 32 clocks), port 1 first. A waiting frame stays in its
+  -- port: the port's next frame is at least two byte times (20 us at 1 Mbaud) away.
   dec_free <= not c_go and not tg_valid and not e_busy;
   p1_take  <= p1_vld and dec_free;
   p2_take  <= p2_vld and dec_free and not p1_vld;
@@ -551,7 +554,7 @@ begin
     generic map (
       G_CLK_HZ => G_CLK_HZ, G_OUT_DIV => G_OUT_DIV, G_LANES => G_LANES,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
-      G_LOCK_KP => G_LOCK_KP, G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+      G_LOCK_KP => G_LOCK_KP, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
     port map (
       clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
       eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_byp => e_byp,
@@ -625,16 +628,16 @@ begin
   --   33 commands accepted   34 commands rejected
   --   35 packets dropped for lack of FIFO room (status records; with G_SENSORS also
   --      sensor packets)   36 FIFO overflows (must stay 0)
-  --   37 format version (4)   38..41 G_CLK_HZ (nominal system clock, Hz)
-  --   42    b1..0 selected input, b4 activity on J6-1, b5 activity on J6-7
+  --   37 format version (5)   38..41 G_CLK_HZ (nominal system clock, Hz)
+  --   42    b1..0 selected input, b4 activity on input 1, b5 activity on input 2
   --   43    generator: b2..0 waveform, b4 channel A on, b5 channel B on
   --   44    generator attenuation, dB
   --   45..48 sine phase increment F   49..51 sweep step   52..53 sweep lo (Q5.11)
   --   54..55 sweep hi (Q5.11)         56 sweeps started (mod 256)
   --   57..60 EQ: CRC-32 of the active bank's upload (0: none since reset)
   --   61    EQ commits accepted (mod 256)
-  --   62    EQ: b2..0 log2 of the biquads per channel, b3 kind (0 = the MAX1000's, 1 =
-  --         the Cmod A7's), b4 a change (crossfade) is pending or running
+  --   62    EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
+  --         A7's EQ), b4 a change (crossfade) is pending or running
   p_star : process (all)
     variable a : st_arr_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -864,8 +867,9 @@ begin
       in_ready => tx_ready, txd => txd);
 
   ---------------------------------------------------------------------------
-  -- LEDs: 1 rx locked, 2 tracker locked, 3 unmuted, 4..6 rx rate code, 7/8 the selected
-  -- input (bit 0 / bit 1: input 1 = LED7, 2 = LED8, 3 = both), blinking while the
+  -- LEDs (the board top maps them; cmoda7_top: LD1 and the RGB LED): led(0) rx locked,
+  -- led(1) tracker locked, led(2) unmuted, led(5..3) rx rate code, led(7..6) the selected
+  -- input (bit 1 / bit 0: input 1 = led(6), 2 = led(7), 3 = both), blinking while the
   -- receiver is not locked
   ---------------------------------------------------------------------------
   p_led : process (clk)

@@ -1,11 +1,11 @@
-/* The FPGA board core's UART protocol, as max1000/host/selftest_proto.py (the reference)
- * and max1000/README.md "Commands" / "Record format" define it. Plain C, no ESP-IDF:
- * also built for the PC (host tests).
+/* The FPGA board core's UART protocol, as host/selftest_proto.py (the reference) and
+ * docs/uart-link.md (#commands, #record-format) define it. Plain C, no ESP-IDF: also
+ * built for the PC (host tests).
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload: status records (type 'T', len 63, format version 5) and, from the
- * Cmod A7 in answer to a 'V' command, board sensor packets (type 'V', len 24).
+ * over type..payload: status records (type 'T', len 63, format version 5) and, in answer
+ * to a 'V' command, board sensor packets (type 'V', len 24).
  */
 #pragma once
 
@@ -23,8 +23,10 @@
 #define FPGA_SENSORS_LEN    24      /* format versions 1 and 2 */
 #define FPGA_SENSORS_PACKET (5 + FPGA_SENSORS_LEN + 2)
 
-enum { FPGA_EQ_KIND_M10 = 0, FPGA_EQ_KIND_A7 = 1 };
-enum { FPGA_INPUT_ROW1 = 1, FPGA_INPUT_ROW2 = 2, FPGA_INPUT_GEN = 3 };
+/* Status byte 62 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
+enum { FPGA_EQ_KIND_A7 = 1 };
+/* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
+enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
 
 /* One status record; the fields of selftest_proto.Status. */
 typedef struct {
@@ -42,7 +44,7 @@ typedef struct {
     uint8_t cmd_ok, cmd_bad, status_drops, fifo_ovf, version;
     uint32_t clk_hz;
     uint8_t input_sel;          /* FPGA_INPUT_* */
-    bool act1, act2;            /* activity on J6 row 1 / row 2 */
+    bool act1, act2;            /* activity on input 1 (optical, JA-1) / 2 (coax, DIP 21) */
     uint8_t wave;
     bool route_a, route_b;
     uint8_t atten;
@@ -56,7 +58,7 @@ typedef struct {
     uint8_t eq_commits;
     uint8_t eq_stage_log2;      /* log2 of the biquads per channel */
     uint8_t eq_kind;            /* FPGA_EQ_KIND_* */
-    bool eq_change;             /* a crossfaded change is pending or running (Cmod A7) */
+    bool eq_change;             /* a crossfaded change is pending or running */
 } fpga_status_t;
 
 /* One board sensor packet (cmoda7/rtl/cmoda7_sensors.vhd); the fields of
@@ -110,8 +112,8 @@ uint32_t fpga_crc32(uint32_t crc, const uint8_t *data, size_t len);
 /* The 'X' value of an EQ upload: CRC-32 of the words as little-endian bytes. */
 uint32_t fpga_eq_crc(const uint32_t *words, size_t n);
 
-/* Words in one EQ upload: 2^(stage_log2 + 4) on the MAX1000, 2^(stage_log2 + 5) on the
- * Cmod A7 (two words per 48-bit coefficient). */
+/* Words in one EQ upload: 2^(stage_log2 + 5) for FPGA_EQ_KIND_A7 (two words per 48-bit
+ * coefficient); 0 for any other kind, which no upload may go to. */
 size_t fpga_eq_bank_words(uint8_t kind, uint8_t stage_log2);
 
 /* Build a command frame. */
@@ -121,8 +123,9 @@ void fpga_cmd_frame(uint8_t out[FPGA_CMD_LEN], char cmd, uint32_t value);
 bool fpga_cmd_decode(const uint8_t in[FPGA_CMD_LEN], char *cmd, uint32_t *value);
 
 /* Decode a status payload. Shorter, older payloads (62, 57, 42 bytes) decode as in
- * selftest_proto: missing bytes read as 0, and without byte 62 the EQ is the MAX1000's
- * with 16 biquads. The caller checks st->version. */
+ * selftest_proto: missing bytes read as 0; without byte 62 the EQ kind is 0 (not one this
+ * firmware knows, so no upload) with log2 biquads 4, as selftest_proto.Status.decode
+ * gives. The caller checks st->version. */
 void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t *payload, size_t len);
 
 /* Encode a status record (format 5) as a whole packet: FPGA_PACKET_MAX bytes. */

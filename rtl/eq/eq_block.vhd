@@ -1,6 +1,5 @@
--- The Cmod A7's IIR EQ as the board core uses it: the command layer eq_ctl and the
--- engine eq_iir (docs/eq-iir-design.md). Its ports are those of the MAX1000's
--- eq_block_m10 (max1000/rtl/eq/), so eq_rx_asrc takes either one.
+-- The IIR EQ as the board core uses it (inside eq_rx_asrc): the command layer eq_ctl
+-- and the engine eq_iir (docs/eq-iir-design.md).
 --
 --   commands   one-clock strobes (start 'A', word 'D', commit 'X', set_byp 'Y'), at most
 --              one at a time and none while busy; `data` holds while busy; ok or bad one

@@ -11,8 +11,8 @@ Integer conventions: Python ints (unbounded); `>>` on a negative number is an ar
 shift (floor division by a power of two), exactly like numeric_std shift_right() on
 `signed`. The asserts check the value ranges the hardware's register widths rely on.
 
-Waveforms (`W` command): 0 dual sine (997/1503 Hz at 44.1 kHz, -1 dBFS, exactly the old
-max1000 self-test source), 1 sine at increment `F`, 2 exponential sweep between `E`
+Waveforms (`W` command): 0 dual sine (997/1503 Hz at 44.1 kHz, -1 dBFS, exactly the
+first self-test source), 1 sine at increment `F`, 2 exponential sweep between `E`
 edges with step `S`, 3 white noise, 4 pink noise, 5 silence. `L` attenuates in 1 dB
 steps, `K` switches channels A/B on and off, `R` loads a rate code's defaults.
 
@@ -98,7 +98,7 @@ def lfsr_step(s: int) -> int:
 
 
 # --------------------------------------------------------------------------------------
-# Host helpers (max1000/host/selftest_proto.py uses the same formulas)
+# Host helpers (host/selftest_proto.py uses the same formulas)
 
 
 def sine_inc(f_hz: float, fs: float) -> int:

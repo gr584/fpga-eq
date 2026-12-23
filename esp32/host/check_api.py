@@ -1,5 +1,5 @@
 """Check the XIAO's HTTP API and FPGA link over the network, against the Python reference
-protocol (max1000/host/selftest_proto.py).
+protocol (host/selftest_proto.py, docs/uart-link.md).
 
     uv run python esp32/host/check_api.py --host 192.168.6.10   (or eq.local)
 
@@ -10,14 +10,14 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - PUT /api/input and /api/bypass take effect and refuse bad requests;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
-- the XIAO's uptime and temperature are there; on the Cmod A7 (or the mock as one) the
-  latest sensor packet as received parses with selftest_proto's Parser and the
-  firmware's values in units match selftest_proto.Sensors.
+- the XIAO's uptime and temperature are there; the latest sensor packet as received
+  parses with selftest_proto's Parser and the firmware's values in units match
+  selftest_proto.Sensors.
 On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ;
 the input and bypass are restored at the end, the uploaded EQ bank is not.
 
-Close the web page while this runs: on the Cmod A7 every poll of the page may send a
-'V' command, which can land between an upload's counters and fail the count check.
+Close the web page while this runs: every poll of the page may send a 'V' command,
+which can land between an upload's counters and fail the count check.
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "max1000" / "host"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "host"))
 import selftest_proto as sp  # noqa: E402
 
 failures = 0
@@ -81,7 +81,7 @@ def compare_record(api: Api) -> None:
                     "fifo_overflows": s.fifo_ovf}, d["errors"]),
         "commands": ({"accepted": s.cmd_ok, "rejected": s.cmd_bad, "frames_usb": s.frames_p1,
                       "frames_xiao": s.frames_p2}, d["commands"]),
-        "eq": ({"kind": "Cmod A7" if s.eq_kind == sp.EQ_KIND_A7 else "MAX1000",
+        "eq": ({"kind": "Cmod A7" if s.eq_kind == sp.EQ_KIND_A7 else "unknown",
                 "biquads": 1 << s.eq_stage_log2,
                 "bank_words": sp.eq_bank_words(s.eq_kind, s.eq_stage_log2),
                 "bypass": s.eq_bypass, "bank": s.eq_bank, "crc": f"{s.eq_crc:08x}",
@@ -102,14 +102,14 @@ def compare_sensors(api: Api, st: dict) -> None:
     check(t is not None and 0 < t < 90, f"XIAO temperature {t} degC (0..90)")
 
     a7 = st["fpga"]["eq"]["kind"] == "Cmod A7"
-    api.call("GET", "/api/status")          # asks for a fresh packet (Cmod A7)
+    api.call("GET", "/api/status")          # asks for a fresh packet
     _, rec = api.call("GET", "/api/debug/record")
     sens = rec.get("sensors")
     if not a7:
         check(sens is None and st.get("fpga_sensors") is None,
-              "no sensor packet (a board without sensors)")
+              "no sensor packet (EQ kind unknown: the firmware sends no 'V')")
         return
-    check(sens is not None, "GET /api/debug/record has a sensor packet (Cmod A7)")
+    check(sens is not None, "GET /api/debug/record has a sensor packet")
     if not sens:
         return
     parser = sp.Parser()
@@ -195,6 +195,9 @@ def check_upload(api: Api) -> None:
     _, st = api.call("GET", "/api/status")
     eq = st["fpga"]["eq"]
     n = eq["bank_words"]
+    check(n > 0, f"EQ kind {eq['kind']}: {n} words per bank upload")
+    if n == 0:
+        return          # not a Cmod A7: no upload goes to it
     rng = random.Random(1)
     words = [rng.getrandbits(32) for _ in range(n)]
     crc = sp.eq_crc(words)
@@ -203,7 +206,7 @@ def check_upload(api: Api) -> None:
     def counters(rec):
         return rec["commands"]["accepted"], rec["commands"]["rejected"], rec["eq"]["commits"]
 
-    # Not GET /api/status: its 'V' (Cmod A7) would follow the record it answers with.
+    # Not GET /api/status: its 'V' would follow the record it answers with.
     _, before = upload(api, [("T", 0)])
     ok0, bad0, com0 = counters(before)
     code, rec = upload(api, body + [("X", crc)])

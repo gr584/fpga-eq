@@ -1,35 +1,32 @@
-"""Board test host (MAX1000, Cmod A7-35T): status over the USB UART, audio from the test bed's Juli@; selects the input, drives the test generator, checks quality.
+"""Board test host (Cmod A7-35T): status over the USB UART, audio from the test bed's Juli@; selects the input, drives the test generator, checks quality.
 
-    uv run python max1000/host/selftest.py                     # input 3 (generator), current rate, 2 s
-    uv run python max1000/host/selftest.py --rates 44.1k,96k   # switch the internal source, test each
-    uv run python max1000/host/selftest.py --rates 48k --ppm -300 --seconds 5
-    uv run python max1000/host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
-    uv run python max1000/host/selftest.py --no-gen            # skip the generator waveform checks
-    uv run python max1000/host/selftest.py --no-eq             # skip the EQ command checks
-    uv run python max1000/host/selftest.py --no-audio          # status checks only (no test bed)
-    uv run python max1000/host/selftest.py --input 1           # external source on J6-1 (row 1)
-    uv run python max1000/host/selftest.py --input 2 --seconds 5   # external source on J6-7 (row 2)
-    uv run python max1000/host/selftest.py --monitor 10        # only print status lines
-    uv run python max1000/host/selftest.py --select 2          # select input 2 and exit
-    uv run python max1000/host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
-    uv run python max1000/host/selftest.py --board cmoda7 --sensors   # supplies, oscillator
+    uv run python host/selftest.py                     # input 3 (generator), current rate, 2 s
+    uv run python host/selftest.py --rates 44.1k,96k   # switch the internal source, test each
+    uv run python host/selftest.py --rates 48k --ppm -300 --seconds 5
+    uv run python host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
+    uv run python host/selftest.py --no-gen            # skip the generator waveform checks
+    uv run python host/selftest.py --no-eq             # skip the EQ command checks
+    uv run python host/selftest.py --no-audio          # status checks only (no test bed)
+    uv run python host/selftest.py --input 1           # external source on JA-1 (optical board)
+    uv run python host/selftest.py --input 2 --seconds 5   # external source on DIP 21 (coax board)
+    uv run python host/selftest.py --monitor 10        # only print status lines
+    uv run python host/selftest.py --select 2          # select input 2 and exit
+    uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
+    uv run python host/selftest.py --sensors           # supplies, oscillator, PLL
 
-The board must run its one bitstream: --board cmoda7 (default since 2026-12-12)
-cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh), or --board max1000
-max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, max1000/program.sh; the
-MAX1000 is a frozen reference since 2026-12-12).
-Both run the same core (rtl/system/eq_board_core.vhd). Record format and commands:
-selftest_proto.py and max1000/README.md ("Test generator and UART link").
+The board must run its one bitstream, cmoda7/build/cmoda7_top.bit (cmoda7/build.sh,
+cmoda7/program.sh); its USB UART is found by the FTDI serial number (--port overrides).
+Record format and commands: selftest_proto.py and docs/uart-link.md.
 
 Audio: since status format 3 the UART carries only status records. The 48 kHz output is
-recorded by the test bed's Juli@ from the coax output (J6 row 2 -> coax board -> panel
-RCA J304 -> Juli@ coax in), streamed here over SSH while the test runs (juli.py; it sets
-the Juli@ to `IEC958 In` and back). A capture is the stretch of that recording between
-two marks; each mark comes at least 0.3 s after the last command, which covers the
-recording's delay (about 20 ms) and the ASRC's transient. Mutes and gaps show as runs of
-exact zeros (a -1 dBFS sine never gives more than one), and every status record that
-arrives during a capture is checked for mute and lock. With --no-audio no recording is
-made and only the status checks run.
+recorded by the test bed's Juli@ from the coax output (DIP pin 22 -> coax board -> panel
+RCA J304 -> Juli@ coax in; docs/test-rig.md), streamed here over SSH while the test runs
+(juli.py; it sets the Juli@ to `IEC958 In` and back). A capture is the stretch of that
+recording between two marks; each mark comes at least 0.3 s after the last command,
+which covers the recording's delay (about 20 ms) and the ASRC's transient. Mutes and
+gaps show as runs of exact zeros (a -1 dBFS sine never gives more than one), and every
+status record that arrives during a capture is checked for mute and lock. With
+--no-audio no recording is made and only the status checks run.
 
 --input 3 (default, test mode): selects the internal generator ('I' 3) and sets it to a
 known state (dual sine 'W' 0, 0 dB 'L' 0, both channels 'K' 3). Per rate: wait for
@@ -44,8 +41,8 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     of a sine fit (model.analysis.thdn_fit_db, which also counts close-in phase noise and
     spurs; the windowed analyze_tone figure is printed too), frequency within
     --freq-tol ppm of the exact expected value (source and output share the clock:
-    cycles per output sample = k * ui_inc / 2^40), level within --level-tol dB of
-    -1 dBFS;
+    cycles per output sample = k * ui_inc * out_div / 2^51), level within --level-tol dB
+    of -1 dBFS;
   * robustness (--robust, default): --glitches single glitches on the source line are
     concealed (coding errors counted, no unlock, no muted record, no run of zeros); with
     channel-status bit 1 set (non-audio) the output mutes (every recorded sample 0)
@@ -59,17 +56,18 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     B, output gains) goes live with clear (status: CRC, bank, commit counter, bypass off),
     and each tone's level equals the quantized EQ's response times the gain word; with
     bypass the gain word alone; a small edit committed without clear; then flat again.
-    The status checks also run with --no-audio. The board's EQ comes from the status
-    record (EqBoard): the MAX1000's (256-word uploads, bank switch at once) or the Cmod
-    A7's (1024 words; commits with a 64-sample crossfade, waiting for each change to
-    end).
+    The status checks also run with --no-audio. The EQ's size comes from the status
+    record (EqBoard: 1024-word uploads for 32 biquads); the test commits with a 64-sample
+    crossfade and waits for each change to end. A record that names another EQ kind
+    fails the test (no upload).
 Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass on, so
 an EQ left loaded by an earlier run doesn't change the levels.
 
---input 1 / 2 (an external S/PDIF source on that J6 row): selects it, waits for lock,
-captures --seconds and checks the link, lock (never muted, no unlocks) and receiver errors;
-prints rate, channel status, tracker period and per-channel tone figures (information
-only). --rates, --ppm, --robust and --gen do not apply.
+--input 1 / 2 (an external S/PDIF source on the optical board, Pmod JA-1, or on the coax
+board, DIP pin 21): selects it, waits for lock, captures --seconds and checks the link,
+lock (never muted, no unlocks) and receiver errors; prints rate, channel status, tracker
+period and per-channel tone figures (information only). --rates, --ppm, --robust and
+--gen do not apply.
 
 --select N: only select input N ('I' N) and leave it selected, with no checks and no lock
 needed (for recordings and for the bring-up checklist). With --wave / --level / --route the
@@ -94,35 +92,27 @@ from scipy import signal
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parents[1]))
+sys.path.insert(0, str(HERE.parent))
 
 import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
 
-# Per board: the USB UART's FTDI serial number (port B of the FT2232H) and where its
-# bitstream comes from; the port to try when that serial is not found (None: give up).
-BOARDS = {
-    "max1000": dict(serial="AR1PA6Y0B", fallback="COM3",
-                    image="max1000/quartus/output_files/eq_max1000.sof (max1000/build.sh, "
-                          "max1000/program.sh)"),
-    "cmoda7": dict(serial="210328BF9F3DB", fallback=None,
-                   image="cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh)"),
-}
+# The Cmod A7's USB UART: the FTDI serial number of the FT2232H's port B (COM5 on the
+# development PC), and where the bitstream comes from.
+FTDI_SERIAL = "210328BF9F3DB"
+BITSTREAM = "cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh)"
 FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
 MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
 
 
-def find_port(board: str) -> str:
-    want = BOARDS[board]["serial"]
+def find_port() -> str:
     for p in serial.tools.list_ports.comports():
-        if p.serial_number and p.serial_number.upper() == want:
+        if p.serial_number and p.serial_number.upper() == FTDI_SERIAL:
             return p.device
-    if BOARDS[board]["fallback"]:
-        return BOARDS[board]["fallback"]
-    raise SystemExit(f"{board} USB UART (FTDI serial {want}) not found: is the board "
+    raise SystemExit(f"Cmod A7 USB UART (FTDI serial {FTDI_SERIAL}) not found: is the board "
                      f"connected? --port overrides")
 
 
@@ -346,7 +336,7 @@ def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
                   f"THD {r.thd_db:.1f} dB) over {n} samples")
             check(abs(ferr) <= args.freq_tol,
                   f"{ch}: tone {f:.5f} Hz in 48k units (expected {f_exp:.5f}, {ferr:+.3f} ppm; "
-                  f"{hz:.3f} Hz real with a 12.000 MHz crystal), k = {k}")
+                  f"{hz:.3f} Hz real at the nominal clock), k = {k}")
             check(abs(lvl) <= args.level_tol, f"{ch}: level {lvl:+.4f} dB re -1 dBFS, dc {dc:.1f} LSB")
         if args.save:
             out = Path(args.save)
@@ -423,26 +413,27 @@ def robustness(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
 
 class EqBoard:
     """The board's EQ, from a status record (eq_kind, eq_stage_log2): its model module,
-    size and upload length, and how this test commits on it. The MAX1000's EQ switches
-    banks at once; on the Cmod A7 the test commits with a short crossfade (CHANGE_FADE)
-    and waits for the change to end."""
+    size and upload length. The test commits with a short crossfade (CHANGE_FADE) and
+    waits for the change to end. ValueError for an EQ kind other than the Cmod A7's
+    (eq_bank_words() 0: no upload)."""
 
-    CHANGE_FADE = 6                 # Cmod A7: crossfade over 2^6 samples (1.3 ms)
+    CHANGE_FADE = 6                 # crossfade over 2^6 samples (1.3 ms)
 
     def __init__(self, st: pr.Status):
         self.kind = st.eq_kind
-        self.m = pr.eq_model(st.eq_kind)
         self.sl = st.eq_stage_log2
         self.nw = pr.eq_bank_words(st.eq_kind, st.eq_stage_log2)
-        self.a7 = st.eq_kind == pr.EQ_KIND_A7
+        if self.nw == 0:
+            raise ValueError(f"the status record names EQ kind {st.eq_kind}, not the Cmod "
+                             f"A7's ({pr.EQ_KIND_A7}): no upload (an old bitstream? load "
+                             f"{BITSTREAM})")
+        self.m = pr.eq_model(st.eq_kind)
 
     def flat(self):
         return self.m.ChannelEq(), self.m.ChannelEq()   # identity filters, unity gain
 
     def start_data(self, clear: bool) -> int:
-        if self.a7:
-            return self.m.start_data(clear=clear, fade=self.CHANGE_FADE)
-        return int(clear)
+        return self.m.start_data(clear=clear, fade=self.CHANGE_FADE)
 
 
 def eq_wait(link: Link, timeout: float = 1.0) -> pr.Status | None:
@@ -456,9 +447,9 @@ def eq_wait(link: Link, timeout: float = 1.0) -> pr.Status | None:
 
 
 def eq_upload(link: Link, eq: EqBoard, a, b, clear: bool) -> tuple[int, pr.Status | None]:
-    """Load (a, b) into the bank not in use and commit it ('A', the 'D's, 'X'): 18 ms
-    (MAX1000, 256 words) or 72 ms (Cmod A7, 1024 words) at 1 Mbaud. Returns the
-    upload's CRC and a status record requested after the change is over."""
+    """Load (a, b) into the bank not in use and commit it ('A', the 'D's, 'X'): 72 ms for
+    1024 words at 1 Mbaud. Returns the upload's CRC and a status record requested after
+    the change is over."""
     img = eq.m.bank_image(a, b, eq.sl)
     link.send_raw(pr.eq_upload(img, eq.start_data(clear), eq.nw))
     link.pump(eq.nw * 7 * 10 / pr.BAUD + 0.01)
@@ -466,11 +457,10 @@ def eq_upload(link: Link, eq: EqBoard, a, b, clear: bool) -> tuple[int, pr.Statu
 
 
 def eq_bypass(link: Link, eq: EqBoard, on: bool) -> None:
-    """'Y' (at once, also on the Cmod A7), then wait for the change to end."""
+    """'Y' (at once: crossfade code 0), then wait for the change to end."""
     link.send("Y", int(on))
     link.pump(0.005)
-    if eq.a7:
-        eq_wait(link)
+    eq_wait(link)
 
 
 def eq_reset(link: Link, eq: EqBoard) -> bool:
@@ -505,10 +495,13 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
         ok0 &= bool(cond)
 
     st0 = eq_wait(link) or link.status
-    eq = EqBoard(st0)
+    try:
+        eq = EqBoard(st0)
+    except ValueError as e:
+        chk(False, f"EQ: {e}")
+        return ok0
     m = eq.m
-    print(f"  EQ: {'the Cmod A7' if eq.a7 else 'the MAX1000'}'s, {1 << eq.sl} biquads per "
-          f"channel, {eq.nw} words per upload")
+    print(f"  EQ: the Cmod A7's, {1 << eq.sl} biquads per channel, {eq.nw} words per upload")
     f_a, f_b = (FS_OUT * st0.tone_cycles_per_output(k) for k in (st0.k_a, st0.k_b))
     eq_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0))
     eq_b = m.ChannelEq([m.stage_words(m.low_shelf(300.0, 0.7, 4.0)),
@@ -560,7 +553,7 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
         # 3) bypass: the gain words only
         eq_bypass(link, eq, True)
         levels("EQ bypass", eq_a, eq_b, True)
-        # 4) a small edit (A's peak 1 dB less deep) without clear (Cmod A7: handoff)
+        # 4) a small edit (A's peak 1 dB less deep) without clear (handoff)
         eq_bypass(link, eq, False)
         edit_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -5.0))], eq_a.gain)
         crc, st = eq_upload(link, eq, edit_a, eq_b, clear=False)
@@ -711,7 +704,7 @@ def gen_checks(link: Link, rec: juli.JuliRec, args, check) -> bool:
     st = cap.st
     n_frames = -(-((hi - lo) << 24) // step)                 # ceil
     # output samples per sweep: n_frames frames of 2^39 / ui_inc clocks, out_div clocks
-    # per output (2^28 / ui_inc per frame with the MAX1000's 2048)
+    # per output (1888 in clock plan D)
     spacing = n_frames * 2.0 ** 39 / (st.ui_inc * st.out_div)
     x = cap.a.astype(float)
     starts = juli.sweep_starts(x)
@@ -749,7 +742,8 @@ def gen_checks(link: Link, rec: juli.JuliRec, args, check) -> bool:
 
 
 def run_external(link: Link, rec: juli.JuliRec | None, n: int, args) -> bool:
-    """An external S/PDIF source on J6 row n: lock, errors, tone figures (information)."""
+    """An external S/PDIF source on input n (1 JA-1, 2 DIP 21): lock, errors, tone
+    figures (information)."""
     print(f"== input {n} ({pr.INPUT_NAME[n]})")
     link.send("I", n)
     t0 = time.monotonic()
@@ -855,8 +849,8 @@ OSC_NOMINAL_HZ = 50e6
 
 
 def sensors_check(link: Link, args) -> int:
-    """'V': read the board's sensors and check them (Cmod A7: XADC supplies and
-    temperature, the 3.3 V rail on DIP pin 15, the 50 MHz oscillator on DIP pin 18)."""
+    """'V': read the board's sensors and check them (XADC supplies and temperature, the
+    3.3 V rail on DIP pin 15, the 50 MHz oscillator on DIP pin 18)."""
     clk_hz = link.status.clk_hz
     sn = None
     end = time.monotonic() + 4.0
@@ -867,8 +861,8 @@ def sensors_check(link: Link, args) -> int:
         while time.monotonic() < t1 and len(link.parser.sensors) == n0:
             link.pump(0.02)
         if len(link.parser.sensors) == n0:
-            print("FAIL: no sensor packet ('V'): the board has no sensors (MAX1000) or the "
-                  f"bitstream is older than 2026-12-11 (load {BOARDS[args.board]['image']})")
+            print("FAIL: no sensor packet ('V'): the bitstream is older than 2026-12-11 "
+                  f"(load {BITSTREAM})")
             return 1
         sn = link.parser.sensors[-1]
         if sn.xadc_ok and sn.osc_ok:
@@ -937,15 +931,13 @@ def sensors_check(link: Link, args) -> int:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--board", choices=sorted(BOARDS), default="cmoda7",
-                    help="board under test: picks the default port and the bitstream hint")
     ap.add_argument("--port", default=None,
                     help="serial port (default: found by the board's FTDI serial number)")
     ap.add_argument("--baud", type=int, default=pr.BAUD)
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
-                     help="test this input: 1 = J6-1 (row 1), 2 = J6-7 (row 2), 3 = internal "
-                          "generator (default)")
+                     help="test this input: 1 = JA-1 (optical board), 2 = DIP 21 (coax "
+                          "board), 3 = internal generator (default)")
     sel.add_argument("--select", type=int, choices=(1, 2, 3), default=None,
                      help="only select this input and leave it selected (no checks)")
     ap.add_argument("--wave", type=int, choices=range(6), default=None,
@@ -983,7 +975,7 @@ def main() -> int:
     ap.add_argument("--monitor", type=float, default=None,
                     help="only print status for N seconds (after --select, if given)")
     ap.add_argument("--sensors", action="store_true",
-                    help="only read and check the board sensors ('V'; Cmod A7: supplies, "
+                    help="only read and check the board sensors ('V': supplies, "
                          "temperature, the 3.3 V rail on DIP pin 15, the oscillator on DIP "
                          "pin 18 and the lock of the PLL it drives)")
     ap.add_argument("--osc-tol", type=float, default=100.0,
@@ -992,7 +984,7 @@ def main() -> int:
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
 
-    port = args.port or find_port(args.board)
+    port = args.port or find_port()
     print(f"port {port} at {args.baud} baud")
     link = Link(port, args.baud, verbose=not args.quiet)
     if link.wait_status(lambda s: True, 2.0) is None:
@@ -1002,7 +994,7 @@ def main() -> int:
     print("  " + link.status.line())
     if link.status.version != pr.ST_VERSION:
         print(f"FAIL: status format version {link.status.version}, expected {pr.ST_VERSION} "
-              f"(an old bitstream? load {BOARDS[args.board]['image']})")
+              f"(an old bitstream? load {BITSTREAM})")
         return 2
     if args.select is not None:
         return select_only(link, args)
@@ -1043,7 +1035,12 @@ def main() -> int:
         if st is None or st.input_sel != pr.INPUT_GEN:
             print("FAIL: input 3 not selected (no requested status record with input 3)")
             return 1
-        if not eq_reset(link, EqBoard(eq_wait(link) or st)):
+        try:
+            eq = EqBoard(eq_wait(link) or st)
+        except ValueError as e:
+            print(f"FAIL: {e}")
+            return 1
+        if not eq_reset(link, eq):
             return 1
 
         results = {}

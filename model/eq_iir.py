@@ -2,8 +2,8 @@
 model of rtl/eq/eq_iir.vhd (engine) and rtl/eq/eq_ctl.vhd (command layer).
 
 Spec: docs/eq-iir-design.md. Where that page and this model differ, the model wins.
-Filter design (the RBJ "Audio EQ Cookbook") is in model/biquad.py, shared with the
-MAX1000's engine (model/eq_iir_m10.py); its names are re-exported here.
+Filter design (the RBJ "Audio EQ Cookbook") is in model/biquad.py; its names are
+re-exported here.
 
 Number formats (integers; "sample units" = 24-bit LSBs, full scale +/-2^23):
 
@@ -86,7 +86,7 @@ IDENTITY = (ONE, 0, 0, 0, 0)        # a stage that passes its input unchanged
 K_GAIN = 5                  # word 5 of stage 0 = the channel's output gain
 STAGE_LOG2 = 5              # default: 32 stages per channel (generic G_STAGE_LOG2)
 
-EQ_KIND = 1                 # status byte 62 b3: 0 = the MAX1000's engine, 1 = this one
+EQ_KIND = 1                 # status byte 62 b3 (always 1; 0 was the retired MAX1000's EQ)
 
 
 def _sat(x: int, w: int) -> int:

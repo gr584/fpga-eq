@@ -5,7 +5,7 @@
  *   GET  /api/status           firmware, the XIAO's uptime and temperature, Wi-Fi, link,
  *                              the FPGA's latest record and sensor packet (asks the
  *                              Cmod A7 for a fresh one with 'V' if it is older than 0.5 s)
- *   PUT  /api/input            {"input": 1|2|3}
+ *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
  *   PUT  /api/bypass           {"bypass": true|false}
  *   GET  /api/debug/record     the latest record and sensor packet as received (hex) and
  *                              decoded, and the last command frames sent (EQ_DEBUG_API)
@@ -167,7 +167,7 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddNumberToObject(cmd, "frames_xiao", st->frames_p2);
 
     cJSON *eq = cJSON_AddObjectToObject(o, "eq");
-    cJSON_AddStringToObject(eq, "kind", st->eq_kind == FPGA_EQ_KIND_A7 ? "Cmod A7" : "MAX1000");
+    cJSON_AddStringToObject(eq, "kind", st->eq_kind == FPGA_EQ_KIND_A7 ? "Cmod A7" : "unknown");
     cJSON_AddNumberToObject(eq, "biquads", 1u << st->eq_stage_log2);
     cJSON_AddNumberToObject(eq, "bank_words",
                             (double)fpga_eq_bank_words(st->eq_kind, st->eq_stage_log2));
@@ -325,7 +325,7 @@ static esp_err_t put_input(httpd_req_t *req)
     cJSON_Delete(body);
     if (!ok) {
         return send_error(req, "400 Bad Request",
-                          "\"input\" must be 1 (row 1), 2 (row 2) or 3 (test generator)");
+                          "\"input\" must be 1 (optical), 2 (coax) or 3 (test generator)");
     }
     const uint32_t value = (uint32_t)input;
     const esp_err_t res = fpga_link_exec("I", &value, 1, input_is, (void *)(uintptr_t)input,

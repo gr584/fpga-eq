@@ -1,9 +1,9 @@
-"""Protocol of the board core's UART ports (rtl/system/eq_board_core.vhd), on both boards
-(MAX1000 and Cmod A7).
+"""Protocol of the board core's UART ports (rtl/system/eq_board_core.vhd) on the Cmod A7.
+Spec: docs/uart-link.md (sections "Link", "Commands" and "Record format").
 
 Two command ports with equal rights: the USB UART (FT2232H, the PC) and the control port
-(MAX1000: MKR J2-3 / J2-4; Cmod A7: DIP 26 / 27; the XIAO ESP32C6). Both run 8N1 at one baud rate (1 Mbaud) and both
-receive the same bytes: one transmitter drives both TX pins.
+(DIP pins 4 `ctl_txd` and 5 `ctl_rxd`, to the XIAO ESP32C6). Both run 8N1 at one baud
+rate (1 Mbaud) and both receive the same bytes: one transmitter drives both TX pins.
 
 FPGA -> hosts packets:
 
@@ -16,8 +16,8 @@ CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
                Version 1 (len 42), 2 and 3 (len 57) and 4 (len 62) records are parsed
                too, so the host can report the version mismatch.
 
-    'V' (0x56) board sensors, len 24 (see Sensors), only from boards with sensors (the
-               Cmod A7) and only in answer to a 'V' command; its own sequence counter.
+    'V' (0x56) board sensors, len 24 (see Sensors), only in answer to a 'V' command;
+               its own sequence counter.
 
 Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
 version 3 has none: the audio is checked on a recording of the S/PDIF output
@@ -26,14 +26,14 @@ version 3 has none: the audio is checked on a recording of the S/PDIF output
 Hosts -> FPGA commands (either port): 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 +
 d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checksum
 errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_p2).
-    'I' d = input: 1 J6-1 (row 1), 2 J6-7 (row 2), 3 the internal generator (test mode);
-        every switch holds the receiver's line low for 41.7 us, so it re-acquires
+    'I' d = input: 1 Pmod JA-1 (the optical board), 2 DIP pin 21 (the coax board), 3 the
+        internal generator (test mode); every switch holds the receiver's line low for
+        2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires
     'R' d0 = internal source rate code (0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz);
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
     'T' send a status record now (flagged `requested`; to both ports)
-    'V' send a board sensor packet now (to both ports; Cmod A7 only: elsewhere rejected
-        as an unknown letter)
+    'V' send a board sensor packet now (to both ports)
     'C' clear the error counters
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
@@ -47,22 +47,21 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'E' d = lo | hi << 16 (edges()): sweep edges, Q5.11 log2 of the phase increment,
         28672 <= lo < hi <= 63487 (sweep_q11())
     'K' d <= 3: channels on (bit 0 A, bit 1 B; an off channel sends 0)
-  EQ (eq_upload() builds the frames). Each board has its own EQ, and the status record
-  says which (eq_kind, eq_stage_log2): the MAX1000's (kind 0, max1000/rtl/eq/,
-  docs/max1000-eq-iir.md, model.eq_iir_m10) and the Cmod A7's (kind 1, rtl/eq/,
-  docs/eq-iir-design.md, model.eq_iir); eq_model() and eq_bank_words() follow it.
+  EQ (eq_upload() builds the frames): the Cmod A7's IIR EQ (rtl/eq/,
+  docs/eq-iir-design.md, model.eq_iir). The status record names it (eq_kind 1 =
+  EQ_KIND_A7, eq_stage_log2); eq_model() and eq_bank_words() follow it, and for any
+  other kind (0 was the retired MAX1000's EQ) eq_bank_words() is 0 and no upload is made.
     'A' start an upload into the bank not in use; d0 bit 0 = restart the filters (clear)
-        when it goes live. Cmod A7: d bits 7..4 = crossfade code (2^code samples), bits
-        31..16 = warm-up (x 16 samples) (model.eq_iir.start_data); 'A' is rejected while
-        a change runs (eq_change)
+        when it goes live, d bits 7..4 = crossfade code (2^code samples), bits 31..16 =
+        warm-up (x 16 samples) (model.eq_iir.start_data); 'A' is rejected while a change
+        runs (eq_change)
     'D' d = the next coefficient word; a whole bank is eq_bank_words() words in address
-        order (bank_image() of the board's model); rejected (and the upload closed)
-        without an open upload or beyond the bank
-    'X' d = CRC-32 (zlib) of the words: the upload goes live if it is complete and the
-        CRC matches (Cmod A7: and no change runs), otherwise it is rejected and nothing
-        changes
+        order (model.eq_iir.bank_image()); rejected (and the upload closed) without an
+        open upload or beyond the bank
+    'X' d = CRC-32 (zlib) of the words: the upload goes live if it is complete, the CRC
+        matches and no change runs, otherwise it is rejected and nothing changes
     'Y' d0 bit 0 = EQ bypass (the output is the input times the gain word; on after
-        reset). Cmod A7: d bits 7..4 = crossfade code; rejected while a change runs
+        reset), d bits 7..4 = crossfade code; rejected while a change runs
 """
 
 from __future__ import annotations
@@ -83,7 +82,7 @@ LEN_SENS = 24           # sensor packet, format 1
 LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1),
           T_SENS: (LEN_SENS,)}
 ST_VERSION = 5
-EQ_KIND_M10, EQ_KIND_A7 = 0, 1          # status eq_kind: the MAX1000's EQ, the Cmod A7's
+EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
@@ -91,8 +90,8 @@ RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
 CS_FS = {32000: 0b0011, 44100: 0b0000, 48000: 0b0010, 88200: 0b1000, 96000: 0b1010}
 SINE_AMP = 7476354          # rtl/testgen/testgen_tables_pkg.vhd TG_SINE_AMP (-1 dBFS)
 PHASE_POINTS = 4096
-INPUT_J6_1, INPUT_J6_7, INPUT_GEN = 1, 2, 3
-INPUT_NAME = {1: "J6-1", 2: "J6-7", 3: "gen"}
+INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax board, generator
+INPUT_NAME = {1: "JA-1", 2: "DIP 21", 3: "gen"}
 WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE = range(6)
 WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence"}
 SW_LO_MIN, SW_HI_MAX = 28672, 63487     # sweep edges, Q5.11 (14.0 .. 31.0 - 2^-11)
@@ -140,26 +139,27 @@ def eq_crc(words) -> int:
 
 
 def eq_model(kind: int):
-    """The model module of an EQ kind (status eq_kind)."""
+    """The model module of an EQ kind (status eq_kind): model.eq_iir for EQ_KIND_A7;
+    ValueError for any other kind."""
     if kind == EQ_KIND_A7:
         from model import eq_iir  # noqa: PLC0415
         return eq_iir
-    if kind == EQ_KIND_M10:
-        from model import eq_iir_m10  # noqa: PLC0415
-        return eq_iir_m10
     raise ValueError(f"unknown EQ kind {kind}")
 
 
 def eq_bank_words(kind: int, stage_log2: int) -> int:
-    """Words in one upload: 2 x 8 per stage and channel on the Cmod A7 (two words per
-    48-bit coefficient), 8 on the MAX1000."""
-    return 1 << (stage_log2 + (5 if kind == EQ_KIND_A7 else 4))
+    """Words in one upload: 2 x 8 per stage and channel (two words per 48-bit
+    coefficient), 2^(stage_log2 + 5); 0 for any kind but EQ_KIND_A7 (no upload)."""
+    return 1 << (stage_log2 + 5) if kind == EQ_KIND_A7 else 0
 
 
 def eq_upload(words, start: int = 0, n_words: int | None = None) -> bytes:
     """The frames that load a whole EQ bank and commit it: 'A' with data `start` (bit 0
-    = clear; Cmod A7: model.eq_iir.start_data), one 'D' per word, 'X'. n_words: the
-    bank size the board expects (eq_bank_words), checked if given."""
+    = clear; model.eq_iir.start_data), one 'D' per word, 'X'. n_words: the bank size
+    the board expects (eq_bank_words), checked if given; 0 (an EQ this host does not
+    know) is refused."""
+    if n_words == 0:
+        raise ValueError("the board's EQ kind is unknown (0 words per upload): no upload")
     if n_words is not None and len(words) != n_words:
         raise ValueError(f"an upload is {n_words} words, got {len(words)}")
     return (command("A", int(start)) + b"".join(command("D", w) for w in words)
@@ -194,9 +194,9 @@ class Status:
     fifo_ovf: int
     version: int
     clk_hz: int
-    input_sel: int         # 1 = J6-1, 2 = J6-7, 3 = generator
-    act1: bool             # an edge on J6-1 in the last 0.67 ms
-    act2: bool             # an edge on J6-7
+    input_sel: int         # 1 = JA-1 (optical), 2 = DIP 21 (coax), 3 = generator
+    act1: bool             # an edge on JA-1 in the last 2^16 clocks (0.72 ms)
+    act2: bool             # an edge on DIP 21
     wave: int              # generator waveform (WAVE_*)
     route_a: bool          # generator channel A on
     route_b: bool
@@ -212,18 +212,18 @@ class Status:
     eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
     eq_commits: int        # EQ commits accepted, mod 256
     eq_stage_log2: int     # log2 of the EQ's biquads per channel (format 5; 4 before)
-    eq_kind: int           # EQ_KIND_M10 (the MAX1000's, also before format 5), EQ_KIND_A7
-    eq_change: bool        # a crossfaded change is pending or running (Cmod A7)
+    eq_kind: int           # EQ_KIND_A7 (0 before format 5, and from the retired MAX1000)
+    eq_change: bool        # a crossfaded change is pending or running
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
         """Parse a status payload. Older records are parsed with the version 5 layout
         (missing bytes read as 0): version 1 (42 bytes: bytes 0..41 as in version 5),
         version 2 (byte 0 b5..4 the stream mode, bytes 14..15 audio drops), version 3
-        (57 bytes, no EQ fields) and version 4 (62 bytes: the MAX1000's EQ, no byte 62);
-        `version` tells the caller."""
+        (57 bytes, no EQ fields) and version 4 (62 bytes, no byte 62: read as
+        stage_log2 4 and kind 0, the retired MAX1000's EQ); `version` tells the caller."""
         f, r = p[0], p[1]
-        e = p[62] if len(p) > 62 else 4            # before version 5: the MAX1000's EQ
+        e = p[62] if len(p) > 62 else 4            # before version 5: kind 0, 16 biquads
         if len(p) < LEN_STATUS:
             p = bytes(p) + bytes(LEN_STATUS - len(p))
         return cls(
@@ -276,19 +276,20 @@ class Status:
     @property
     def out_div(self) -> int:
         """System clocks per output sample: the clock is a multiple of 48 kHz by design
-        (2048 at 98.3 MHz on the MAX1000 and in the Cmod A7's 12 MHz build, 1888 at
-        90.625 MHz in clock plan D), so the nominal clock in the record gives it."""
+        (1888 at 90.625 MHz in clock plan D; 2048 at 98.3 MHz in the Cmod A7's 12 MHz
+        bring-up build), so the nominal clock in the record gives it."""
         return round(self.clk_hz / 48000)
 
     def inc_cycles_per_output(self, inc: int) -> float:
         """Exact output tone of the internal source for a phase increment inc (cycles per
         frame * 2^32): cycles per 48 kHz output sample (source and output share the
         clock: inc / 2^32 per frame, ui_inc / 2^32 / 128 frames per clock, out_div
-        clocks per output; with out_div 2048 that is inc * ui_inc / 2^60)."""
+        clocks per output: inc * ui_inc * out_div / 2^71)."""
         return inc * self.ui_inc * self.out_div / 2.0 ** 71
 
     def tone_cycles_per_output(self, k: int) -> float:
-        """The same for the dual sine's step k (inc = k << 20): k * ui_inc / 2^40."""
+        """The same for the dual sine's step k (inc = k << 20): k * ui_inc * out_div /
+        2^51."""
         return self.inc_cycles_per_output(k << 20)
 
     def line(self) -> str:
@@ -306,7 +307,7 @@ class Status:
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "
                 f"drop {self.status_drops} ovf {self.fifo_ovf} "
                 f"cmd {self.cmd_ok}/{self.cmd_bad} frames {self.frames_p1}/{self.frames_p2} "
-                f"out {self.out_count} eq {'A7' if self.eq_kind else 'M10'}/"
+                f"out {self.out_count} eq {'A7' if self.eq_kind == EQ_KIND_A7 else '?'}/"
                 f"{1 << self.eq_stage_log2} {'BYPASS' if self.eq_bypass else 'on'} "
                 f"bank {self.eq_bank} crc {self.eq_crc:08x} commits {self.eq_commits}"
                 + (" open" if self.eq_open else "") + (" CHANGE" if self.eq_change else "")

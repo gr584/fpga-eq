@@ -360,7 +360,7 @@ def compute_figures(d: AsrcDesign) -> dict:
     fig.update({f"hb_{k}": v for k, v in hb_bounds(d.hb_coef, d.hb_shl).items()})
     fig["rom_bits"] = d.half * ROM_W
     fig["rom_depth"] = rom_depth_for(d.half)
-    fig["rom_m9k"] = rom_depth_for(d.half) // 512
+    fig["rom_blocks"] = rom_depth_for(d.half) // 512     # in 512x18 units
     return fig
 
 
@@ -427,10 +427,9 @@ package asrc_coef_pkg is
 
   -- Aligned value of index i (units of 2^-23): ASRC_ROM(i) * 2**ASRC_ROM_SHL(i / 2**ASRC_SEG_BITS)
   -- ~ h(i / L) * 2^23 (h even, h(N/2) = 0). Zero padded to ASRC_ROM_DEPTH.
-  -- Block-RAM inference (Quartus, 10M08): copy ASRC_ROM into a SIGNAL array of
+  -- Block-RAM inference (asrc_coef_rom): copy ASRC_ROM into a SIGNAL array of
   -- std_logic_vector, read it with two registered ports addressed by `natural range 0 to
-  -- ASRC_ROM_DEPTH - 1` -> one true-dual-port 2560x18 ROM = 5 M9K. Initialized block RAM
-  -- needs the device option INTERNAL_FLASH_UPDATE_MODE "SINGLE IMAGE WITH ERAM".
+  -- ASRC_ROM_DEPTH - 1` -> one dual-port 2560x18 block-RAM ROM.
   constant ASRC_ROM_SHL : asrc_shl_t := (
 {_int_rows(d.rom_shl, per_row=20, width=1)}
   );
@@ -473,7 +472,7 @@ def summary(d: AsrcDesign) -> str:
     fg = d.figures
     lines = [
         f"Interpolator: N={d.n}, L={d.l}, ROM {d.half} (+pad {fg['rom_depth'] - d.half}) x {ROM_W} bit"
-        f" = {fg['rom_m9k']} x 512x18 blocks, segment shifts {list(map(int, d.rom_shl))}",
+        f" = {fg['rom_blocks']} x 512x18 blocks, segment shifts {list(map(int, d.rom_shl))}",
     ]
     for name in ("float", "rom"):
         r = fg[f"{name}_ripple_db"]

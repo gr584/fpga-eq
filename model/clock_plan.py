@@ -6,7 +6,7 @@ edges, and a clock that is not a whole multiple would put up to one clock period
 jitter on them. 48 kHz exactly needs 2048 x 48 kHz = 98.304 MHz (16 clocks per UI);
 the ratio from 50 MHz is 6144/3125 = 2^11 * 3 / 5^5, and no single clock tile can
 divide by 5^5, so every setting is a near miss. This module finds the near misses
-and checks the planned settings (docs/cmod-a7-transition.md, section "Clock").
+and checks the planned settings (docs/cmoda7-board.md, section "Clock").
 
 Limits (speed grade -1) from AMD DS181 v1.27.1: MMCM input >= 10 MHz, phase
 detector 10..450 MHz, VCO 600..1200 MHz; PLL input and phase detector >= 19 MHz,
@@ -153,10 +153,13 @@ class Plan:
         return p
 
 
-# The plan (docs/cmod-a7-transition.md, "Clock"). Step 1 is the MAX1000's clock.
-STEP1 = Plan("Step 1: bring-up, 12 MHz, current RTL",
+# The plan (docs/cmoda7-board.md, "Clock"). Step 1 was the Cmod A7's bring-up clock
+# (2026-12-06 to 2026-12-12): the board's 12 MHz through the MMCM to 98.3077 MHz for the
+# RTL before plan D (2048 clocks per output sample). Step 2 was skipped: clock plan D
+# (step 3) went in directly on 2026-12-12 and is the design's clock.
+STEP1 = Plan("Step 1: bring-up, 12 MHz, OUT_DIV 2048",
              Setting(MMCM, F(12_000), 1, F(213, 4), ((0, F(13, 2)),)), 0, 2048)
-STEP2 = Plan("Step 2: D's RTL on the 12 MHz",
+STEP2 = Plan("Step 2 (skipped): D's RTL on the 12 MHz",
              Setting(MMCM, F(12_000), 1, F(483, 8), ((0, F(2)), (1, F(8)))), 1, 1888, 0)
 STEP3 = Plan("Step 3 (D): 50 MHz oscillator",
              Setting(PLL, F(50_000), 1, F(29), ((0, F(4)), (1, F(16)))), 1, 1888, 0)

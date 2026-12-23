@@ -13,7 +13,7 @@
 --       decimation job: 65 products x 2 channels = 130 tokens; m/s come from
 --         ASRC_HB_COEF/ASRC_HB_SHL, the centre tap is m = 2^16, s = 7 (= x << 23).
 --     Multipliers: one 18x18 (coefficient interpolation) and one 24x18 (data).
---   * Memories (inferred M9K): buffer RAM 512 x 24 (address = channel & index),
+--   * Memories (inferred block RAM): buffer RAM 512 x 24 (address = channel & index),
 --     decimator delay-line RAM 256 x 24 (channel & 7-bit position), coefficient ROM
 --     2560 x 18 dual port (asrc_coef_rom).
 --   * Job sequencer: a pending decimation runs before a pending read. Jobs never
@@ -21,7 +21,8 @@
 --     rd_valid -> out_valid = 120 clocks when idle (clock of rd_valid = 0); odd decimator
 --     input -> s_valid = 148 clocks; direct input -> s_valid = 3 clocks. A read that
 --     waits for a decimation (or the reverse) adds up to ~160 clocks, so rd_valid ->
---     out_valid is always < 300 clocks, far below the 2048 clocks per output.
+--     out_valid is always < 300 clocks, far below the 1888 clocks per output (clock
+--     plan D; 2048 at the simulation default clock).
 --
 -- Behaviour
 --   * in_rate selects the mode of each in_valid: 32/44.1/48 kHz -> written to the
@@ -237,7 +238,7 @@ architecture rtl of asrc_dp_core is
   signal t2_sha   : sh_t := (others => '0');
   signal t2_shb   : sh_t := (others => '0');
   signal t2_s     : sh_t := (others => '0');
-  -- T3 (ROM words registered after the M9K slice multiplexer)
+  -- T3 (ROM words registered after the ROM's slice multiplexer)
   signal t3_qa    : signed(ASRC_ROM_W - 1 downto 0) := (others => '0');
   signal t3_qb    : signed(ASRC_ROM_W - 1 downto 0) := (others => '0');
   signal t3_sha   : sh_t := (others => '0');
@@ -269,11 +270,6 @@ architecture rtl of asrc_dp_core is
   -- T11
   signal acc_a    : acc_t := (others => '0');
   signal acc_b    : acc_t := (others => '0');
-
-  -- Keep the short pipeline shift registers in flip-flops (Quartus would otherwise
-  -- move e.g. ch_p into an altshift_taps M9K block).
-  attribute altera_attribute : string;
-  attribute altera_attribute of rtl : architecture is "-name AUTO_SHIFT_REGISTER_RECOGNITION OFF";
 
 begin
 
@@ -558,7 +554,7 @@ begin
         t2_shb <= rom_shl(to_unsigned(rom_ab, 12));
         t2_s   <= t1_s;
 
-        -- T3: register the ROM words (timing: M9K read + slice multiplexer)
+        -- T3: register the ROM words (timing: block-RAM read + slice multiplexer)
         t3_qa  <= signed(rom_qa);
         t3_qb  <= signed(rom_qb);
         t3_sha <= t2_sha;

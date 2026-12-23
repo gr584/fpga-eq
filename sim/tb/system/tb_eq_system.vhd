@@ -1,7 +1,7 @@
 -- End-to-end test of eq_rx_asrc: S/PDIF in -> rx -> ASRC -> EQ -> tx -> S/PDIF out.
 --
--- EQ (G_EQ_M10: the MAX1000's or the Cmod A7's): without G_EQ_FILE it stays as after
--- reset, in bypass, so the output equals the ASRC's. With G_EQ_FILE the testbench
+-- EQ (rtl/eq's, 32 biquads per channel): without G_EQ_FILE it stays as after reset,
+-- in bypass, so the output equals the ASRC's. With G_EQ_FILE the testbench
 -- loads it through its commands right after reset (long before the first lock; each
 -- command waits for the change flag to drop): 'A' with the file's first number, one
 -- 'D' per word (the count is the second number), 'X' with the CRC, 'Y' with the last
@@ -19,11 +19,11 @@
 -- The line goes through a channel model: duty-cycle distortion (rising edges delayed
 -- by G_DCD_PS; negative = falling edges), uniform jitter +/- G_JIT_PS per edge, and
 -- (glitch test) short inversions of the line.
--- The system runs at 98.304 MHz (2048 clocks per output, one output bit per clock), or
--- with G_PLAN_D as the Cmod A7 builds it (clock plan D: G_OUT_DIV 1888, four output
--- bits per clock, a UI of 59 bits) at 90.624 MHz = 1888 * 48 kHz, so the output rate
--- is exactly 48 kHz in both. Everything is logged; the analysis is the VUnit post_check
--- in vunit_cfg.py:
+-- The system runs at 98.304 MHz (the simulation default: 2048 clocks per output, one
+-- output bit per clock), or with G_PLAN_D as the Cmod A7 builds it (clock plan D:
+-- G_OUT_DIV 1888, four output bits per clock, a UI of 59 bits) at 90.624 MHz = 1888 *
+-- 48 kHz, so the output rate is exactly 48 kHz in both. Everything is logged; the
+-- analysis is the VUnit post_check in vunit_cfg.py:
 --   out.txt       one line per out_valid: a b mute mute_prev rx_locked track_locked phase
 --                 nonaudio (mute / mute_prev = the system's mute at this and the
 --                 previous clock)
@@ -75,8 +75,7 @@ entity tb_eq_system is
     -- asrc_track gear schedule (simulation: fast)
     G_KP_LAST   : natural := 10;
     G_DWELL_OFS : natural := 1;
-    -- EQ: which one, and an upload to load (output_path & G_EQ_FILE; "" = none)
-    G_EQ_M10    : boolean := false;
+    -- EQ: an upload to load (output_path & G_EQ_FILE; "" = none)
     G_EQ_FILE   : string := "";
     G_PLAN_D    : boolean := false    -- the Cmod A7's clock plan D (see above)
   );
@@ -262,7 +261,7 @@ begin
   ---------------------------------------------------------------------------
   dut : entity eq.eq_rx_asrc
     generic map (G_CLK_HZ => natural(CLK_HZ), G_OUT_DIV => OUT_DV, G_LANES => LANES,
-                 G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_EQ_M10 => G_EQ_M10)
+                 G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS)
     port map (
       clk => clk, rst => rst, spdif_i => line_in, spdif_o => spdif_o, spdif_o4 => spdif_o4,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
@@ -276,8 +275,8 @@ begin
   ---------------------------------------------------------------------------
   -- EQ load (right after reset, before the first lock): the upload in G_EQ_FILE
   -- (start data, word count, the words, the CRC, the bypass data), each verdict ok.
-  -- Each command waits until the EQ has no change running (the Cmod A7's rejects
-  -- start and bypass while its bank switch runs; the MAX1000's never has one).
+  -- Each command waits until the EQ has no change running (the EQ rejects start and
+  -- bypass while its bank switch runs).
   ---------------------------------------------------------------------------
   p_eq : process
     file f       : text;

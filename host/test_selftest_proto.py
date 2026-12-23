@@ -1,6 +1,6 @@
 """Tests of the host protocol of the board core's UART ports (status v5, helpers).
 
-    uv run pytest max1000/host/test_selftest_proto.py
+    uv run pytest host/test_selftest_proto.py
 
 The generator's sine table and arithmetic are tested in model/tests/test_testgen_model.py.
 """
@@ -13,10 +13,10 @@ import numpy as np
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-sys.path.insert(0, str(HERE.parents[1]))
+sys.path.insert(0, str(HERE.parent))
 
 import selftest_proto as pr  # noqa: E402
-from model import eq_iir, eq_iir_m10  # noqa: E402
+from model import eq_iir  # noqa: E402
 from model import testgen_model as tm  # noqa: E402
 from model import testgen_tables as tt  # noqa: E402
 
@@ -62,7 +62,7 @@ def test_parser_resync_and_crc():
     v3[0], v3[37] = 0b1, 3                           # rx locked; format version 3
     old3 = _packet(pr.T_STATUS, 8, bytes(v3))
     v4 = bytearray(62)
-    v4[37], v4[61] = 4, 9                            # format version 4: the MAX1000's EQ
+    v4[37], v4[61] = 4, 9                            # format version 4: no byte 62
     old4 = _packet(pr.T_STATUS, 9, bytes(v4))
     stream = b"\x00\xA5\x13" + st + bytes(bad) + aud + old + odd + old3 + old4 + st
     p = pr.Parser()
@@ -76,22 +76,23 @@ def test_parser_resync_and_crc():
     assert out[1].rx_locked and out[1].track_locked and out[1].input_sel == 0
     assert out[2].version == 3 and out[2].eq_crc == 0 and out[2].eq_commits == 0
     assert out[3].version == 4 and out[3].eq_commits == 9
-    assert (out[3].eq_kind, out[3].eq_stage_log2, out[3].eq_change) == (pr.EQ_KIND_M10, 4, False)
+    assert (out[3].eq_kind, out[3].eq_stage_log2, out[3].eq_change) == (0, 4, False)
+    assert pr.eq_bank_words(out[3].eq_kind, out[3].eq_stage_log2) == 0     # no upload
 
 
 def test_status_fields():
     p = bytearray(63)
     p[0] = 0b0001_1011            # rx locked, tracker locked, source on, requested
     p[1] = (5 << 4) | 5
-    p[2:6] = (2048 << 16).to_bytes(4, "little")
+    p[2:6] = (1888 << 16).to_bytes(4, "little")
     p[16:21] = (0b1010 << 24 | 4).to_bytes(5, "little")
     p[21:25] = (1 << 30).to_bytes(4, "little")
     p[25:27] = (43).to_bytes(2, "little")
     p[27:29] = (65).to_bytes(2, "little")
     p[14], p[15] = 17, 250         # frames from port 1 / port 2
     p[37] = 5
-    p[38:42] = (98_307_692).to_bytes(4, "little")
-    p[42] = 0b0010_0011            # input 3, activity on J6-7 only
+    p[38:42] = (90_625_000).to_bytes(4, "little")
+    p[42] = 0b0010_0011            # input 3, activity on DIP 21 only
     p[43] = 0b0001_0100            # pink, channel A only
     p[44] = 20
     p[45:49] = (0x89ABCDEF).to_bytes(4, "little")
@@ -116,7 +117,7 @@ def test_status_fields():
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert s.frames_p1 == 17 and s.frames_p2 == 250
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
-    assert s.period == 2048 << 16 and s.clk_hz == 98_307_692 and s.version == 5
+    assert s.period == 1888 << 16 and s.clk_hz == 90_625_000 and s.version == 5
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     assert s.k_a == 43 and s.k_b == 65
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
@@ -126,13 +127,15 @@ def test_status_fields():
     assert "in 3" in s.line() and "pink" in s.line() and "requested" in s.line()
     assert "crc cbf43926" in s.line() and "commits 7" in s.line()
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
-    assert s.frame_rate() == 98_307_692 / 512
-    assert s.tone_cycles_per_output(43) == s.inc_cycles_per_output(43 << 20) == 43 / 2 ** 10
-    assert s.out_div == 2048
-    # clock plan D (Cmod A7): 90.625 MHz, 1888 clocks per output sample
-    s.clk_hz = 90_625_000
+    # clock plan D: 90.625 MHz, 1888 clocks per output sample
+    assert s.frame_rate() == 90_625_000 / 512
     assert s.out_div == 1888
-    assert s.inc_cycles_per_output(43 << 20) == 43 * 2 ** 30 * 1888 / 2 ** 51
+    assert s.tone_cycles_per_output(43) == s.inc_cycles_per_output(43 << 20) \
+        == 43 * 2 ** 30 * 1888 / 2 ** 51
+    # the 12 MHz bring-up build (clock step 1): 98.3077 MHz, 2048 clocks per output sample
+    s.clk_hz = 98_307_692
+    assert s.out_div == 2048
+    assert s.tone_cycles_per_output(43) == 43 / 2 ** 10
 
 
 def test_sensors_v2():
@@ -166,8 +169,7 @@ def test_eq_upload_frames():
     assert pr.eq_crc([]) == 0
     # each word goes in as its little-endian bytes
     assert pr.eq_crc([0x34333231]) == zlib.crc32(b"1234")
-    for kind, m, sl, nw in ((pr.EQ_KIND_M10, eq_iir_m10, 4, 256),
-                            (pr.EQ_KIND_A7, eq_iir, 5, 1024)):
+    for kind, m, sl, nw in ((pr.EQ_KIND_A7, eq_iir, 5, 1024),):
         assert pr.eq_model(kind) is m and pr.eq_bank_words(kind, sl) == nw
         a = m.ChannelEq([m.stage_words(m.peak(63, 4, -5))], m.gain_word_db(-3))
         img = m.bank_image(a, m.ChannelEq(), sl)
@@ -185,6 +187,16 @@ def test_eq_upload_frames():
             pass
         else:
             raise AssertionError("a short upload must be refused")
+    # any other kind (0: before format 5, or the retired MAX1000's EQ): no upload
+    assert pr.eq_bank_words(0, 4) == pr.eq_bank_words(0, 5) == 0
+    assert not hasattr(pr, "EQ_KIND_M10")
+    for bad in (lambda: pr.eq_model(0), lambda: pr.eq_upload([], 0, 0)):
+        try:
+            bad()
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("kind 0 must be refused")
     d = eq_iir.start_data(clear=True, fade=8, warm=3)
     assert pr.eq_upload([0], d)[:7] == pr.command("A", 1 | 8 << 4 | 3 << 16)
 

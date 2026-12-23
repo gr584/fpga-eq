@@ -1,7 +1,7 @@
 -- Helpers for the board design (eq_board_core): elaboration-time NCO increments,
 -- the internal source's per-rate tables, CRC-16, the packet and command constants.
--- The packet format is documented in max1000/README.md ("Test generator and UART link")
--- and parsed by max1000/host/selftest_proto.py. (The dual-sine phase steps are in the
+-- The packet format is documented in docs/uart-link.md ("Commands", "Record format")
+-- and parsed by host/selftest_proto.py. (The dual-sine phase steps are in the
 -- generator's tables now: rtl/testgen/testgen_tables_pkg.vhd.)
 library ieee;
 use ieee.std_logic_1164.all;
@@ -38,9 +38,9 @@ package selftest_pkg is
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
   constant LEN_STATUS : natural := 63;                         -- record = 5 + 63 + 2 = 70 bytes
   constant ST_VERSION : natural := 5;
-  -- Board sensors (eq_board_core G_SENSORS, the Cmod A7): the answer to 'V', its own
-  -- packet type and sequence counter; the payload comes from the board top as is
-  -- (cmoda7/rtl/cmoda7_sensors.vhd; layout in max1000/host/selftest_proto.py, Sensors)
+  -- Board sensors (eq_board_core G_SENSORS, on in cmoda7_top): the answer to 'V', its
+  -- own packet type and sequence counter; the payload comes from the board top as is
+  -- (cmoda7/rtl/cmoda7_sensors.vhd; layout in host/selftest_proto.py, Sensors)
   constant PK_SENS   : std_logic_vector(7 downto 0) := x"56";  -- 'V'
   constant LEN_SENS  : natural := 24;                          -- packet = 5 + 24 + 2 = 31 bytes
 
@@ -52,15 +52,15 @@ package selftest_pkg is
   constant CMD_CLEAR : std_logic_vector(7 downto 0) := x"43";  -- 'C' clear the error counters
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line
-  constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 J6-1, 2 J6-7, 3 generator
+  constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 JA-1, 2 DIP 21, 3 generator
   constant CMD_SENS  : std_logic_vector(7 downto 0) := x"56";  -- 'V' send a sensor packet (G_SENSORS only)
-  -- EQ (rtl/eq/eq_ctl.vhd on the Cmod A7, max1000/rtl/eq/eq_ctl_m10.vhd on the MAX1000):
-  -- an upload is A, then one D per word of the whole bank in address order (1024 words
-  -- on the Cmod A7, 256 on the MAX1000), then X with the CRC-32 of the words
-  constant CMD_EQ_START  : std_logic_vector(7 downto 0) := x"41";  -- 'A' d0 bit 0 = clear; A7: d7..4 fade, d31..16 warm-up
+  -- EQ (rtl/eq/eq_ctl.vhd): an upload is A, then one D per word of the whole bank in
+  -- address order (2^(G_EQ_STAGE_LOG2 + 5) words: 1024 with 32 biquads per channel),
+  -- then X with the CRC-32 of the words
+  constant CMD_EQ_START  : std_logic_vector(7 downto 0) := x"41";  -- 'A' d0 bit 0 = clear, d7..4 fade, d31..16 warm-up
   constant CMD_EQ_WORD   : std_logic_vector(7 downto 0) := x"44";  -- 'D' d = one coefficient word
   constant CMD_EQ_COMMIT : std_logic_vector(7 downto 0) := x"58";  -- 'X' d = CRC-32 of the upload
-  constant CMD_EQ_BYPASS : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d0 bit 0 = bypass (on after reset); A7: d7..4 fade
+  constant CMD_EQ_BYPASS : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d0 bit 0 = bypass (on after reset), d7..4 fade
   -- Any other letter goes to the test-signal generator (testgen_pkg: W F L S E K).
 
 end package;

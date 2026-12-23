@@ -12,7 +12,8 @@ def test_plans_within_limits(plan):
     assert plan.problems() == []
 
 
-def test_step1_is_the_max1000_clock():
+def test_step1_is_the_bring_up_clock():
+    """The Cmod A7's bring-up: 12 MHz x 213/26 = 98.3077 MHz, 2048 clocks per output."""
     assert cp.STEP1.core == F(12_000) * 213 / 26
     assert cp.STEP1.fs_ppm == pytest.approx(37.56, abs=0.01)
 

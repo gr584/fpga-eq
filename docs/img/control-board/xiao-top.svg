@@ -9,7 +9,7 @@
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">XIAO ESP32C6 (U401): what goes where</text>
 <text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Top view (component side), USB-C up. The UART to the FPGA is on D9 and D10 (since 2026-12-14), not on the pads Seeed labels TX / RX.</text>
 <text x="24" y="84" font-size="12.5" text-anchor="start" fill="#9a6700">Pad order from Seeed's pinout drawing; other parts placed roughly from the same drawing: check against your board.</text>
-<rect x="664.0" y="290.0" width="426.0" height="69.60000000000002" rx="8" fill="#fff8c5" stroke="#9a6700" stroke-width="1.2" stroke-dasharray="5 3"/>
+<rect x="664.0" y="290.0" width="426.0" height="69.60000000000002" rx="8" fill="#ddf4ff" stroke="#0969da" stroke-width="1.2" stroke-dasharray="5 3"/>
 <rect x="440" y="160" width="249" height="294" rx="22" fill="#eef1f4" stroke="#8c959f" stroke-width="1.5"/>
 <rect x="510.0" y="133.4" width="112" height="104" rx="6" fill="#d8dee4" stroke="#57606a" stroke-width="1.4"/>
 <text x="564.6" y="185.2" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600">USB-C</text>
@@ -81,15 +81,15 @@
 <text x="744.0" y="275.9" font-size="12" text-anchor="start" fill="#57606a">3V3_OUT</text>
 <text x="844.0" y="275.9" font-size="12.5" text-anchor="start" fill="#cf222e">regulator output: leave unwired</text>
 <polyline points="688.0,307.0 700.0,307.0" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="678.0" cy="307.0" r="10" fill="#fff8c5" stroke="#9a6700" stroke-width="2"/>
-<text x="706.0" y="311.5" font-size="13" text-anchor="start" fill="#9a6700" font-weight="600">D10</text>
+<circle cx="678.0" cy="307.0" r="10" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+<text x="706.0" y="311.5" font-size="13" text-anchor="start" fill="#0969da" font-weight="600">D10</text>
 <text x="744.0" y="311.5" font-size="12" text-anchor="start" fill="#57606a">GPIO18 (MOSI)</text>
-<text x="844.0" y="311.5" font-size="12.5" text-anchor="start" fill="#9a6700">UART1 RX ← R402 ← DIP 4 ctl_txd</text>
+<text x="844.0" y="311.5" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">UART1 RX ← R402 ← DIP 4 ctl_txd</text>
 <polyline points="688.0,342.6 700.0,342.6" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="678.0" cy="342.6" r="10" fill="#fff8c5" stroke="#9a6700" stroke-width="2"/>
-<text x="706.0" y="347.1" font-size="13" text-anchor="start" fill="#9a6700" font-weight="600">D9</text>
+<circle cx="678.0" cy="342.6" r="10" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+<text x="706.0" y="347.1" font-size="13" text-anchor="start" fill="#0969da" font-weight="600">D9</text>
 <text x="744.0" y="347.1" font-size="12" text-anchor="start" fill="#57606a">GPIO20 (MISO)</text>
-<text x="844.0" y="347.1" font-size="12.5" text-anchor="start" fill="#9a6700">UART1 TX → R401 → DIP 5 ctl_rxd</text>
+<text x="844.0" y="347.1" font-size="12.5" text-anchor="start" fill="#0969da" font-weight="600">UART1 TX → R401 → DIP 5 ctl_rxd</text>
 <polyline points="688.0,378.1 700.0,378.1" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="678.0" cy="378.1" r="10" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
 <text x="706.0" y="382.6" font-size="13" text-anchor="start" fill="#57606a" font-weight="600">D8</text>
@@ -100,16 +100,16 @@
 <text x="706.0" y="418.2" font-size="13" text-anchor="start" fill="#8250df" font-weight="600">D7</text>
 <text x="744.0" y="418.2" font-size="12" text-anchor="start" fill="#57606a">GPIO17 (RX)</text>
 <text x="844.0" y="418.2" font-size="12.5" text-anchor="start" fill="#8250df">UART0 RX: not used</text>
-<circle cx="39" cy="534.0" r="8" fill="#fff8c5" stroke="#9a6700" stroke-width="2"/>
-<text x="54" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">UART to the FPGA</text>
-<circle cx="207.4" cy="534.0" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2"/>
-<text x="222.4" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
-<circle cx="279.6" cy="534.0" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2"/>
-<text x="294.6" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">power: 5V from the Cmod's VU, 3V3 unwired</text>
-<circle cx="633.0" cy="534.0" r="8" fill="#fbefff" stroke="#8250df" stroke-width="2"/>
-<text x="648.0" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">UART0: not used</text>
-<circle cx="794.0" cy="534.0" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
-<text x="809.0" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">free</text>
+<circle cx="39" cy="534.0" r="8" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
+<text x="54" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">UART to the FPGA (wired 2026-12-14)</text>
+<circle cx="348.0" cy="534.0" r="8" fill="#eaeef2" stroke="#57606a" stroke-width="2"/>
+<text x="363.0" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">GND</text>
+<circle cx="420.2" cy="534.0" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="2"/>
+<text x="435.2" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">power: 5V from the Cmod's VU, 3V3 unwired</text>
+<circle cx="773.6" cy="534.0" r="8" fill="#fbefff" stroke="#8250df" stroke-width="2"/>
+<text x="788.6" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">UART0: not used</text>
+<circle cx="934.6" cy="534.0" r="8" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
+<text x="949.6" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">free</text>
 <text x="30" y="570.0" font-size="12.5" text-anchor="start" fill="#57606a">D6 / D7 (Seeed's TX / RX) are the ESP32-C6's UART0, which prints the boot log after every reset; the firmware routes UART1 to D9 / D10 instead (D4 /</text>
 <text x="30" y="589.0" font-size="12.5" text-anchor="start" fill="#57606a">D5 until 2026-12-14). R401 and R402 (1 kΩ) sit at the XIAO, so the host gets only wires: on the Cmod A7, DIP pins 4 (ctl_txd) and 5 (ctl_rxd), with 5V</text>
 <text x="30" y="608.0" font-size="12.5" text-anchor="start" fill="#57606a">from VU (pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while VU feeds it.</text>

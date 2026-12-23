@@ -1,22 +1,33 @@
 # S/PDIF receiver and resampler — design spec
 
-Status: first implementation, 2026-11-29. This is "option 4" from Part 5 of
+Status: first implementation, 2026-11-29; in the Cmod A7 build and verified on the board
+(2026-12-11 status checks, 2026-12-12 with audio: [cmoda7/README.md](../cmoda7/README.md#on-the-board)).
+This is "option 4" from Part 5 of
 [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md): decode S/PDIF in
-FPGA logic and resample to a fixed local clock (ASRC).
+FPGA logic and resample to a fixed local clock (ASRC). Implementation notes:
+[asrc-tracker.md](asrc-tracker.md) (tracker), [asrc-numerics.md](asrc-numerics.md)
+(interpolator and decimator); the EQ between the ASRC and the transmitter:
+[eq-iir-design.md](eq-iir-design.md).
 
 ## Signal chain
 
 ```
-spdif_in pin ─► spdif_rx ─► asrc_datapath ─────────────────► 48 kHz stereo ─► (EQ later) ─► spdif_tx ─► spdif_out pin
+spdif_in pin ─► spdif_rx ─► asrc_datapath ─────────────────► 48 kHz stereo ─► IIR EQ ─► spdif_tx ─► spdif_out pin
                   │  frame_time,   │ s_valid/s_time/s_idx ▲ rd_idx/rd_frac
                   │  rate, locked  └──────► asrc_track ───┘
                   └──────────────────────────────▲
                          timebase (free-running 32-bit clock counter) feeds rx and track
 ```
 
-Everything runs in **one clock domain**, `clk` ≈ 98.304 MHz (MAX1000: 12 MHz × 213 / 26
-= 98.3077 MHz). The only asynchronous signal is the S/PDIF input pin. The output rate is
-`clk / 2048` = 48 kHz; the same divider times `spdif_tx` (one UI every 16 clocks).
+Everything runs in **one clock domain**, `clk`. On the Cmod A7 that is **90.625 MHz**
+(clock plan D: the 50 MHz oscillator X501 × 29 / 16 through the PLL,
+[cmoda7-board.md](cmoda7-board.md#clock)); the generics' defaults and most simulations
+use 98.304 MHz (`CLK_HZ_NOMINAL` = 2048 × 48 kHz), the `_planD` simulations 90.624 MHz
+(1888 × 48 kHz). The only asynchronous signal is the S/PDIF input pin. The output rate
+is `clk / G_OUT_DIV` = 48 kHz: 1888 on the Cmod A7 (48.0005 kHz, +11 ppm plus X501's own
+error), 2048 at 98.304 MHz. The same divider times `spdif_tx`: one UI every 16 clocks at
+98.304 MHz; on the Cmod A7 the core gives 4 output bits per clock to an OSERDESE2 at
+362.5 MHz, and a UI is 59 of those bits (`G_LANES` 4, see `eq_rx_asrc`'s header).
 
 Supported inputs: 32, 44.1, 48 kHz directly; 88.2 and 96 kHz through a 2:1 half-band
 decimator first. 176.4/192 kHz are not supported (the PLR135 optical receiver tops out
@@ -27,8 +38,9 @@ Shared types and constants are in [rtl/common/eq_pkg.vhd](../rtl/common/eq_pkg.v
 ## S/PDIF framing (IEC 60958) — reminders
 
 - One frame = two subframes (A = left, B = right). One subframe = 32 time slots
-  = 64 UI. `UI = 1 / (128 · fs)`: 81.4 ns at 96 kHz = 8.0 clocks; 177 ns at 44.1 kHz
-  = 17.4 clocks; 244 ns at 32 kHz = 24.0 clocks.
+  = 64 UI. `UI = 1 / (128 · fs)`: 81.4 ns at 96 kHz = 7.4 clocks at 90.625 MHz
+  (8.0 at 98.304 MHz); 177 ns at 44.1 kHz = 16.1 clocks (17.4); 244 ns at 32 kHz
+  = 22.1 clocks (24.0).
 - Biphase-mark: a transition at every bit-cell boundary (2 UI); a `1` adds a
   mid-cell transition. Edge intervals in valid data are 1 UI or 2 UI.
 - Preambles (slots 0–3, 8 UI) break the rule with a 3 UI interval. Edge-interval
@@ -180,8 +192,8 @@ end entity;
   The exact fixed-point algorithm (table layout, indexing, rounding, saturation) is
   defined by the Python model in `model/asrc_model.py`; the VHDL must match it
   **bit for bit**. Coefficients are generated into `rtl/asrc/asrc_coef_pkg.vhd`.
-- Sequential MAC: there are 2048 clocks per output sample, so one or two hardware
-  multipliers suffice.
+- Sequential MAC: there are 1888 clocks per output sample on the Cmod A7 (2048 at
+  98.304 MHz), so one or two hardware multipliers suffice.
 
 ### System glue (`rtl/system/`)
 
@@ -189,12 +201,17 @@ end entity;
 `OUT_DIV` clocks) and the free-running `timebase`, and drives mute: output is zero
 unless rx is locked, its rate is known, and the tracker is locked.
 
-## Resource budget (MAX1000 = 10M08: 378 Kb block RAM in 42 M9K, 24 18×18 multipliers)
+## Resources (Cmod A7-35T: 50 block RAM tiles of 36 Kb, 90 DSP48E1, 20,800 LUTs)
 
-Receiver + resampler together: **≤ 12 M9K blocks** and **≤ 4 18×18 multipliers**.
-Logic must close timing at ~98.3 MHz. The room-correction FIR was meant to use the
-rest, but the MAX1000's logic is full (2026-12-06); the FIR moves to the Cmod A7-35T
-([cmod-a7-transition.md](cmod-a7-transition.md)).
+The receiver and resampler are small next to the FPGA. `asrc_datapath` alone (Vivado
+2026.2, `tools/vivado_check.sh -c 90.625`, out of context, post-synthesis estimate,
+2026-12-22): 864 LUTs, 788 registers, 3 block RAM tiles, 2 DSP48E1, setup slack
++4.149 ns at 90.625 MHz; `asrc_track`: 655 LUTs, 804 registers, no block RAM or DSP
+([asrc-tracker.md](asrc-tracker.md#latency-hardware)). The whole board build (receiver,
+ASRC, EQ, test generator, UART, sensors) takes 4,681 LUTs, 9.5 block RAM tiles and
+16 DSP48E1 and meets timing at 90.625 MHz with +2.791 ns of setup slack
+([cmoda7/README.md](../cmoda7/README.md#results), 2026-12-12). The rest is for the
+room-correction FIR ([fir-plan.md](fir-plan.md)).
 
 ## Quality targets (checked in simulation)
 
@@ -204,8 +221,14 @@ rest, but the MAX1000's logic is full (2026-12-06); the FIR moves to the Cmod A7
   THD+N ≤ −90 dB for a −1 dBFS 1 kHz tone at every supported input rate; output
   frequency correct; no clicks after lock.
 
-## Testing without the sound card
+## Testing
 
-All verification is in simulation for now (GHDL and NVC through VUnit; Python models
-and analysis with numpy/scipy). The planned hardware loop (Juli@ or another PC's
-S/PDIF, reached over SSH) comes later.
+In simulation: VUnit testbenches on NVC (`sim/run.py`), bit-exact against the Python
+models in `model/` (analysis with numpy/scipy). Most run at 98.304 MHz; the `_planD`
+configurations of `tb_eq_system` run the chain at the Cmod A7's clock plan (90.624 MHz,
+1888 clocks per output, the 4-lane output): the receiver at 96 kHz (7.4 clocks per UI)
+with 25 ns of duty-cycle distortion and 7.5 ns of jitter, the tracker at 32 kHz
+(2832 clocks per input sample), a rate change, a glitch and the EQ
+([sim/tb/system/vunit_cfg.py](../sim/tb/system/vunit_cfg.py)). On hardware: `host/selftest.py` drives
+the Cmod A7 over its USB UART and records its output on the test bed's Juli@ over SSH
+([uart-link.md](uart-link.md#self-test), [test-rig.md](test-rig.md)).

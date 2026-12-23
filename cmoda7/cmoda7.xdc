@@ -1,6 +1,6 @@
 # Cmod A7-35T constraints for cmoda7_top (clock plan D: a PLL on the 50 MHz oscillator X501).
 # Pins from Digilent's Cmod-A7-Master.xdc (rev. B), checked against the reference
-# manual and schematics rev. B.1 / C.0 (docs/cmod-a7-transition.md, sections 2 and 5).
+# manual and schematics rev. B.1 / C.0 (docs/cmoda7-board.md, sections 2 and 5).
 # All banks are 3.3 V (HR).
 
 ## 12 MHz from the FT2232HQ on L17 (MRCC, bank 14). Since clock plan D only counted
@@ -21,9 +21,9 @@ set_property -dict {PACKAGE_PIN K3 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_p
 set_property -dict {PACKAGE_PIN C15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ctl_rxd]
 
 ## S/PDIF ports. Inputs pulled up (a missing board idles high); outputs slow-slew as
-## the starting point for the crosstalk check (docs/cmod-a7-transition.md, "Daughter
-## boards"). Port 1: the optical board on Pmod JA's upper row (200 ohm series resistors
-## on the board). Port 2: the coax board on DIP pins 21 (pio21, N1) and 22 (pio22, N2),
+## the starting point for the crosstalk check (docs/cmoda7-wiring.md, section 5).
+## Port 1: the optical board on Pmod JA's upper row (200 ohm series resistors on the
+## board). Port 2: the coax board on DIP pins 21 (pio21, N1) and 22 (pio22, N2),
 ## which have no series resistors, so the coax board's output network works as built
 ## (2026-12-12). JA's lower row (H17, H19, J19, K18) is unused.
 set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in1]

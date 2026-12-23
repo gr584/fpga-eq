@@ -1,0 +1,385 @@
+# Test generator and UART link
+
+How the board design talks to its hosts, and the test signals it can make itself: the
+internal S/PDIF source with its test-signal generator, the two UART command ports, the
+commands, the status records and the board sensor packets, and the self-test host that
+uses them. The design is the board core
+[`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd), which the Cmod A7's
+top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LEDs and
+button, results on the board). The byte layouts below were checked against the RTL
+(`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
+[`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-22; where they
+disagree with this page, the RTL wins.
+
+Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
+[cmoda7-board.md](cmoda7-board.md#clock)).
+
+## Contents
+
+- [Self-test](#self-test)
+- [Design](#design)
+- [Test signals](#test-signals)
+- [Link](#link)
+- [Commands](#commands)
+- [Record format](#record-format)
+- [Simulation](#simulation)
+
+## Self-test
+
+Select **input 3** and the internal S/PDIF source feeds `eq_rx_asrc` on-chip; no
+external source is needed. The PC talks to the FPGA over the Cmod A7's USB UART (port B
+of its FT2232HQ, FTDI serial number `210328BF9F3DB`, COM5 on the development PC):
+commands one way, status records the other. The UART carries no audio (since status
+format 3, 2026-12-04): [`host/selftest.py`](../host/selftest.py) records the 48 kHz
+output on the test bed's Juli@ (output 2 on DIP pin 22 → coax board → panel RCA J304 →
+Juli@ coax in), streamed live over SSH by [`host/juli.py`](../host/juli.py), which also
+switches the Juli@ to `IEC958 In` and back ([test-rig.md](test-rig.md#juli-clock-mode)).
+On the recording and the status records it checks lock, rate, channel status, THD+N,
+frequency and level, injects glitches (each must be concealed: no unlock, no mute),
+switches the source to non-audio channel status (the output must mute, and unmute when
+it is cleared) and checks the generator's waveforms and the EQ commands. With input 1 or
+2 it checks an external source on that input instead (input 1: JA-1, the optical board;
+input 2: DIP pin 21, the coax board). The host sends `I` 3 itself. `--no-audio` runs
+only the status checks (no test bed needed; the only choice while the coax board is
+disconnected, as it has been since 2026-12-14).
+
+```sh
+cmoda7/build.sh && cmoda7/program.sh                          # the one bitstream (SRAM)
+uv run python host/selftest.py --rates 44.1k,96k              # input 3; exit 0 = all checks pass
+uv run python host/selftest.py --rates 32k,48k,88.2k,off,44.1k --seconds 2
+uv run python host/selftest.py --rates 48k --ppm -1000        # any source offset
+uv run python host/selftest.py --no-gen --no-robust --no-eq   # dual sine checks only
+uv run python host/selftest.py --no-audio                     # status checks only, no Juli@
+uv run python host/selftest.py --input 1                      # external source on input 1 (JA-1)
+uv run python host/selftest.py --input 2 --seconds 5          # external source on input 2 (DIP 21)
+uv run python host/selftest.py --sensors                      # only the board sensors ('V')
+uv run python host/selftest.py --monitor 10                   # status lines only
+uv run python host/selftest.py --select 2                     # only select input 2, no checks
+uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # generator sweep, watch
+```
+
+The host finds the Cmod's USB UART by its FTDI serial number; `--port COMx` overrides
+it. `--juli-host` and `--juli-user` override the test bed's address and login
+([test-rig.md](test-rig.md)).
+
+`--select N` only sends `I` N, asks for a status record (`T`) and checks that it shows
+input N, and leaves the input selected: no lock needed, no checks, no recording. It is
+the "select input N" action of the
+[bring-up checklist](cmoda7-wiring.md#7-bring-up-and-test-checklist) and of recordings. With `--wave`,
+`--level` and `--route` it also sets the generator, with `--rates` (one rate) and
+`--ppm` the internal source; then it exits, or prints status lines for `--monitor`
+seconds first. The board's button does the same without the host
+([cmoda7/README.md](../cmoda7/README.md#leds-and-button)).
+
+With `--input 3` (default) the host first sends `I` 3, `W` 0, `L` 0, `K` 3 (known
+generator state) and loads a flat EQ (identity filters, unity gain) with bypass on, then
+per rate: lock, capture (the recording between two marks, each at least 0.3 s after the
+last command, plus every status record that arrived meanwhile and one requested right
+after), the dual-sine checks, `--robust` (glitches, non-audio), `--eq` and `--gen`
+(below); afterwards it restores the dual sine and the `F`, `S`, `E` values it read
+before (not `R`, which would also undo a `--ppm` NCO setting). With `--input 1`/`2` it
+sends `I` n, waits for lock, captures `--seconds` and checks the link, lock (never
+muted, no unlocks) and receiver errors, and prints the rate, channel status, tracker
+period and per-channel tone figures (information only); `--rates`, `--ppm`, `--robust`,
+`--gen` and `--eq` do not apply there.
+
+EQ checks (`--eq`, `eq_checks()`): the host takes the EQ's kind and size from status
+byte 62 and refuses an EQ it does not know. An incomplete upload (`A`, 3 `D`, `X`) is
+rejected and changes nothing; `Y` 0 and an EQ designed at the two dual-sine tones (A:
+peak −6 dB, Q 2 at its tone, gain −2 dB; B: low shelf +4 dB at 300 Hz and peak +3 dB,
+Q 1 at its tone, gain −4 dB) committed with clear and a crossfade over 2^6 samples: once
+the change is over (byte 62 b4 clear), the requested record shows its CRC, the other
+bank, one more commit, bypass off; each tone's level = the quantized EQ's response at
+its exact frequency times the gain word, within `--level-tol`, with frequency and THD+N
+as for the dual sine; `Y` 1: the gain word alone; a small edit (A's peak −5 dB)
+committed without clear (a handoff from the active bank's history); then the flat EQ
+with bypass on again. With `--no-audio` the status checks run alone.
+
+Generator checks (`--gen`; limits are our estimates, to be adjusted with a reason if
+hardware disagrees): sine `W` 1 at 1 kHz with `L` 20 (level −21.00 ± 0.1 dB re full
+scale, exact frequency ± 2 ppm, THD+N ≤ −80 dB); routing `K` 1 / `K` 2 (the off channel
+exactly 0, the other unchanged); silence `W` 5 (all samples 0, not muted); white noise
+`W` 3 (RMS −16 … −10 dBFS, octave densities 125 Hz–8 kHz flat within ± 1 dB,
+|corr(A, B)| < 0.05); pink noise `W` 4 (octave-band powers 63 Hz–8 kHz within ± 1 dB);
+a 1 s log sweep (restarts found in the recording, `juli.sweep_starts()`, 1 s ± 32
+samples apart; the status sweep counter advancing once per sweep; instantaneous
+frequency at 25/50/75 % within ± 5 %). "Never muted" means: no status record during the
+capture showed a mute or an unlock, and (for tones and noise) the recording has no run
+of more than 2 samples where A and B are both exactly 0 (a mute is at least one ASRC
+block of zeros).
+
+`--sensors` only reads and checks the board sensor packet (`V`, [below](#record-format)):
+supplies, temperature, the 3.3 V rail on DIP pin 15, X501's frequency and the lock of
+the PLL it drives.
+
+Results on the board, with dates: [cmoda7/README.md](../cmoda7/README.md#on-the-board).
+
+## Design
+
+[`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (clock, reset,
+output serializers and the board sensors from
+[`cmoda7_top`](../cmoda7/rtl/cmoda7_top.vhd)):
+
+    spdif_in1 (JA-1)   --2FF--+                         +--> activity bits (status)
+    spdif_in2 (DIP 21) --2FF--+--> input selector ------+--> eq_rx_asrc --> spdif_out1 (JA-3)
+    internal source ----------+    (1 / 2 / 3, gap)          (EQ inside)   spdif_out2 (DIP 22)
+      (NCO + spdif_tx + testgen)                                 ^          48 kHz, both
+                                                                 | EQ commands A D X Y
+    uart_rxd (USB)     --> command port 1 --+                    |     status records --> uart_txd
+    ctl_rxd (XIAO)     --> command port 2 --+--> arbiter --> decoder   (one transmitter) +-> ctl_txd
+                                                                       sensor packets (V)
+
+- **Internal source:** `spdif_tx` with its `ui_tick` from a 32-bit NCO, so the source
+  runs at 128 × fs × (1 + ppm) from the system clock (single UIs jitter by one clock,
+  about 11 ns). Rate after configuration: 44.1 kHz, +150 ppm (generics `G_FS_CODE`,
+  `G_PPM` of the top). Samples from the test-signal generator ([below](#test-signals)).
+  Channel status: consumer PCM, the source's fs code, 24-bit. The source runs all the
+  time, whatever input is selected.
+- **Input selector:** input 1 = JA-1 (the optical board), 2 = DIP pin 21 (the coax
+  board), 3 = the internal source; input 1 after configuration and reset (generic
+  `G_INPUT`). Each external input goes through a 2-FF synchronizer; the selected line
+  is registered once more (`rx_line`, glitch free) into `eq_rx_asrc`.
+- **Input switching:** every accepted `I` command and every button press (even to the
+  same input) holds the receiver's line low for 4096 clocks (45.2 µs). The receiver's
+  silence timeout unlocks it, `eq_rx_asrc` mutes (sends zeros) and resets the tracker,
+  then acquires the new input from scratch and unmutes once locked: no mixed or
+  half-decoded frames of two sources reach the ASRC. The S/PDIF outputs keep running from
+  the local clock all the time (zeros while muted), so equipment on JA-3 and DIP pin 22
+  never loses its signal. A switch made while locked counts one rx unlock; the host
+  clears the counters (`C`) after a switch.
+- **Activity bits:** per external input, "at least one edge in the last 2^16 clocks
+  (0.72 ms)", whichever input is selected: shows whether a board is sending on that input
+  (an idle optical receiver, an open coax input or an unplugged cable shows 0).
+- `N` (non-audio) and `G` (glitch) act on the internal source line, so they matter only
+  with input 3.
+- `eq_rx_asrc`'s monitoring outputs (`rx_parity_err`, `rx_frame_err`, `rx_cs_valid`,
+  `rx_cs_bits`, `track_period`) feed the status record.
+- **EQ control:** the IIR EQ block inside `eq_rx_asrc`
+  ([`rtl/eq/eq_block.vhd`](../rtl/eq/eq_block.vhd): `eq_ctl` and `eq_iir`) takes the `A`,
+  `D`, `X`, `Y` strobes from the decoder; `eq_ctl` checks uploads and commits and asks
+  the engine for crossfaded bank switches and bypass changes
+  ([eq-iir-design.md](eq-iir-design.md#4-commands)).
+- **Output:** the core gives 4 output bits per clock (`G_LANES` 4, 1888 clocks per
+  output sample: 128 UI of 59 bits); the top sends them through one OSERDESE2 (4:1, at
+  362.5 MHz) per output pin ([cmoda7/README.md](../cmoda7/README.md#clock)).
+
+Source and output run from the same clock, so with the internal source the output tone
+is known exactly: cycles per output sample = inc × ui_inc × 1888 / 2^71 for a sine phase
+increment inc (k × ui_inc × 1888 / 2^51 for the dual sine's step k, whose phase
+increment is k × 2^20), independent of the oscillator's error
+(`Status.inc_cycles_per_output()` takes the 1888 from the record's clock). Likewise the
+tracker's input period must equal 128 × 2^32 / ui_inc clocks (× 2 at 88.2 / 96 kHz,
+after the half-band decimator).
+
+## Test signals
+
+[`rtl/testgen/testgen.vhd`](../rtl/testgen/testgen.vhd), checked bit-exactly against
+[`model/testgen_model.py`](../model/testgen_model.py). One stereo 24-bit sample pair per
+source frame, at the source's rate and ppm, so every signal passes through the real
+`spdif_tx`, receiver and ASRC. After reset: dual sine, 0 dB, both channels, the defaults
+of the source rate. Levels and properties below are our estimates from the model.
+
+| `W` | Waveform | Level at `L` 0 | Properties |
+|---|---|---|---|
+| 0 | **Dual sine** (default) | −1 dBFS | A and B on integer table steps k_a, k_b of a 4096-point period (tone = k × fs / 4096, exactly periodic, no phase-truncation spurs); k = the odd number nearest 997 Hz (A) and 1503 Hz (B); B starts 90° later |
+| 1 | **Sine** at `F` | −1 dBFS | f = F / 2^32 × fs (resolution ≈ 10 µHz at 44.1 kHz), the same on A and B; linear interpolation between the 4096 table points: error ≤ 3.1 LSB peak, worst spur −134 dBc; phase continuous when `F` changes |
+| 2 | **Log sweep** between the `E` edges, step `S` | −1 dBFS | exponential (to better than 0.001 %), phase continuous, repeating: at the top edge it starts again at the bottom; each start counts in the status (byte 56). Default 20 Hz → 20 kHz in 5 s (table below) |
+| 3 | **White noise** | RMS −10.79 dBFS, peak −6.02 dBFS | uniform; 32-bit LFSR (x^32 + x^22 + x^2 + x + 1), period ≈ 23 min at 48 kHz; A and B take consecutive draws (correlation ≈ 0.001) |
+| 4 | **Pink noise** | RMS ≈ −19.3 dBFS | Paul Kellet's refined filter on the white noise; −3 dB/octave within ± 0.035 dB over 20 Hz–20 kHz at every rate; own filter and noise per channel |
+| 5 | **Silence** | 0 | a valid stream of zero samples (not a mute: the receiver stays locked) |
+
+`L` attenuates every waveform in 1 dB steps (0–127 dB, gain error ≤ 0.0002 dB, exact at
+0 dB); `K` switches channels A and B on or off (an off channel sends exact zeros). `W`
+restarts the waveform (phases, sweep position, noise sequence) also when it is
+unchanged, so a `W` gives a reproducible start.
+
+Default sweep per source rate (`R` loads these, with k_a, k_b and `F` = 1 kHz; `E` and
+`S` values for other sweeps: `sweep_q11()`, `edges()`, `sweep_step()` in
+`host/selftest_proto.py`):
+
+| Rate | Edges (Hz) | `E` lo / hi (Q5.11) | `S` | Frames per sweep | Duration |
+|---|---|---|---|---|---|
+| 32 kHz | 20 → 15,000 (below its 16 kHz Nyquist) | 43737 / 63297 | 2051015 | 160,000 | 5.000 s |
+| 44.1 kHz | 20 → 20,000 | 42790 / 63200 | 1552939 | 220,500 | 5.000 s |
+| 48 kHz | 20 → 20,000 | 42539 / 62949 | 1426762 | 240,001 | 5.000 s |
+| 88.2 kHz | 20 → 20,000 | 40742 / 61152 | 776469 | 441,001 | 5.000 s |
+| 96 kHz | 20 → 20,000 | 40491 / 60901 | 713381 | 480,001 | 5.000 s |
+
+Frames per sweep = ceil((hi − lo) × 2^24 / S); the shortest 20 Hz–20 kHz sweep
+(`S` = 2^24 − 1) lasts 0.46 s at 44.1 kHz.
+
+## Link
+
+Two command ports with equal rights: **port 1**, the USB UART (the FT2232HQ's port B;
+PC → FPGA on `uart_rxd`, J17; FPGA → PC on `uart_txd`, J18), and **port 2**, the control
+port for the XIAO ESP32C6 (XIAO D9 → R401 1 kΩ → `ctl_rxd`, DIP pin 5, C15; `ctl_txd`,
+DIP pin 4, K3 → R402 1 kΩ → XIAO D10; [control-board.md](control-board.md#on-the-cmod-a7),
+[control-design.md](control-design.md)). Both can be used at the same time, for example
+the PC on USB for debugging while the XIAO runs (done 2026-12-14).
+
+- UART 8N1 at **1 Mbaud** on both ports (generic `G_BAUD` of the top; the FT2232HQ makes
+  1 Mbaud exactly, 3 MHz / 3). One tick at 16 × baud (a 16-bit fractional accumulator,
+  [`selftest_uart.vhd`](../rtl/system/selftest_uart.vhd)) times everything: at
+  90.625 MHz its increment rounds to 11570 / 2^16, so the average bit rate is 43 ppm
+  below 1 Mbaud (our arithmetic), with single ticks moving by one clock. Each receiver
+  samples a bit 8 ticks after its start edge, then every 16 ticks. 16 × `G_BAUD` must
+  stay at or below half the clock (an assertion), so at most about 2.8 Mbaud.
+- **One transmitter drives both TX pins**, each through its own output register in the
+  IOB: both hosts receive the same packets, at the same baud rate. That is all the FPGA
+  sends (a 70-byte status record every 85 ms, under 1 % of the link, plus one record per
+  `T` and one sensor packet per `V`).
+- Each port has its own receiver and frame assembler. A frame with a good checksum waits
+  in its port until the decoder is free (no frame being decoded, no command waiting for
+  the generator, up to ~400 clocks, and no EQ word in work, its CRC taking 32 clocks),
+  port 1 first; the next frame of a port is at least two byte times (20 µs) away, so
+  nothing is lost when both ports send at once. Frames with a good checksum are counted
+  per port (status bytes 14, 15).
+- Packets go through a 256-byte FIFO (three status records): a record is written in 70
+  clocks, so its fields are one snapshot, then sent at the line rate.
+
+## Commands
+
+Host → FPGA on either port, 7 bytes: `5A cmd d0 d1 d2 d3 chk`, chk = ~(cmd + d0 + … +
+d3) & 0xFF, d = d0 + d1 × 2^8 + d2 × 2^16 + d3 × 2^24 (`selftest_proto.command()`).
+Accepted and rejected commands (checksum errors included) are counted in the status
+record. Generator settings apply from the next source frame.
+
+| Letter | Data | Accepted when | Effect |
+|---|---|---|---|
+| `I` 0x49 | input | d ∈ {1, 2, 3} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax board) or 3 (generator); switch gap as above |
+| `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`) |
+| `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
+| `T` 0x54 | – | always | send a status record now, flagged as requested (byte 0 b4); to both ports |
+| `V` 0x56 | – | always (the build has the sensors, `G_SENSORS`; a core without them rejects it) | send one board sensor packet ([below](#record-format)); to both ports |
+| `C` 0x43 | – | always | clear the error, unlock and drop counters |
+| `N` 0x4E | d0 bit 0 | always | the internal source sends channel-status bit 1 (non-audio) |
+| `G` 0x47 | – | always | one glitch: the internal source line is inverted for 2 clocks (22 ns) in the middle of a UI (always one coding violation) |
+| `W` 0x57 | waveform | d ≤ 5 | 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise, 5 silence; restarts the waveform |
+| `F` 0x46 | sine increment | d < 2^31 | sine frequency f = d / 2^32 × fs (`sine_inc()`) |
+| `L` 0x4C | dB | d ≤ 127 | attenuation (0 = native level) |
+| `S` 0x53 | sweep step | 1 ≤ d < 2^24 | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
+| `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487 | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
+| `K` 0x4B | routing | d ≤ 3 | bit 0 channel A on, bit 1 channel B on |
+| `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 62 b4 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
+| `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
+| `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, and no change is pending or running | the engine switches to the uploaded bank with the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
+| `Y` 0x59 | bit 0 = bypass, bits 7..4 = fade code | no change is pending or running | EQ bypass, crossfaded: the output is the input times the gain word (on after configuration and reset) |
+
+Any other letter is rejected, also `M` (the stream mode of status format 2). Letters the
+decoder does not handle itself go to the generator, which rejects the unknown ones; the
+generator takes a command between two frame computations (it waits at most ~400
+clocks).
+
+An EQ upload is always a whole bank: `A`, then the bank's words in address order
+(channel, stage, word: [`model.eq_iir.bank_image()`](../model/eq_iir.py); two words per
+48-bit coefficient, low word first; 5 coefficients per stage, the gain as word 5 of
+stage 0, the other unused words 0), then `X` with zlib's CRC-32 over the words as
+little-endian bytes (`selftest_proto.eq_upload()` builds the frames: 1026 for the
+build's 32 biquads, 72 ms at 1 Mbaud). `model.eq_iir.start_data()` and `bypass_data()`
+make the data of `A` and `Y`. A host sends a change, then `T`, and waits for a record
+without the change flag (byte 62 b4) before the next change. Formats and the reasons:
+[eq-iir-design.md](eq-iir-design.md#4-commands).
+
+## Record format
+
+FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selftest_proto.py)
+(`Parser`) and, on the XIAO, by its twin in `esp32/components/fpga_proto`:
+
+    A5 5A 54 seq 63 payload[63] crc_hi crc_lo      CRC-16/CCITT-FALSE over type..payload
+
+Status records (type `T` 0x54, 70 bytes): every 4096 outputs (85 ms) and after each `T`
+command; `seq` counts them. A packet that does not fit into the FIFO is skipped whole
+(status byte 35). The build has the board sensors (since 2026-12-11), so each `V`
+command also gets one **sensor packet** (type `V` 0x56, 24-byte payload, 31 bytes, its
+own `seq`), sent after any status record that is due:
+
+    A5 5A 56 seq 24 payload[24] crc_hi crc_lo
+
+| Byte | Sensor packet field (little-endian; [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) fills them) |
+|---|---|
+| 0 | b0 XADC results valid (at least one sequence read), b1 count valid (a gate done), b2 the PLL is locked |
+| 1 | sensor format version (2 since 2026-12-12, clock plan D; 1 in the 12 MHz build) |
+| 2..13 | XADC result registers (12-bit result in bits 15..4): die temperature, VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16) |
+| 14..17 | the board's 12 MHz cycles in the last gate (format 1: the oscillator X501's) |
+| 18..21 | the gate, in system clock cycles (2^26: 0.74 s at 90.625 MHz) |
+| 22 | PLL lock losses since configuration (mod 256; format 1: the trial PLL's, since reset) |
+| 23 | watchdog resets of the PLL since configuration (mod 256; format 1: 0) |
+
+`selftest_proto.Sensors` converts them (temperature = code × 503.975 / 4096 − 273.15 °C,
+supplies = code / 4096 × 3 V, DIP pins = code / 4096 × 3.32 V through the board's
+divider; X501 = 12 MHz × gate / count × 50 MHz / clock, the 12 MHz taken as the
+reference, because the system clock comes from X501; format 1: X501 = count × clock /
+gate); `host/selftest.py --sensors` reads and checks them. Hosts that don't know the
+type skip it (the XIAO's parser does). Format versions 1 and 2 of the status record
+also had audio packets (`S` 0x53 stereo, `A` 0x41 / `B` 0x42 mono, 16 frames each);
+versions 3 to 5 have none.
+
+Status record, format version 5 (little-endian fields):
+
+| Byte | Field |
+|---|---|
+| 0 | flags: b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 EQ bypass, b6 EQ active bank, b7 an EQ upload is open |
+| 1 | b2..0 rx rate code, b6..4 internal source rate code |
+| 2..5 | tracker period (clocks per input sample, UQ16.16, sampled at the record start) |
+| 6..7 / 8..9 | parity errors / coding errors |
+| 10..11 / 12..13 | rx unlocks / tracker unlocks |
+| 14 / 15 | command frames with a good checksum from port 1 (USB) / port 2 (XIAO), mod 256 |
+| 16..20 | received channel status bits 0..39 (0 while unlocked) |
+| 21..24 | internal source NCO increment |
+| 25..26 / 27..28 | generator k_a / k_b (dual-sine steps; tone = k × fs / 4096) |
+| 29..32 | output sample counter |
+| 33 / 34 | commands accepted / rejected |
+| 35 / 36 | packets dropped for lack of FIFO room (status records and sensor packets) / FIFO overflows (must stay 0) |
+| 37 | format version (5) |
+| 38..41 | nominal clock in Hz (90,625,000) |
+| 42 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b4 activity on JA-1; b5 activity on DIP pin 21 |
+| 43 | generator: b2..0 waveform; b4 channel A on; b5 channel B on |
+| 44 | generator attenuation, dB |
+| 45..48 | generator sine increment `F` |
+| 49..51 | sweep step `S` (24 bits) |
+| 52..53 / 54..55 | sweep lo / hi (Q5.11) |
+| 56 | sweeps started (mod 256) |
+| 57..60 | EQ: CRC-32 of the active bank's upload (0: no commit since reset) |
+| 61 | EQ commits accepted (mod 256) |
+| 62 | EQ: b2..0 log2 of the biquads per channel (5: 32 biquads); b3 kind, always 1 = the Cmod A7's EQ (0 was the retired MAX1000's and no longer occurs); b4 a change (crossfade) is pending or running |
+
+During a change byte 0 still shows the old side (bank, bypass) until the change is over.
+Version 4 (62 bytes, 2026-12-05) had no byte 62. Version 3 (57 bytes) had no EQ fields
+(byte 0 b7..5 were 0); version 2 differed from it only in byte 0 b5..4 (stream mode) and
+bytes 14..15 (audio packets dropped). The host parses the older versions too, with the
+missing bytes read as 0, so it can report the mismatch; with byte 62 missing it finds
+no EQ it can upload to.
+
+## Simulation
+
+[`sim/tb/selftest/tb_selftest.vhd`](../sim/tb/selftest/tb_selftest.vhd) runs
+`eq_board_core` (no PLL, no serializers), drives both command ports and receives the
+UART output with ideal timing (1 Mbaud); the core's 48 kHz output, with its mute, lock,
+input and sweep-start state, is read inside the core through VHDL-2008 external names
+and written to `audio.txt`. The post_check
+([`vunit_cfg.py`](../sim/tb/selftest/vunit_cfg.py)) parses the packets with
+`host/selftest_proto.py` and checks CRCs, status, commands and the audio. Two `spdif_tx`
+in the testbench act as external sources on inputs 1 and 2 (−1 dBFS sines on integer
+steps, so each output tone is known exactly). The configurations and their checks are
+listed in `vunit_cfg.py`'s docstring; in short:
+
+| Test | What |
+|---|---|
+| `default` | `I` 3, the dual sine at 44.1 kHz +150 ppm: lock, rate, channel status, period, exact tones, level, residual; a second configuration with clock plan D's output (1888 clocks per output sample, 4 bits per clock) |
+| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `M` 1, and `V` in this core without the sensors) |
+| `robust` | 3 glitches concealed, non-audio mutes and unmutes |
+| `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
+| `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |
+| `sensors` | with `G_SENSORS`: two `V` packets carry the `sens` port's bytes (the testbench's pattern), each with a good CRC and its own `seq` (0, 1); the second `V`, sent right after a `T`, comes after that record |
+| `ports` | both command ports: `L` 6 (port 1) and `K` 1 (port 2) with identical timing (both frames complete on the same clock, both go to the generator), `W` 1 and `F` half a byte apart, `N` 0 against a bad checksum on port 2, `T` on each port: all applied, the two requested records flagged and sent within 0.2 ms, no other flagged |
+| `eq` | the Cmod A7's EQ with 8 biquads (`G_EQ_STAGE_LOG2` 3, so a 256-word upload) and a crossfade over 2^8 samples: `Y` 0 and an upload with clear (`A`, 256 `D`, `X` at 3 ms), `T`, an incomplete upload that is rejected from its `A` on (the crossfade still runs), `Y` 1 at 30 ms: the requested record's EQ fields (bypass off, the CRC, 1 commit, still bank 0 with the change flag), the EQ kind and size in every record, counters; each tone's level = the quantized EQ's response times the gain word, then the gain word alone with bypass |
+
+```sh
+VUNIT_SIMULATOR=nvc EQ_PARTS=selftest,testgen uv run python sim/run.py   # also the generator's own tests
+uv run pytest host                                                       # the host's protocol and recording tools
+```
+
+Only NVC is used (see CLAUDE.md). Wall-clock times per test on NVC, four in parallel
+(2026-12-05): `ports` 16 s, `commands` 21 s, `robust` 24 s, `generator` 31 s, `eq` 40 s,
+`inputs` 49 s.

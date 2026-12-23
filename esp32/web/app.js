@@ -56,7 +56,7 @@ function renderSensors(s) {
   const n = s.fpga_sensors;
   const none = $("sens-none");
   if (!n) {
-    none.textContent = s.fpga && s.fpga.eq.kind !== "Cmod A7" ? "This board has no sensors."
+    none.textContent = s.fpga && s.fpga.eq.kind !== "Cmod A7" ? "Unknown board: sensors not asked for."
                                                               : "No sensor reading yet.";
     none.hidden = false;
     $("sens-list").hidden = true;
@@ -132,7 +132,7 @@ function render(s) {
   setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
           f.rx.locked ? "ok" : "warn");
   setText("muted", f.muted ? "muted" : "playing", f.muted ? "warn" : "ok");
-  setText("activity", `row 1 ${f.activity[0] ? "yes" : "no"}, row 2 ${f.activity[1] ? "yes" : "no"}`);
+  setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
 
   const bypass = $("bypass");
   bypass.textContent = f.eq.bypass ? "Bypass: on" : "Bypass: off";

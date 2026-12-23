@@ -1,6 +1,6 @@
 """Tests of the analysis helpers in juli.py (no test bed needed).
 
-    uv run pytest max1000/host/test_juli.py
+    uv run pytest host/test_juli.py
 """
 
 import sys

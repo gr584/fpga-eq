@@ -1,20 +1,22 @@
 # EQ control: web service on a XIAO ESP32C6
 
 How the EQ settings get into the FPGA: a web page on the local network, served by a
-Seeed Studio XIAO ESP32C6 that talks to the FPGA over a UART.
+Seeed Studio XIAO ESP32C6 that talks to the FPGA (the Cmod A7-35T) over a UART.
 
-Status 2026-12-05: the FPGA side is **built**: the second command port (2026-12-04,
-tested in simulation) and the EQ commands (2026-12-05, tested in simulation and from the
-PC over USB on the board; [section 4](#4-fpga-side)). The XIAO's firmware is **started**
+Status 2026-12-14: the FPGA side is **built**: the second command port (2026-12-04) and
+the EQ commands (2026-12-05), with the Cmod A7's EQ behind them (2026-12-06), tested in
+simulation and on the board, from the PC over USB (2026-12-12) and from the XIAO
+(2026-12-14; [section 4](#4-fpga-side)). The XIAO's firmware is **started**
 (2026-12-07, [esp32/README.md](../esp32/README.md)): Wi-Fi, mDNS (`eq.local`), the FPGA
-link with the mock FPGA, and part of the API (status, input, bypass) with a status page,
-all tested on the XIAO over Wi-Fi; firmware updates over Wi-Fi with a password and
-rollback (2026-12-13). Not yet: EQ settings and filter design, presets, WebSocket, the
-password on the other changing requests; no wiring (the UART link is written, not tested). The wiring
-is in [control-board.md](control-board.md).
+link, and part of the API (status, input, bypass) with a status page, all tested on the
+XIAO over Wi-Fi; firmware updates over Wi-Fi with a password and rollback (2026-12-13).
+Since 2026-12-14 the XIAO is wired to the Cmod A7 (DIP pins 4 and 5, powered from VU)
+and the real UART link works ([control-board.md](control-board.md#checks-and-tests)).
+Not yet: EQ settings and filter design, presets, WebSocket, the password on the other
+changing requests. The wiring is in [control-board.md](control-board.md).
 
-Marks as in the wiring document: **unverified** (no primary source read, or our own
-design), **our estimate**, **planned**.
+Marks as in [control-board.md](control-board.md): **unverified** (no primary source
+read, or our own design), **our estimate**, **planned**.
 
 ## Contents
 
@@ -36,12 +38,12 @@ design), **our estimate**, **planned**.
 ## 1. Overview
 
 ```
- browser / phone ──Wi-Fi──►  XIAO ESP32C6  ──UART──►  FPGA (MAX1000)
+ browser / phone ──Wi-Fi──►  XIAO ESP32C6  ──UART──►  FPGA (Cmod A7)
    web page                   web server,              second command port,
    (bands, plot,              JSON API, presets,       shadow + active
     presets)                  filter design            coefficient banks, EQ
  PC: REW, Python ──HTTP──►    (same API)          ◄──  status records
-                                                   USB UART (FT2232H) stays
+                                                   USB UART (FT2232HQ) stays
                                                    the PC debug / test link
 ```
 
@@ -96,7 +98,7 @@ Pins (Seeed's pin map; where they sit on the board:
 | D8 | GPIO19 | SCK | free (later: W5500 SPI clock) |
 | **D9** | **GPIO20** | MISO | **UART1 TX → FPGA `ctl_rxd`** (Cmod A7 DIP pin 5) |
 | **D10** | **GPIO18** | MOSI | **UART1 RX ← FPGA `ctl_txd`** (Cmod A7 DIP pin 4) |
-| 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the host; 3V3 unused |
+| 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the Cmod's DIP pin 25; 3V3 unused |
 
 Why not the pads labelled TX/RX: on the ESP32-C6, GPIO16/GPIO17 are UART0,
 where the boot ROM prints its log at every reset and where ESP-IDF puts its console by
@@ -120,14 +122,14 @@ carry the FPGA's UART; plus D0–D2), which ESP-IDF supports. Not planned for no
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
   record is 70 bytes every 85 ms (about 820 B/s), a full biquad bank for both channels
-  1 KB as data on the MAX1000 (258 frames: 18 ms) and 4 KB on the Cmod A7 (1026 frames:
-  72 ms), a 4096-tap stereo FIR about 24 KB as data, about
+  4 KB as data (1026 frames: 72 ms), a 4096-tap stereo FIR about 24 KB as data, about
   42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
-  transmitter drives both TX pins. The FPGA's 16 × baud tick allows up to about
-  3 Mbaud at 98.3 MHz; the FT2232H makes 1, 2 and 3 Mbaud exactly. Raise it only if FIR
-  uploads become slow.
+  transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
+  the clock ([uart-link.md](uart-link.md#link)), so at the 90.625 MHz core up to about
+  2.8 Mbaud (90.625 MHz / 32); the FT2232HQ makes 1, 2 and 3 Mbaud exactly, so 2 Mbaud is
+  the next step up (our arithmetic). Raise it only if FIR uploads become slow.
 - **Same framing as the USB link**
-  ([max1000/README.md](../max1000/README.md#commands)): commands are 7 bytes,
+  ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
   status records only (format 5; since format 3 the audio stream is gone from the UART),
   the same bytes to both ports. One parser, one test suite, and
@@ -138,21 +140,22 @@ carry the FPGA's UART; plus D0–D2), which ESP-IDF supports. Not planned for no
   next flagged record: about 1 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
-  at the XIAO. Pins, cable and the reasons are in
-  [control-board.md](control-board.md).
+  at the XIAO, on the Cmod A7's DIP pins 4 (`ctl_txd`) and 5 (`ctl_rxd`), which have
+  no series resistors of their own; the XIAO's 5 V comes from the Cmod's VU (DIP pin
+  24). Pins, wires and the reasons are in [control-board.md](control-board.md#on-the-cmod-a7).
 - **Not SPI or I2C:** UART keeps the existing parser and needs one wire each way;
   neither the data rate nor the latency (one 7-byte command in 70 µs at 1 Mbaud) needs more.
 
 ## 4. FPGA side
 
 The second command port (2026-12-04) and the EQ commands (2026-12-05) are **built**.
-The letters in use are `I R U T C N G W F L S E K` and `A D X Y` for the EQ (`M`, the
+The letters in use are `I R U T V C N G W F L S E K` and `A D X Y` for the EQ (`M`, the
 stream mode, went with the audio stream and is now rejected); the test suite uses `Q` as
 its example of a rejected letter, so `Q` stays unused.
 
-**Second command port (built).** `ctl_rxd` and `ctl_txd` (on the Cmod A7 DIP pins 5 and
-4 since 2026-12-14; on the MAX1000 MKR J2-4 and J2-3) beside the USB port, equal rights, usable at the same time
-([max1000/README.md, Link](../max1000/README.md#link)):
+**Second command port (built).** `ctl_rxd` and `ctl_txd` (the Cmod A7's DIP pins 5 and
+4 since 2026-12-14) beside the USB port, equal rights, usable at the same time
+([uart-link.md, Link](uart-link.md#link)):
 
 - Each port (`st_cmd_port` in `rtl/system/selftest_uart.vhd`) has its own receiver and
   7-byte frame assembler with checksum check; a frame with a good checksum waits in its
@@ -162,51 +165,49 @@ its example of a rejected letter, so `Q` stays unused.
   frames count per port (status bytes 14, 15), so the PC can see the XIAO's traffic.
 - To save logic, all UART parts share one 16 × baud tick, and **one transmitter feeds
   both TX pins** (each through its own output register): both hosts get every status
-  record. Cost: two ports 92 + 94 LEs, tick 15, transmitter 29 (fit report,
-  2026-12-04); with the audio stream gone the whole design shrank by 165 LEs to 7,320.
+  record.
 - Tested in `tb_selftest`'s `ports` test (frames on both ports on the same clock,
   interleaved, a bad checksum on one against a good frame on the other, `T` on each).
-  On hardware since 2026-12-14 (Cmod A7, XIAO on DIP pins 4 and 5): the XIAO's
+  On hardware since 2026-12-14 (XIAO on DIP pins 4 and 5): the XIAO's
   `check_api.py` passed over the real link while the USB port was in use too
   ([control-board.md](control-board.md#checks-and-tests)).
 
 **Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
-**shadow** (commands write it). Each board has its own EQ behind the same commands
-(since 2026-12-06): the MAX1000's ([max1000-eq-iir.md](max1000-eq-iir.md#commands):
-16 biquads, 32-bit words, instant switches) and the Cmod A7's
+**shadow** (commands write it), in the Cmod A7's EQ
 ([eq-iir-design.md](eq-iir-design.md#4-commands): 32 biquads, 48-bit coefficients,
-crossfaded changes). Status byte 62 says which one a board has (kind and size), so the
-XIAO can serve both. The frame formats are in
-[max1000/README.md](../max1000/README.md#commands):
+crossfaded changes). Status byte 62 gives the EQ's kind and size: kind 1 is this EQ and
+the only one the XIAO's protocol code (`fpga_eq_bank_words()`, twin of
+`selftest_proto.eq_bank_words()`) gives a bank size; for any other kind it gives 0
+words, and no upload may go to such a board (0 was the retired MAX1000's smaller EQ and
+no longer occurs). The frame formats are in
+[uart-link.md](uart-link.md#commands):
 
 | Command | Data | Effect |
 |---|---|---|
-| `A` start | d0 bit 0 = clear; Cmod A7: bits 7..4 fade code, bits 31..16 warm-up | opens an upload into the shadow bank (Cmod A7: rejected while a change runs) |
-| `D` word | one 32-bit word | the next word of the bank, in address order: 256 (MAX1000) or 1024 (Cmod A7, two per coefficient) |
-| `X` commit | CRC-32 (zlib) of the words | if complete and the CRC matches: the shadow goes live (with clear if `A` asked for it; Cmod A7: after the warm-up, crossfaded); otherwise rejected, nothing changes |
-| `Y` bypass | bit 0 = on; Cmod A7: bits 7..4 fade code | EQ bypass (on after configuration and reset) |
+| `A` start | d0 bit 0 = clear, bits 7..4 fade code, bits 31..16 warm-up | opens an upload into the shadow bank (rejected while a change runs) |
+| `D` word | one 32-bit word | the next word of the bank, in address order: 1024 words, two per coefficient |
+| `X` commit | CRC-32 (zlib) of the words | if complete and the CRC matches: after the warm-up the shadow goes live, crossfaded (with clear if `A` asked for it); otherwise rejected, nothing changes |
+| `Y` bypass | bit 0 = on, bits 7..4 fade code | EQ bypass, crossfaded (on after configuration and reset) |
 
 - **Whole banks only** (decided 2026-12-05): the sender always writes the whole bank
-  (18 ms at 1 Mbaud on the MAX1000, 72 ms on the Cmod A7), so no copy engine is needed,
-  and the CRC of the live upload identifies the whole active bank.
+  (72 ms at 1 Mbaud), so no copy engine is needed, and the CRC of the live upload
+  identifies the whole active bank.
 - The CRC in `X` means an interrupted upload, a lost frame or writes from both ports at
   once can never go live half-done: the commit is rejected and the sender starts again.
-- **Clicks:** on the MAX1000 a bank swap between two samples changes the filters at
-  once. Small changes are inaudible and keep the filters' history (commit without
-  clear). Large ones need the clear (decided 2026-12-05,
-  [max1000-eq-iir.md](max1000-eq-iir.md#bank-switches-bypass-clear)): with the old
-  history, a low-frequency resonator can ring at full scale. A clear still starts the
-  filters with a transient. **The Cmod A7's EQ removes it** (2026-12-06,
-  [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)): both
-  banks always run; a commit restarts the new bank (cleared, or from the old bank's
+- **Clicks:** a bare bank swap between two samples would change the filters at once,
+  and with the old history a low-frequency resonator can ring at full scale; a clear
+  avoids that but starts the filters with a transient. **The Cmod A7's EQ removes both**
+  (2026-12-06, [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)):
+  both banks always run; a commit restarts the new bank (cleared, or from the old bank's
   history), lets it settle unheard for a warm-up, then crossfades to it; bypass
   crossfades too. The XIAO picks the warm-up from the new filters' slowest pole
   (`model.eq_iir.warm_code()`) and a fade of about 20 ms: a preset switch then deviates
-  by −104 dBFS from the ideal transition instead of −19 dBFS. While a change runs, `A`,
-  `X` and `Y` are rejected (status byte 62 b4): the XIAO waits for it to end.
+  by −104 dBFS from the ideal transition, against −19 dBFS for a switch with clear and
+  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 62 b4):
+  the XIAO waits for it to end.
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
-  per channel; unity 2^20 on the MAX1000, 2^44 on the Cmod A7), applied after the
-  cascade, whose nodes have +12 dB (MAX1000) or +24 dB (Cmod A7) of headroom.
+  per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
+  headroom.
 - **Status record** (format version 5): bypass, active bank, "upload open", the active
   bank's CRC, a commit counter, the EQ's kind and size and "change running" (byte 62),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
@@ -215,16 +216,15 @@ XIAO can serve both. The frame formats are in
 - **Precedence:** none. Both ports have equal rights, last command wins. The XIAO
   follows changes made over USB or with the button (the input select, for example)
   through the status record, and the web page shows them.
-- **Word formats:** settled by each EQ core: MAX1000 32-bit Q3.29 coefficient words,
-  5 per stage (`b0, b1, b2, −a1, −a2`), 16 stages per channel, one gain word per channel
-  ([max1000-eq-iir.md](max1000-eq-iir.md)); Cmod A7 the same layout with 48-bit Q4.44
-  coefficients, each sent as two words, and 32 stages per channel
+- **Word formats:** settled by the EQ core: 48-bit Q4.44 coefficients, range ±8, each
+  sent as two 32-bit words (low word first), 5 per stage (`b0, b1, b2, −a1, −a2`), 32
+  stages per channel, one gain word per channel
   ([eq-iir-design.md](eq-iir-design.md#2-number-formats)).
 
-**Room in the 10M08:** with the EQ and its commands the build uses 7,809 of 8,064 LEs
-(97 %, 2026-12-05, README, Results); 255 are left. If something else does not fit:
-dropping the test generator from a product build frees about 1,100 LEs; otherwise the
-upgrade boards in CLAUDE.md.
+**Room in the XC7A35T:** the clock-plan-D build with the EQ and its commands uses 4,681
+of 20,800 LUTs (22.5 %), 9.5 of 50 block RAM tiles and 16 of 90 DSP48E1 (2026-12-12,
+[cmoda7/README.md](../cmoda7/README.md#results)). The FIR filters are planned in the
+rest ([fir-plan.md](fir-plan.md)).
 
 ## 5. ESP32 firmware
 
@@ -253,8 +253,13 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   the web page can be developed and tested with the XIAO alone, nothing wired. Built
   2026-12-07 (`esp32/main/fpga_mock.c`): it speaks the byte protocol (command frames in,
   format-5 records out), so the firmware's parser and link code are the real ones and
-  only the transport changes for the UART.
-- **Console and logs** on USB-C (USB Serial/JTAG), also used for flashing.
+  only the transport changes for the UART. It acts as the Cmod A7 (its EQ, 1024-word
+  uploads, crossfaded changes, the `V` sensor packet). Since 2026-12-14 the default
+  build uses the real UART (D9 TX, D10 RX); the mock stays a menuconfig option.
+- **Console and logs** on USB-C (USB Serial/JTAG), also used for flashing, but only
+  while the XIAO is off the Cmod's VU: on VU (since 2026-12-14) its USB-C stays
+  unplugged and firmware goes on over Wi-Fi only (`esp32/host/ota.py`,
+  [control-board.md](control-board.md#on-the-cmod-a7)).
 
 ## 6. HTTP API
 
@@ -265,7 +270,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | Method, path | Body / answer |
 |---|---|
 | `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
-| `PUT /api/input` | `{"input": 1}`: 1 = J6 row 1, 2 = row 2, 3 = test generator |
+| `PUT /api/input` | `{"input": 1}`: 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (the coax board, `spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
 | `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
@@ -312,12 +317,15 @@ Two ways in, both ending in quantized coefficients the FPGA uses as they are:
 
 Bit-exactness: the Python model is the reference for filter design and quantization:
 [`model/eq_coef.py`](../model/eq_coef.py) (built 2026-12-07) takes the API's parametric
-settings to the bank image and its CRC for either EQ, and defines the rules the C code
+settings to the bank image and its CRC for the Cmod A7's EQ (engine `a7`, after
+`model/eq_iir.py`), and defines the rules the C code
 follows (disabled bands skipped, `link`, preamp as the gain word, error codes and their
 order, rounding ties to even). It writes the golden vectors
 [`model/golden/eq_coef.json`](../model/golden/eq_coef.json): 431 bands (every type, the
-edges, every error, 120 random), 16 preamp values and 13 whole settings, each with the
-reference doubles (hex floats), the words for both engines, and the images and CRCs. The
+edges, every error, 120 random), 14 preamp values and 12 whole settings, each with the
+reference doubles (hex floats), the `a7` engine's words (the file keeps one entry per
+engine, under its kind, so its layout stays the same if another is added), and the
+images and CRCs. The
 ESP32's C filter-design code is built for the PC (ESP-IDF Linux target or plain gcc)
 and must reproduce them; `eq_coef.compare()` is the rule: everything after the doubles
 exactly, the doubles within 2^-48 of the reference (relative, above 1), and a word may
@@ -341,7 +349,8 @@ the other cores are.
   read and their response, and adds them to the channel's list on confirmation
   ([9](#9-measurement-and-rew)). Next to the button: which REW equaliser settings make
   48 kHz files.
-- Status: input and lock, rate, mute, errors; input select (1, 2, generator).
+- Status: input and lock, rate, mute, errors; input select (1 optical, 2 coax, 3
+  generator).
 - Changes are sent after a short pause in dragging (for example 150 ms), not on every
   mouse move.
 
@@ -392,10 +401,9 @@ page, read 2026-12-07). The web page imports that file:
 - **Checks** before anything is accepted: every biquad has all five numbers; identity
   stages (b0 = 1, the rest 0, as REW writes unused filters, **unverified**) are dropped;
   each stage is stable (|a2| < 1 and |a1| < 1 + a2); every coefficient is in the EQ's
-  range (Cmod A7 ±8, MAX1000 ±4: a boost above about +12 dB can exceed the
-  MAX1000's); the stages fit next to the channel's other bands (32 per channel on the
-  Cmod A7, 16 on the MAX1000, from status byte 62). A file that fails one is refused
-  whole, with the reason.
+  range (±8, enough for single bands up to about +18 dB); the stages fit next to the
+  channel's other bands (32 per channel, from status byte 62). A file that fails one is
+  refused whole, with the reason.
 - **What it does not carry:** REW's preamp or overall gain; the page's preamp stays as
   it is, and its clipping warning covers the imported boosts too.
 - **Where it runs:** on the XIAO (parse and check), as the rest of the filter
@@ -419,49 +427,59 @@ page, read 2026-12-07). The web page imports that file:
 | Level | How | Needs |
 |---|---|---|
 | Filter design and quantization | pytest: Python model against golden vectors; the ESP32's C code built on the PC against the same vectors | nothing |
-| FPGA control port | VUnit: two UART ports and the arbiter (done: `tb_selftest` `ports`), shadow / commit, CRC reject, status record v4 (done: `tb_eq_ctl`, `tb_selftest` `eq`); NVC as for every test | nothing |
-| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record and the levels on the Juli@ (done: `selftest.py --eq`) | MAX1000 on USB |
-| Firmware + web page | mock-FPGA build; Claude runs HTTP requests (curl or Python) and a headless browser against the page | XIAO on USB-C and on Wi-Fi; a network path from the PC running the tests |
-| End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the test bed's Juli@ records the output (`max1000/host/juli.py`); compare the measured response to the model's | everything wired |
+| FPGA control port | VUnit: two UART ports and the arbiter (done: `tb_selftest` `ports`), shadow / commit, CRC reject, crossfade, the status record's EQ fields (done: `tb_eq_block`, `tb_selftest` `eq`); NVC as for every test | nothing |
+| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record and the levels on the Juli@ (done 2026-12-12: `uv run python host/selftest.py`, whose EQ checks are on by default: upload, crossfade, bypass and edit, [cmoda7/README.md](../cmoda7/README.md#on-the-board)) | Cmod A7 on USB; the coax board's output wired to the Juli@ ([test-rig.md](test-rig.md)) |
+| Firmware + web page | mock-FPGA build, or the real link; Claude runs HTTP requests (curl or Python: `esp32/host/check_api.py`) and a headless browser against the page | XIAO on Wi-Fi (on USB-C only while it is off the Cmod's VU); a network path from the PC running the tests |
+| End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the test bed's Juli@ records the output (`host/juli.py`); compare the measured response to the model's | everything wired |
 
 **Network for the tests:** the XIAO joins the user's 2.4 GHz Wi-Fi. The computer that
 runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridges
 Wi-Fi and LAN (most home routers do; guest networks and "AP isolation" do not). The
-plan of 2026-12-03 is to move this Windows development PC onto Wi-Fi. The test bed PC
+Windows development PC is on the same Wi-Fi as the XIAO (since 2026-12-07; it ran
+`check_api.py` against the XIAO from there). The test bed PC
 `phenom` (192.168.137.196, over SSH) could also run the HTTP tests if the XIAO's network
-reaches it. `eq.local` (mDNS) should resolve on Windows 10 and later and on Debian with
-Avahi (**unverified** here); otherwise use the address the XIAO prints on its USB
-console.
+reaches it. `eq.local` (mDNS) resolves on this Windows PC (2026-12-07); on Debian it
+needs Avahi (**unverified** there); otherwise use the XIAO's DHCP address (its USB
+console prints it, but on the Cmod's VU the XIAO has no USB: then the router's lease
+list).
 
 ## 12. Order of work
 
 1. **EQ core in the FPGA** with its coefficient banks (the EQ design itself, not part
    of this document), and the commands above on the **existing** USB UART; tested
-   from Python. No XIAO needed. Done 2026-12-05 for the MAX1000
-   ([max1000-eq-iir.md](max1000-eq-iir.md)); the Cmod A7's redesigned EQ with crossfades
-   2026-12-06 ([eq-iir-design.md](eq-iir-design.md)), in simulation.
-2. **Second UART port** and arbiter; pins in the build; VUnit. Done 2026-12-04 (before
-   step 1, together with removing the UART audio stream).
+   from Python. No XIAO needed. **Done:** the Cmod A7's EQ with crossfades 2026-12-06
+   ([eq-iir-design.md](eq-iir-design.md)), in simulation; on the board 2026-12-12 (the
+   full `host/selftest.py` with audio, [cmoda7/README.md](../cmoda7/README.md#on-the-board)).
+2. **Second UART port** and arbiter; pins in the build; VUnit. **Done** 2026-12-04
+   (before step 1, together with removing the UART audio stream); on the Cmod A7's DIP
+   pins 4 and 5 since 2026-12-14.
 3. **Filter design in the Python model**, golden vectors. The design functions
-   (`model/biquad.py`) and each EQ's quantization (`model/eq_iir.py` for the Cmod A7,
-   `model/eq_iir_m10.py` for the MAX1000) exist; settings to bank image and the golden
-   vectors for the ESP32: `model/eq_coef.py`, done 2026-12-07 ([7](#7-coefficients-where-they-are-computed)).
+   (`model/biquad.py`) and the EQ's quantization (`model/eq_iir.py`) exist; settings to
+   bank image and the golden vectors for the ESP32: `model/eq_coef.py`. **Done**
+   2026-12-07 ([7](#7-coefficients-where-they-are-computed)).
 4. **ESP32 firmware** with the mock FPGA: Wi-Fi, HTTP API, presets, the C filter
-   design checked against the golden vectors. Install ESP-IDF then.
-5. **Web page**, tested over the network.
-6. **Wire the XIAO** to the MAX1000 ([control-board.md](control-board.md), wiring checklist step 15); end-to-end
-   test.
+   design checked against the golden vectors. **Started** 2026-12-07 (ESP-IDF v6.1.1
+   installed the same day): Wi-Fi, mDNS, the link with the mock, part of the API
+   (status, input, bypass); OTA updates 2026-12-13 ([esp32/README.md](../esp32/README.md)).
+   Not yet: presets, the C filter design, WebSocket.
+5. **Web page**, tested over the network. **Started** 2026-12-07: a status page with
+   input select and bypass, since then also the XIAO's and the Cmod A7's sensors; not
+   yet the bands, the plot, presets or the REW import.
+6. **Wire the XIAO** to the Cmod A7 ([control-board.md](control-board.md#on-the-cmod-a7)).
+   **Done** 2026-12-14: on DIP pins 4 and 5, powered from VU; `esp32/host/check_api.py`
+   passed over the real link. Not yet: the end-to-end test.
 7. **REW workflow** on the measurement PC.
 
 ## 13. Open questions
 
-- Fade on commit: settled for the Cmod A7 (built 2026-12-06: warm-up and crossfade,
-  [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)); the
-  MAX1000 keeps its instant switch. Open: the firmware's exact choice of warm-up depth
-  (40 dB for edits, 80 dB for presets is the suggestion) and fade length.
+- Fade on commit: settled (built 2026-12-06: warm-up and crossfade,
+  [eq-iir-design.md](eq-iir-design.md#3-changes-bank-switches-bypass-crossfade)). Open:
+  the firmware's exact choice of warm-up depth (40 dB for edits, 80 dB for presets is
+  the suggestion) and fade length.
 - Wi-Fi in the final place good enough, or a W5500 for wired LAN? External antenna if
-  the box is metal.
-- Where the XIAO sits in the final box, and one 5 V supply for both boards.
+  the box is metal. (On the breadboard the XIAO's signal was −66 dBm on 2026-12-14.)
+- Where the XIAO sits in the final box, and the final box's 5 V supply for both boards
+  (on the breadboard the XIAO runs from the Cmod's VU, which comes from the PC's USB).
 - Whether the web page also controls the test generator (useful for measurements) or
   only the input select.
 - REW import: the exact layout of REW's miniDSP coefficient file and how it writes
@@ -480,8 +498,8 @@ console.
   and the pin multiplexing page (both should settle the **unverified** items above).
 - Espressif, ESP32-C6 datasheet and ESP-IDF documentation: not re-read for this
   document; the items taken from them are marked **unverified**.
-- [max1000/README.md](../max1000/README.md): the command and record format, the
-  resource use of the build.
+- [uart-link.md](uart-link.md): the command and record format;
+  [cmoda7/README.md](../cmoda7/README.md#results): the resource use of the build.
 - REW help, read 2026-12-07: "Equaliser"
   <https://www.roomeqwizard.com/help/help/html/equaliser.html> (equaliser settings,
   their sample rates and filter counts, the negated a1 and a2, the export formats miniDSP

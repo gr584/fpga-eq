@@ -1,6 +1,7 @@
-"""Shared drawing kit for the wiring diagrams (docs/img/<board>-wiring/make_svgs.py).
+"""Shared drawing kit for the diagrams under docs/img/ (cmoda7-wiring, daughter-boards,
+control-board: each folder's make_svgs.py).
 
-Standard library only. A board's script sets the output folder with start(), draws
+Standard library only. A folder's script sets the output folder with start(), draws
 its sheets with Sheet, and calls finish(), which deletes any other .svg in that
 folder so no stale drawing survives a rename. Colours: dark ink for symbols, blue
 for signal nets, red for supplies, grey for ground, amber only for "planned /

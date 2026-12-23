@@ -1,13 +1,14 @@
 """The FPGA's S/PDIF output as the test bed's Juli@ records it, streamed live over SSH.
 
 Since status format 3 the UART carries no audio; selftest.py checks the audio on this
-recording instead. The 48 min soak of 2026-12-04 showed the Juli@ recording equal to the
-FPGA's output bit for bit (max1000/README.md, "Coax output soak test"), so it can stand
-in for the old UART audio stream.
+recording instead. A 48 min soak on 2026-12-04 (on the retired MAX1000, the same core;
+in git history up to commit 59794ce) showed the Juli@ recording equal to the FPGA's
+output bit for bit, so it can stand in for the old UART audio stream.
 
-Wiring: the coax board's output (J6 row 2, panel RCA J304) to the Juli@'s coax input;
-both J6 outputs carry the same stream. Test bed: `ssh -l user 192.168.137.196` (key login),
-the Juli@ is ALSA card 2, its S/PDIF capture device 1.
+Wiring (docs/test-rig.md): the coax board's output (DIP pin 22, panel RCA J304) to the
+Juli@'s coax input; the optical output (Pmod JA-3) carries the same stream. Test bed:
+`ssh -l user 192.168.137.196` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
+device 1.
 
     rec = JuliRec()                 # starts the remote recording, waits for audio
     f0 = rec.frames()               # frames received so far

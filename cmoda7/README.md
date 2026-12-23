@@ -1,27 +1,31 @@
-# Cmod A7-35T build: S/PDIF in (two JA rows or the test generator) → ASRC → EQ → S/PDIF out
+# Cmod A7-35T build: S/PDIF in (optical on JA-1, coax on DIP pin 21, or the test generator) → ASRC → EQ → S/PDIF out
 
 **Status 2026-12-11: runs on the board** (loaded into SRAM): the status-only self-test
 passes at every rate, and the board sensors (supplies, temperature, the 3.3 V rail, the
 50 MHz oscillator X501 wired on DIP pin 18, the lock of a PLL it drives) read correctly
 ([Results](#on-the-board)).
 **Since 2026-12-12 the design runs on X501: clock plan D** of
-[docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#clock) (a PLL on X501 makes
-90.625 MHz for the core and 362.5 MHz for the output serializers; [Clock](#clock)), not
-on the board's 12 MHz; without X501 nothing runs, and LD2 stays dark. Otherwise it is
-the MAX1000's design except for the EQ and the board sensors, so the Cmod can repeat the
-MAX1000's tests (`selftest.py` finds the EQ's kind in the status record). Board facts,
-pin plan, clock plan and the daughter-board checks are in that document.
+[docs/cmoda7-board.md](../docs/cmoda7-board.md#clock) (a PLL on X501 makes 90.625 MHz
+for the core and 362.5 MHz for the output serializers; [Clock](#clock)), not on the
+board's 12 MHz; without X501 nothing runs, and LD2 stays dark. The same day the full
+self-test with audio passed (coax output into the test bed's Juli@), and the design was
+written to the flash; the board starts it at power-up.
 
 Board: Digilent Cmod A7-35T, AMD Artix-7 **xc7a35tcpg236-1**, Vivado 2026.2 (free tier,
-see CLAUDE.md). One bitstream, the same core as the MAX1000's:
+see CLAUDE.md). One bitstream: the board core
 [`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (input selector,
 internal source and test generator, `eq_rx_asrc` with the IIR EQ, two UART command
-ports, status records). Commands, record format and tests are documented once, in
-[max1000/README.md](../max1000/README.md#test-generator-and-uart-link). The IIR EQ is
-the Cmod A7's own since 2026-12-06 ([`rtl/eq/`](../rtl/eq/),
-[docs/eq-iir-design.md](../docs/eq-iir-design.md): 32 biquads per channel, 48-bit
-coefficients, crossfaded changes, 1024-word uploads); the MAX1000 keeps its smaller
-one.
+ports, status records, the board sensor packet) inside this directory's top level.
+Commands, record formats, the test generator and the self-test host are documented in
+[docs/uart-link.md](../docs/uart-link.md). The IIR EQ: [`rtl/eq/`](../rtl/eq/),
+[docs/eq-iir-design.md](../docs/eq-iir-design.md) (32 biquads per channel, 48-bit
+coefficients, crossfaded changes, 1024-word uploads).
+
+Related documents: [docs/cmoda7-board.md](../docs/cmoda7-board.md) (board facts, pin
+plan, clock plan, resources), [docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md) (how the
+external parts are wired: DIP header, Pmod JA, X501, the coax board, the XIAO),
+[docs/test-rig.md](../docs/test-rig.md) (the test bed PC and its Juli@ for the audio
+checks).
 
 ## Files
 
@@ -41,39 +45,61 @@ one.
 | `clk12m` | L17 | on-board | in | LVCMOS33 | 12 MHz from the FT2232HQ; only counted (sensors) |
 | `uart_rxd` | J17 | on-board | in | LVCMOS33 | USB UART, PC → FPGA (Digilent's `uart_txd_in`) |
 | `uart_txd` | J18 | on-board | out | LVCMOS33, 8 mA, slow, IOB | FPGA → PC (Digilent's `uart_rxd_out`) |
-| `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | row 1, position 1 (optical board by default) |
-| `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | row 1, position 3 |
+| `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | input 1: the optical board (position 1 of its cable W201) |
+| `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 1: the optical board (position 3 of W201) |
 | `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax board's J301-1 (U301's output); on JA-7 until 2026-12-12 |
-| `spdif_out2` | N2 | DIP 22 (`pio22`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | the coax board's J301-3 (R301); on JA-9 until 2026-12-12 |
+| `spdif_out2` | N2 | DIP 22 (`pio22`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax board's J301-3 (R301); on JA-9 until 2026-12-12 |
 | `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
 | `ctl_rxd` | C15 | DIP 5 (`pio5`) | in | LVCMOS33, pull-up | from the XIAO's D9 (R401 at the XIAO); on DIP 27 (T3) until 2026-12-14 |
-| `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input |
+| `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input ([below](#leds-and-button)) |
 | `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high; LD2 straight from the PLL's LOCKED |
 | `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |
 | `clk50m` | N3 | DIP 18 (`pio18`, MRCC P) | in | LVCMOS33, pull-down | oscillator X501 (50 MHz), wired 2026-12-11: the design's clock through the PLL |
 | `vauxp4`, `vauxn4` | G3, G2 | DIP 15 (AIN15) | analog | LVCMOS33 | XADC VAUX4 through the board's 2.32 k / 1 k divider; the 3.3 V rail on the breadboard |
 | `vauxp12`, `vauxn12` | H2, J2 | DIP 16 (AIN16) | analog | LVCMOS33 | XADC VAUX12, the same divider; open |
 
-JA's signal pins have 200 Ω series resistors on the board, and the coax board's output
-is too low through them (about 0.29 Vpp; see
-[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)). So since 2026-12-12
-the coax board connects to DIP pins 21 and 22, which have none, and keeps its parts as
-built ([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
-JA-2, -4 and JA's lower row (JA-7 to JA-10) are not in the design and stay undriven
-(the bitstream's default weak pull-down).
+JA's signal pins have 200 Ω series resistors on the board; the DIP pins have none.
+Through JA's resistors the coax board's output would be too low (about 0.3 Vpp; see
+[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)), so since 2026-12-12
+the coax board connects to DIP pins 21 and 22 and keeps its parts as built
+([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
+Only the optical board uses JA (its upper row); JA-2, -4 and JA's lower row (JA-7 to
+JA-10) are not in the design and stay undriven (the bitstream's default weak
+pull-down). JA-12 is the 3.3 V tap for X501 and the coax board. What the resistors
+change for each daughter board: [docs/cmoda7-board.md](../docs/cmoda7-board.md) and the
+boards' own documents ([optical](../docs/optical-board.md),
+[coax](../docs/coax-board.md)).
 
-**LEDs:** LD1 = tracker locked and output unmuted; LD2 = the PLL on X501 is locked (its
-LOCKED pin, no register: it works with no clock, so DONE lit and LD2 dark means X501 is
-missing or stopped). Until 2026-12-12, LD1 showed the receiver's lock (the RGB's blinking
-shows it too) and LD2 the tracker's lock and unmute. RGB = the selected input, green = input 1 (JA-1), blue = input 2
-(DIP pin 21), red = the generator, blinking while the receiver is not locked; at 1/8 duty
-(Digilent: no more than 50 %). The board's own LEDs: yellow DONE (LD3, near the FPGA)
-and red power (LD5, by the USB connector), as identified on 2026-12-12.
-**Button:** BTN0 cycles the input 1 → 2 → 3 → 1, as USER_BTN on the MAX1000.
+## LEDs and button
+
+What the board shows ([`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd)):
+
+- **LD1** = the tracker is locked and the output is unmuted.
+- **LD2** = the PLL on X501 is locked: its LOCKED pin, no register, so it works with no
+  clock; DONE lit and LD2 dark means X501 is missing or stopped.
+- **RGB LED LD0** = the selected input: green = input 1 (JA-1, optical), blue = input 2
+  (DIP pin 21, coax), red = the generator. It blinks (about 1.35 Hz: bit 25 of a
+  90.625 MHz counter) while the receiver is not locked and is steady when it is, so it
+  also shows that the design runs. Driven at 1/8 duty (Digilent: no more than 50 %;
+  steady on is glaring).
+- The board's own LEDs: yellow DONE (LD3, near the FPGA) and red power (LD5, by the USB
+  connector), as identified on 2026-12-12.
+
+Until 2026-12-12, LD1 showed the receiver's lock (the RGB's blinking shows it too) and
+LD2 the tracker's lock and unmute.
+
+**Button:** BTN0 (debounced, sampled every 2^20 clocks = 11.6 ms) cycles the input
+1 → 2 → 3 → 1, with the same switch gap as the `I` command
+([docs/uart-link.md](../docs/uart-link.md#design)). The source rate is changed with `R`
+over the UART.
+
+Checked on the board 2026-12-12: input 1 with no signal blinks the RGB green;
+`host/selftest.py --select 3` (the generator) turns it steady red and lights LD1 and LD2.
+Not checked yet: the RGB's blue, the button, LD2 with X501 unplugged.
 
 ## Clock
 
-Clock plan D ([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#clock),
+Clock plan D ([docs/cmoda7-board.md](../docs/cmoda7-board.md#clock),
 `cmoda7_clock`): a `PLLE2_BASE` on X501, D = 1, M = 29 (VCO 1450 MHz), CLKOUT0 / 4 =
 **362.5 MHz** for the two OSERDESE2 (4:1 SDR), CLKOUT1 / 16 = **90.625 MHz** for
 everything else (`G_CLK_HZ` = 90_625_000). The output rate is 90.625 MHz / 1888 =
@@ -90,7 +116,7 @@ register) is then dark. A watchdog on CFGMCLK, the FPGA's configuration oscillat
 2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts or comes
 back. The sensor packet (`V`, format 2) reports the lock losses and watchdog resets since
 configuration, and X501's frequency from a count of the 12 MHz (with the 12 MHz as the
-reference; `selftest.py --sensors`).
+reference; `host/selftest.py --sensors`).
 
 Until 2026-12-12 (clock step 1): an MMCM made 98.3077 MHz from the 12 MHz (12 × 53.25 /
 6.5), with 2048 clocks per output sample; step 2 (plan D's frequencies from the 12 MHz)
@@ -113,9 +139,10 @@ verifies the flash, then reboots the FPGA from it (up to 4–5 minutes, mostly t
 **Write this project's image to the flash before connecting any daughter board**: the
 flash image is what drives the pins at power-up.
 
-Test host: `uv run python max1000/host/selftest.py --board cmoda7 ...`. It finds the
-Cmod's USB UART by its FTDI serial number, 210328BF9F3DB (port B of the FT2232H; port A,
-210328BF9F3DA, is the JTAG); `--port COMx` overrides.
+Test host: `uv run python host/selftest.py ...`
+([docs/uart-link.md](../docs/uart-link.md#self-test)). It finds the Cmod's USB UART by
+its FTDI serial number, 210328BF9F3DB (port B of the FT2232HQ; port A, 210328BF9F3DA,
+is the JTAG); `--port COMx` overrides.
 
 ## Results
 
@@ -136,7 +163,7 @@ and resampler, 84 % of its delay routing: placement varies between builds.) The
 oscillator counter's crossing into the system clock meets its 10 ns bound. The figures
 below are the build before the sensors.
 
-Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06, with the Cmod A7's own IIR EQ
+Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06, with the Cmod A7's IIR EQ
 (`eq_block`: 32 biquads, crossfades):
 
 | Resource | Used | Available | |
@@ -149,17 +176,15 @@ Vivado 2026.2, `cmoda7/build.sh`, 2026-12-06, with the Cmod A7's own IIR EQ
 | MMCME2_ADV, BUFGCTRL | 1, 1 | 5, 32 | |
 
 Timing at 98.3077 MHz: **setup slack +2.287 ns**, hold +0.021 ns, all constraints met;
-the build takes about 4 minutes. (The same day's first build, still with the MAX1000's
-EQ: 4,753 LUTs, 647 of them LUT RAM for that EQ's memories, 4,525 registers, 5 block
-RAM tiles, 8 DSP48E1, setup +2.157 ns.) The reset register is replicated (`max_fanout` 128 in the top):
-with one register driving several thousand flip-flops the worst path was its 8 ns of
-routing and the setup slack only +0.87 ns.
+the build takes about 4 minutes. (The same day's first build, before this EQ, carried
+the retired MAX1000's smaller EQ, in git history up to commit 59794ce: 4,753 LUTs, 647
+of them LUT RAM for that EQ's memories, 4,525 registers, 5 block RAM tiles, 8 DSP48E1,
+setup +2.157 ns.) The reset register is replicated (`max_fanout` 128 in the top): with
+one register driving several thousand flip-flops the worst path was its 8 ns of routing
+and the setup slack only +0.87 ns.
 
-Notes from the build: the Cmod A7's EQ has both memories in block RAM; the MAX1000's
-EQ, when it was in this build, had them in LUT RAM, because Vivado folded their read
-registers into the DSP slices
-([docs/cmod-a7-transition.md](../docs/cmod-a7-transition.md#43-rtl-attributes)). No
-attribute in the RTL is needed for Vivado.
+Note from the build: the EQ has both memories in block RAM, and no attribute in the RTL
+is needed for Vivado ([docs/cmoda7-board.md](../docs/cmoda7-board.md), RTL attributes).
 
 ### On the board
 
@@ -167,14 +192,15 @@ attribute in the RTL is needed for Vivado.
 manager sees the xc7a35t (IDCODE 0362D093) on the Digilent JTAG target
 `210328BF9F3DA`; the USB UART is COM5 on this PC. The 2026-12-11 build (the same
 figures as above) loaded into SRAM in 22 s with `cmoda7/program.sh`, and
-`selftest.py --board cmoda7 --no-audio --rates off,32k,44.1k,48k,88.2k,96k` passed: on
+`host/selftest.py --no-audio --rates off,32k,44.1k,48k,88.2k,96k` passed: on
 the generator (input 3) the receiver and tracker lock at every rate within 0.12 s, the
 tracker period is within 0.01 ppm of the NCO's, no link, parity or coding errors,
 glitches concealed, non-audio mutes and unmutes, the EQ reports itself as the A7's
 (32 biquads, 1024-word uploads), rejects an incomplete upload and commits, with
-crossfade, and returns to flat; source off unlocks and mutes. Inputs 1 and 2 (JA-1,
-JA-7, open) show no activity and stay muted. Not checked yet: the audio (needs the coax
-output wired to the test bed's Juli@), the LEDs and the button, the flash image.
+crossfade, and returns to flat; source off unlocks and mutes. Inputs 1 and 2 (then JA-1
+and JA-7, both open) show no activity and stay muted. Not checked yet at that point: the
+audio (needs the coax output wired to the test bed's Juli@), the LEDs and the button,
+the flash image.
 
 The flash (IC3) is a **Macronix MX25L3233F** (rev. C board; `program.sh --flash macronix`):
 Vivado prints its JEDEC ID, `Mfg ID : c2   Memory Type : 20   Memory Capacity : 16`, on any
@@ -184,7 +210,7 @@ development PC as `cmoda7/build/factory_flash.mcs` (git-ignored).
 
 Board sensors, 2026-12-11 (X501 wired on the breadboard: output straight to DIP pin 18,
 3.3 V from JA-12 through DIP pin 15's row, 100 nF; [docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#3-the-50-mhz-oscillator-x501)):
-`selftest.py --board cmoda7 --sensors` passes: die 42.1 °C, VCCINT 1.000 V, VCCAUX
+`host/selftest.py --sensors` passes: die 42.1 °C, VCCINT 1.000 V, VCCAUX
 1.794 V, VCCBRAM 1.000 V, **3.3 V rail 3.279 V** (DIP pin 15), DIP pin 16 0.012 V (open),
 **X501 50.000128 MHz** (+2.6 ppm against the system clock from the board's 12 MHz).
 2026-12-12, with the trial PLL: **the PLL on X501 locks** (plan D's settings, VCO
@@ -193,8 +219,8 @@ Vivado's hardware manager read the same XADC over JTAG (41.5 °C, VCCAUX 1.795 V
 0.988 V = 3.280 V at the pin), which confirms the conversions. With this build the
 status-only self-test (`--no-audio --rates off,32k,44.1k,48k,88.2k,96k`) passes again.
 
-2026-12-12, **clock plan D on the board** (SRAM; X501 on DIP pin 18): `selftest.py --board
-cmoda7 --sensors` passes: the PLL locked, 0 lock losses, 0 watchdog resets; the 12 MHz
+2026-12-12, **clock plan D on the board** (SRAM; X501 on DIP pin 18): `host/selftest.py
+--sensors` passes: the PLL locked, 0 lock losses, 0 watchdog resets; the 12 MHz
 counts 11.999971 MHz by the X501 clock, so **X501 = 50.000119 MHz** (+2.4 ppm; it read
 50.000128 and 50.000103 MHz in the 12 MHz build); 42.6 °C, the rail 3.281 V. The
 status-only self-test (`--no-audio --rates off,32k,44.1k,48k,88.2k,96k`) passes at every
@@ -209,18 +235,18 @@ serializers' output), LD2 with X501 unplugged.
 factory image is in `cmoda7/build/factory_flash.mcs`.
 
 2026-12-12, **the coax board on DIP pins 21 and 22** (SRAM first, then written to the
-flash the same day and booted from it: `--sensors` and the tone checks pass again): the build met timing (+2.889 ns setup), `--sensors` passes (the 3.3 V
-rail 3.279 V with the coax board on it). **First audio through the serializers:** the
-full self-test with audio on the generator (`selftest.py --board cmoda7`, output on
-DIP pin 22 → coax board → Juli@ coax in) passes: tones within 0.001 ppm of the exact
-value, THD+N −107.7 / −107.9 dB, glitch concealment, non-audio mute, the EQ upload,
-crossfade, bypass and edit, the generator's sine, channel routing, silence, white and
-pink noise and the sweep (48001 output samples per sweep, as 1888 clocks per output
-gives). The first run failed the dual-sine tone (+6.17 ppm, so the sine fit's THD+N
-−29 dB) once, the first recording after the test bed came back up; five reruns, two of
-them right after a fresh lock, gave 0.000 ppm (cause not found).
-Input 2 (DIP pin 21) is not
-tested: only the coax output is plugged in (the pin shows no activity, as expected).
+flash the same day and booted from it: `--sensors` and the tone checks pass again): the
+build met timing (+2.889 ns setup), `--sensors` passes (the 3.3 V rail 3.279 V with the
+coax board on it). **First audio through the serializers:** the full self-test with
+audio on the generator (`host/selftest.py`, output on DIP pin 22 → coax board → Juli@
+coax in) passes: tones within 0.001 ppm of the exact value, THD+N −107.7 / −107.9 dB,
+glitch concealment, non-audio mute, the EQ upload, crossfade, bypass and edit, the
+generator's sine, channel routing, silence, white and pink noise and the sweep (48001
+output samples per sweep, as 1888 clocks per output gives). The first run failed the
+dual-sine tone (+6.17 ppm, so the sine fit's THD+N −29 dB) once, the first recording
+after the test bed came back up; five reruns, two of them right after a fresh lock, gave
+0.000 ppm (cause not found). Input 2 (DIP pin 21) is not tested: only the coax output is
+plugged in (the pin shows no activity, as expected).
 
 2026-12-12, **one-hour soak** of the flash build (20:52–21:55): 28 rounds, each
 `--sensors` and then the full self-test with audio at every rate (`--rates
@@ -231,3 +257,10 @@ with no CRC error, FPGA drop or FIFO overflow; X501 50.000103–50.000119 MHz (+
 watchdog reset). The +6.17 ppm tone error of the first run that day did not recur, which
 points at the Juli@'s first recording after the test bed started rather than at the
 FPGA (not confirmed).
+
+2026-12-14: the XIAO ESP32C6 on the control port (DIP pins 4 and 5, through R401/R402
+1 kΩ): `esp32/host/check_api.py --host eq.local` passed over the real UART link (a
+whole 1,024-word bank committed), and a `host/selftest.py --sensors` run on USB in the
+same session passed, the status record counting frames per port (USB 1, XIAO 43)
+([docs/control-board.md](../docs/control-board.md#checks-and-tests)). The coax board is
+disconnected since the same day, so the audio checks can't run (`--no-audio`).

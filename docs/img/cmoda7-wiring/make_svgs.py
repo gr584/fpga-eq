@@ -1,25 +1,28 @@
-"""Draw the wiring diagrams for docs/cmoda7-wiring.md as SVG files.
+"""Draw the wiring diagrams for docs/cmoda7-wiring.md and docs/test-rig.md as SVG files.
 
 Standard library only. Run from the repo root:
 
     uv run python docs/img/cmoda7-wiring/make_svgs.py
 
-Shared drawing kit: docs/img/svgkit.py (also used by the MAX1000's drawings). Running
-the script rewrites every drawing and deletes any other .svg in this folder.
+Shared drawing kit: docs/img/svgkit.py (also used by the daughter boards' and the
+control board's drawings). Running the script rewrites every drawing and deletes any
+other .svg in this folder.
 
 Designators on the Cmod A7's side: 5xx for parts off the board (the oscillator X501
 with R501 and C501); the Cmod's own parts keep Digilent's names (JA, J3, BTN0, LD1).
-The 1xx of the MAX1000 carrier are not reused, so old notes can't be mistaken.
+1xx is not used (it belonged to an earlier board's carrier), so old notes can't be
+mistaken.
 
-Drawings: dip-header, osc-x501, ja-header.
+Drawings: dip-header, osc-x501, ja-header, test-setup.
 """
 
+import math
 import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import svgkit  # noqa: E402  (docs/img/svgkit.py: Sheet, colours, pads)
-from svgkit import (BORDER, GND, INK, KINDS, MUTED, PWR, SIG, WARN,  # noqa: E402,F401
+from svgkit import (BORDER, FILL, GND, INK, KINDS, MUTED, PWR, SIG, WARN,  # noqa: E402,F401
                     Sheet, pad)
 
 svgkit.start(Path(__file__).resolve().parent)
@@ -144,7 +147,8 @@ def dip_header():
         "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
         "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
         "rail: 'V' command, selftest.py --sensors.",
-        "Coax board (2026-12-12, ringed blue): input 2 on pin 21 (from U301 through "
+        "Coax board (wired 2026-12-12, disconnected since 2026-12-14; ringed blue): "
+        "input 2 on pin 21 (from U301 through "
         "R308), its output network (R301) on pin 22; its GND from the breadboard's GND "
         "rail (pin 25), its 3.3 V from pin 15's row. Pin 24 (VU, 5 V) is two rows below "
         "the output: keep pin 23's row empty.",
@@ -280,7 +284,7 @@ JA_TOP = [(1, "spdif_in1", "G17", "sig"), (2, "unused", "G19", "free"),
           (5, "GND", "", "gnd"), (6, "3.3 V", "", "pwr")]
 JA_BOT = [(7, "unused", "H17", "free"), (8, "unused", "H19", "free"),
           (9, "unused", "J19", "free"), (10, "unused", "K18", "free"),
-          (11, "GND", "", "gnd"), (12, "3.3 V → X501", "", "pwr")]
+          (11, "GND", "", "gnd"), (12, "3.3 V → X501, coax", "", "pwr")]
 
 
 def ja_header():
@@ -358,9 +362,10 @@ def ja_header():
         "3.3 V on pins 6 and 12, GND on pins 5 and 11, in both rows. The 3.3 V is the "
         "board's own rail (VCC3V3, 0.6 A regulator, shared with the FPGA's I/O, the SRAM "
         "and the USB chip): it is off whenever the Cmod is off.",
-        "In use (2026-12-11): pin 12 feeds 3.3 V to the breadboard row of DIP pin 15, "
-        "which powers the oscillator X501 (and, once wired, the coax board). Nothing "
-        "else is connected.",
+        "In use: pin 12 feeds 3.3 V to the breadboard row of DIP pin 15, which powers "
+        "the oscillator X501 (since 2026-12-11) and the coax board (wired 2026-12-12, "
+        "disconnected since 2026-12-14). The optical board (planned) goes on the upper "
+        "row through W201.",
         "Every signal pin passes a 200 Ω series resistor on the board. While this "
         "project's bitstream runs, pin 3 carries the S/PDIF output and pin 1 is an input "
         "with a pull-up (the optical board's row). The lower row's signal pins are "
@@ -370,7 +375,219 @@ def ja_header():
     s.save()
 
 
+# ---------------------------------------------------------------------------
+# Test rig overview (docs/test-rig.md)
+# ---------------------------------------------------------------------------
+GREY_PAIRS = ((-3.2, "#8c959f", "#57606a", 13), (3.2, "#8c959f", "#57606a", 17))
+
+
+def box(s, x, y, w, h, title, sub=None, fill="#ffffff", stroke=INK, dash=None,
+        tsize=14):
+    s.rect(x, y, w, h, rx=10, fill=fill, stroke=stroke, sw=1.6, dash=dash)
+    s.text(x + 14, y + 23, title, size=tsize, weight="600")
+    if sub:
+        s.text(x + 14, y + 41, sub, size=12, color=MUTED)
+
+
+def chip(s, x, y, w, h, title, sub=None, fill="#ffffff", dash=None):
+    s.rect(x, y, w, h, rx=7, fill=fill, stroke=INK, sw=1.4, dash=dash)
+    if sub:
+        s.text(x + w / 2, y + h / 2 - 3, title, size=13, anchor="middle", weight="600")
+        s.text(x + w / 2, y + h / 2 + 14, sub, size=12, anchor="middle", color=MUTED)
+    else:
+        s.text(x + w / 2, y + h / 2 + 5, title, size=13, anchor="middle",
+               weight="600")
+
+
+def _densify(pts, r=12, step=2.0):
+    """Points along a polyline with its corners rounded (radius r), at most
+    step px apart: [(x, y, arc length)]."""
+    P = [(float(x), float(y)) for x, y in pts]
+    path = [P[0]]
+    for i in range(1, len(P) - 1):
+        (x0, y0), (x1, y1), (x2, y2) = P[i - 1], P[i], P[i + 1]
+        d0, d1 = math.hypot(x1 - x0, y1 - y0), math.hypot(x2 - x1, y2 - y1)
+        rr = min(r, d0 / 2, d1 / 2)
+        a = (x1 - (x1 - x0) / d0 * rr, y1 - (y1 - y0) / d0 * rr)
+        b = (x1 + (x2 - x1) / d1 * rr, y1 + (y2 - y1) / d1 * rr)
+        path.append(a)
+        for k in range(1, 8):
+            t = k / 8
+            path.append(((1 - t) ** 2 * a[0] + 2 * (1 - t) * t * x1 + t * t * b[0],
+                         (1 - t) ** 2 * a[1] + 2 * (1 - t) * t * y1 + t * t * b[1]))
+        path.append(b)
+    path.append(P[-1])
+    out, acc = [(path[0][0], path[0][1], 0.0)], 0.0
+    for (xa, ya), (xb, yb) in zip(path, path[1:]):
+        d = math.hypot(xb - xa, yb - ya)
+        if d < 1e-9:
+            continue
+        n = max(1, math.ceil(d / step))
+        for k in range(1, n + 1):
+            out.append((xa + (xb - xa) * k / n, ya + (yb - ya) * k / n,
+                        acc + d * k / n))
+        acc += d
+    return out
+
+
+def cable_link(s, *pts, sep=1.6, lead=6, r=8, w=1.4):
+    """A daughter-board cable (two twisted pairs) in an overview, drawn grey: each
+    pair makes a whole number of twists between straight leads at both ends."""
+    d = _densify(list(pts), r=r)
+    total = d[-1][2]
+    span = max(total - 2 * lead, 1.0)
+    tang = []
+    for i in range(len(d)):
+        a, b = d[max(i - 1, 0)], d[min(i + 1, len(d) - 1)]
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        ln = math.hypot(dx, dy) or 1.0
+        tang.append((dx / ln, dy / ln))
+    for off, ca, cb, lay in GREY_PAIRS:
+        k = max(1, round(span / lay))
+        for sg, col in ((1, ca), (-1, cb)):
+            line = []
+            for (x, y, sa), (tx, ty) in zip(d, tang):
+                u = min(max(sa - lead, 0.0), span)
+                o = off + sg * sep * math.cos(2 * math.pi * k * u / span)
+                line.append((round(x - ty * o, 1), round(y + tx * o, 1)))
+            s.wire(*line, net=col, w=w)
+
+
+def coax_link(s, *pts):
+    s.wire(*pts, net=SIG, w=3, arrow=True)
+
+
+def hop_line(s, pts, hop_x, net=SIG, w=1.8, r=6, arrow=True):
+    """Polyline whose first segment (horizontal, left to right) hops over a
+    vertical wire at hop_x."""
+    (x0, y0), rest = pts[0], pts[1:]
+    d = f"M{x0},{y0} L{hop_x - r},{y0} a{r},{r} 0 0 1 {2 * r},0"
+    d += "".join(f" L{x},{y}" for x, y in rest)
+    mk = f' marker-end="url(#a{s._mk(net)})"' if arrow else ""
+    s.el.append(f'<path d="{d}" fill="none" stroke="{net}" stroke-width="{w}" '
+                f'stroke-linejoin="round" stroke-linecap="round"{mk}/>')
+
+
+def hdr_strip(s, x, y, h, name, rows):
+    """Dark header strip on a board's edge; rows: (y, pin, label, colour)."""
+    s.rect(x, y, 52, h, rx=0, fill="#2d333b", stroke="#2d333b", sw=1)
+    s.text(x + 26, y - 6, name, size=12.5, anchor="middle", weight="600")
+    for py, num, lab, col in rows:
+        s.text(x + 26, py + 4.5, num, size=12.5, anchor="middle", color="#ffffff",
+               weight="700")
+        s.text(x + 62, py + 4.5, lab, size=12.5, color=col, weight="600")
+
+
+def legend(s, y, items, x=30):
+    for kind, t in items:
+        if kind == "fibre":
+            s.fibre((x, y), (x + 36, y), arrow=False)
+        elif kind == "coax":
+            s.wire((x, y), (x + 36, y), net=SIG, w=3)
+        elif kind == "wire":
+            s.wire((x, y), (x + 36, y), net=SIG, w=1.8)
+        elif kind == "cable":
+            cable_link(s, (x, y), (x + 36, y))
+        else:
+            s.wire((x, y), (x + 36, y), net=GND, w=2.5, dash="2 5" if kind == "lan"
+                   else None)
+        s.text(x + 44, y + 4.5, t, size=12.5, color=MUTED)
+        x += 60 + len(t) * 6.9
+
+
+def test_setup():
+    s = Sheet("test-setup", 900, 740, "Test rig (hardware-in-the-loop) with the Cmod A7",
+              "The test bed PC plays and records S/PDIF; the optical board on JA, the coax "
+              "board on DIP pins 21/22; a UART command picks the input.")
+    box(s, 24, 96, 250, 360, "Test bed PC (phenom)", "Debian, reached over ssh",
+        fill=FILL)
+    s.rect(40, 140, 218, 84, rx=8, fill="#ffffff", stroke=INK, sw=1.4)
+    s.text(54, 162, "VIA VT1708S (onboard)", size=13.5, weight="600")
+    s.text(54, 179, "own crystal, no input", size=12, color=MUTED)
+    s.rect(40, 240, 218, 204, rx=8, fill="#ffffff", stroke=INK, sw=1.4)
+    s.text(54, 262, "ESI Juli@ (PCI)", size=13.5, weight="600")
+    s.text(54, 279, "48 kHz; IEC958 In to record", size=12, color=MUTED)
+    for py, t in ((206, "optical out (44.1–192k)"), (312, "optical out (≤ 96 kHz)"),
+                  (372, "coax out"), (426, "coax in")):
+        s.text(244, py + 4.5, t, size=12.5, anchor="end")
+        s.rect(252, py - 6, 12, 12, rx=2, fill=INK, stroke=INK, sw=1)
+
+    # the daughter boards
+    box(s, 316, 96, 208, 170, "Optical board", "JA upper row · W201 · input 1",
+        fill=FILL, stroke=WARN, dash="6 4")
+    s.text(510, 119, "planned", size=12, anchor="end", color=WARN, weight="600")
+    chip(s, 330, 150, 170, 44, "U201 PLR135", "optical receiver")
+    chip(s, 330, 206, 170, 44, "U202 PLT133", "optical transmitter")
+    box(s, 316, 300, 208, 162, "Coax board", "DIP 21/22 · W301 · input 2",
+        fill=FILL)
+    chip(s, 330, 350, 180, 44, "J305 → T302 → U301", "coax in")
+    chip(s, 330, 404, 180, 44, "R301 … T301 → J304", "coax out")
+
+    # optical: Juli@ or VT1708S into U201 (one TOSLINK plug)
+    s.fibre((264, 312), (296, 312), (296, 206), arrow=False)
+    s.fibre((264, 206), (296, 206), (296, 172), (326, 172))
+    s.text(302, 262, "or", size=12, color=MUTED, halo="#ffffff")
+    s.fibre((500, 228), (512, 228), (512, 283), (480, 283))
+    s.text(474, 287, "loopback or soundbar", size=12, anchor="end", color=MUTED)
+    # coax: the recording loop
+    coax_link(s, (264, 372), (326, 372))
+    coax_link(s, (330, 426), (268, 426))
+    s.lines(316, 480, ["J304 → Juli@ coax in records the output;",
+                       "isolated by T301, T302"], size=12, color=MUTED, step=15)
+
+    # the Cmod A7 with JA, the DIP pins and the FPGA's input selector
+    box(s, 590, 96, 286, 384, "Cmod A7-35T", None, fill=FILL)
+    s.text(866, 119, "Artix-7, 90.625 MHz", size=12, anchor="end", color=MUTED)
+    hdr_strip(s, 590, 150, 122, "JA",
+              [(166, "1", "in1", SIG), (188, "3", "out1", SIG), (210, "5", "GND", GND),
+               (232, "6", "3.3 V", PWR), (260, "12", "tap", PWR)])
+    s.wire((592, 246), (640, 246), net="#8c959f", w=1.2)
+    hdr_strip(s, 590, 296, 54, "DIP", [(310, "21", "in2", SIG), (332, "22", "out2", SIG)])
+    cable_link(s, (524, 199), (590, 199))
+    cable_link(s, (524, 381), (556, 381), (556, 321), (590, 321))
+    s.text(557, 186, "W201", size=11.5, anchor="middle", color=MUTED)
+    s.text(540, 404, "W301", size=11.5, anchor="middle", color=MUTED)
+    # input selector: each input arrow meets its own line; in2 hops over the
+    # transmitter's line to out1
+    s.rect(712, 150, 154, 118, rx=7, fill="#ffffff", stroke=INK, sw=1.4)
+    s.text(789, 259, "input selector", size=13, anchor="middle", weight="600")
+    s.text(722, 170, "1: JA-1 (optical)", size=12, color=MUTED)
+    s.lines(722, 214, ["2: DIP 21 (coax)", "3: test signals"], size=12, color=MUTED,
+            step=22)
+    s.wire((680, 166), (710, 166), net=SIG, w=1.8, arrow=True)
+    hop_line(s, [(680, 310), (707, 310), (707, 210), (710, 210)], 701)
+    chip(s, 770, 282, 96, 40, "test", "signals (3)")
+    s.wire((818, 282), (818, 270), net=SIG, w=1.8, arrow=True)
+    chip(s, 712, 336, 154, 50, "receiver → ASRC", "→ EQ → transmitter")
+    s.wire((740, 268), (740, 334), net=SIG, w=1.8, arrow=True)
+    # both outputs from the transmitter
+    s.wire((712, 361), (701, 361), (701, 188), (684, 188), net=SIG, w=1.8,
+           arrow=True)
+    s.wire((701, 332), (684, 332), net=SIG, w=1.8, arrow=True)
+    s.dot(701, 332, SIG)
+    chip(s, 712, 404, 154, 46, "UART × 2", "commands, status")
+    chip(s, 600, 404, 96, 46, "PLL", "← X501, DIP 18")
+
+    # XIAO on the breadboard, its UART on DIP 4/5, 5 V from VU
+    box(s, 316, 516, 230, 58, "XIAO ESP32C6 (U401)", "Wi-Fi web page; 5 V from VU",
+        tsize=13)
+    s.wire((546, 545), (760, 545), (760, 452), net=SIG, w=1.8)
+    s.text(650, 538, "UART, DIP 4/5", size=12, anchor="middle", color=MUTED)
+
+    box(s, 600, 590, 276, 76, "Windows dev PC", "Vivado, programming,")
+    s.text(614, 649, "host/selftest.py (COM5)", size=12, color=MUTED)
+    s.wire((830, 452), (830, 590), net=GND, w=2.5)
+    s.lines(838, 512, ["USB:", "JTAG,", "UART"], size=12, color=MUTED, step=15)
+    s.wire((600, 640), (149, 640), (149, 456), net=GND, w=2.5, dash="2 5")
+    s.text(400, 633, "LAN (ssh)", size=12, color=MUTED)
+    legend(s, 700, [("fibre", "TOSLINK fibre"), ("coax", "coax, isolated (T301, T302)"),
+                    ("cable", "cable (two twisted pairs)"), ("usb", "USB"),
+                    ("lan", "LAN")])
+    s.h = 728
+    s.save()
+
+
 if __name__ == "__main__":
-    for f in (dip_header, osc_x501, ja_header):
+    for f in (dip_header, osc_x501, ja_header, test_setup):
         f()
     svgkit.finish()

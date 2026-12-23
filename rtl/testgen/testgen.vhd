@@ -41,10 +41,11 @@
 -- (dl - 2^17 and u - 2^17 are just the 17-bit fraction with a '1' on top as an 18-bit
 -- signed operand.)
 --
--- Memories (inferred M9K): sine quarter wave 1024 x 23 (3), EXP2 512 x 17 (1), level
--- and pink coefficients 256 x 23 (1), pink states 16 x 26 RAM (1, only with G_PINK).
--- Reads have two registers (M9K address and output register). The pink states are not
--- cleared: a flag (pz) makes the first frame after a restart read them as zero.
+-- Memories (inferred): sine quarter wave 1024 x 23 and EXP2 512 x 17 ROMs (block RAM
+-- in Vivado), level and pink coefficients 256 x 23 ROM and, only with G_PINK, pink
+-- states 16 x 26 RAM (these two in LUTs in Vivado, 2026-12-06). Reads have two
+-- registers (address and output register). The pink states are not cleared: a flag
+-- (pz) makes the first frame after a restart read them as zero.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -134,8 +135,6 @@ architecture rtl of testgen is
   signal srom : srom_t := init_srom;
   signal erom : erom_t := init_erom;
   signal lrom : lrom_t := init_lrom;
-  attribute romstyle : string;
-  attribute romstyle of srom, erom, lrom : signal is "M9K";
 
   signal saddr : natural range 0 to 1023 := 0;
   signal eaddr : natural range 0 to 511 := 0;
@@ -243,8 +242,6 @@ begin
   gen_pram : if G_PINK generate
     signal pram : pram_t;
     signal rq1  : std_logic_vector(25 downto 0) := (others => '0');
-    attribute ramstyle : string;
-    attribute ramstyle of pram : signal is "M9K";
   begin
     p_pram : process (clk)
     begin

@@ -1,4 +1,4 @@
-/* The FPGA's UART protocol; see fpga_proto.h. Mirrors max1000/host/selftest_proto.py. */
+/* The FPGA's UART protocol; see fpga_proto.h. Mirrors host/selftest_proto.py. */
 #include "fpga_proto.h"
 
 #include <string.h>
@@ -53,7 +53,7 @@ uint32_t fpga_eq_crc(const uint32_t *words, size_t n)
 
 size_t fpga_eq_bank_words(uint8_t kind, uint8_t stage_log2)
 {
-    return (size_t)1 << (stage_log2 + (kind == FPGA_EQ_KIND_A7 ? 5 : 4));
+    return kind == FPGA_EQ_KIND_A7 ? (size_t)1 << (stage_log2 + 5) : 0;
 }
 
 void fpga_cmd_frame(uint8_t out[FPGA_CMD_LEN], char cmd, uint32_t value)
@@ -87,7 +87,7 @@ void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t *payload, 
     uint8_t p[FPGA_STATUS_LEN] = {0};
     memcpy(p, payload, len < sizeof p ? len : sizeof p);
     const uint8_t f = p[0], r = p[1];
-    const uint8_t e = len > 62 ? p[62] : 4; /* before version 5: the MAX1000's EQ */
+    const uint8_t e = len > 62 ? p[62] : 4; /* before version 5: kind 0, as selftest_proto */
 
     memset(st, 0, sizeof *st);
     st->seq = seq;

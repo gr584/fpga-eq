@@ -30,8 +30,9 @@
 --     negated for low intervals); skew follows them with a first-order loop (1/64 per
 --     interval).  It runs while decoding, locked or not.
 --   With the intervals corrected, the margin is +/- 0.5 UI again, minus one clock of
---   quantization and the jitter: at 96 kHz (8 clocks per UI) about +/- 1.5 clocks of
---   edge jitter on top of any skew up to ~0.4 UI.
+--   quantization and the jitter: at 96 kHz (8 clocks per UI at 98.304 MHz) about +/- 1.5
+--   clocks of edge jitter on top of any skew up to ~0.4 UI (a little less at the Cmod
+--   A7's 90.625 MHz, 7.4 clocks per UI).
 --
 -- Lock: 17 consecutive good subframes (right preamble order and length, parity OK)
 -- and two successive equal rate measurements.  Unlock: silence timeout; no complete
@@ -101,10 +102,12 @@ architecture rtl of spdif_rx is
     return r;
   end function;
 
-  -- Edge-silence timeout: ~4 UI at 32 kHz (96 clocks at 98.304 MHz).
+  -- Edge-silence timeout: ~4 UI at 32 kHz (96 clocks at the simulation default of
+  -- 98.304 MHz, 89 at the Cmod A7's 90.625 MHz).
   constant C_TIMEOUT  : natural := (4 * G_CLK_HZ) / 4_096_000 + 1;
   constant IV_W       : natural := clog2(C_TIMEOUT + 1);          -- interval width
-  -- Smallest acceptable 6-UI pair: UI = 6 clocks at 98.3 MHz (between 96 and 176.4 kHz).
+  -- Smallest acceptable 6-UI pair: UI = 6 clocks at 98.304 MHz, 36 clocks (33 at
+  -- 90.625 MHz; a 96 kHz pair is 44, a 176.4 kHz pair 24 there).
   constant C_PAIR_MIN : natural := (6 * G_CLK_HZ) / 16_384_000;
   constant UQ_W       : natural := clog2((512 * C_TIMEOUT) / 3 + 1) + 1;  -- ui_q9 width
   constant TH_W       : natural := UQ_W;                          -- thresholds, clocks * 16

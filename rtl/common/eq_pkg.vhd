@@ -1,5 +1,5 @@
 -- Shared types and constants for the FPGA room-correction design.
--- Portable VHDL-2008 subset (must stay accepted by Quartus Prime Lite).
+-- Portable VHDL-2008 subset (must stay accepted by Vivado: tools/vivado_check.sh).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -24,12 +24,15 @@ package eq_pkg is
   constant RATE_88K2    : rate_t := "100";
   constant RATE_96K     : rate_t := "101";
 
-  -- System clock. On the MAX1000 the PLL makes 12 MHz * 213 / 26 = 98.3077 MHz
-  -- (+35 ppm from nominal); logic must not depend on the exact value.
+  -- System clock: the default of the G_CLK_HZ generics (spdif_rx, eq_rx_asrc) and the
+  -- clock most testbenches run at, 2048 x 48 kHz. The Cmod A7 runs at 90.625 MHz (clock
+  -- plan D: 50 MHz * 29 / 16), set by cmoda7_top; logic must not depend on the exact
+  -- value.
   constant CLK_HZ_NOMINAL : natural := 98_304_000;
 
   -- Output sample rate = clk / OUT_DIV = 48 kHz nominal: the default of eq_rx_asrc's
-  -- G_OUT_DIV, for 98.3 MHz. The Cmod A7 (clock plan D, 90.625 MHz) uses 1888.
+  -- G_OUT_DIV, for 98.304 MHz. The Cmod A7 (clock plan D, 90.625 MHz) uses 1888, set
+  -- by cmoda7_top.
   constant OUT_DIV : natural := 2048;
 
   -- Resampler buffer and position formats (shared by asrc_datapath and asrc_track).

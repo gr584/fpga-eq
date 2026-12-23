@@ -1,5 +1,7 @@
--- Simulation of the board core (rtl/system/eq_board_core.vhd; the PLL and the
--- reset of max1000_top replaced by the testbench clock and reset).
+-- Simulation of the board core (rtl/system/eq_board_core.vhd; the clock tile, the
+-- reset and the output serializers of cmoda7_top replaced by the testbench clock and
+-- reset). The core's EQ is rtl/eq's, 2^G_EQ_STAGE_LOG2 biquads per channel (default 5,
+-- as built), in bypass except in the 'eq' test.
 --
 -- The core's UART output is received here with ideal bit timing (1 Mbaud, sampled in
 -- the middle of each bit, stop bit checked) and written to uart.txt, one byte per line
@@ -8,17 +10,17 @@
 -- per line: "A B flags", flags b0 muted, b1 rx locked, b2 tracker locked, b3 internal
 -- source on, b4 the generator started a sweep since the previous output, b6..5 the
 -- selected input. The VUnit post_check (vunit_cfg.py) parses uart.txt with the host's
--- parser (max1000/host/selftest_proto.py) and checks the status records and the audio.
+-- parser (host/selftest_proto.py) and checks the status records and the audio.
 --
--- External sources (G_EXT_ON): two spdif_tx here, on spdif_in1 (J6-1) and spdif_in2
--- (J6-7), each with its own NCO (128 * fs * (1 + ppm), as the core's internal source) and
--- consumer PCM channel status; channels A and B carry -1 dBFS sines with an integer phase
--- step k per frame on 4096 points (B 90 degrees later), so the post_check knows each
--- output tone exactly: cycles per output sample = k * ui_inc / 2^40. With G_EXT_ON =
--- false both lines stay '0'.
+-- External sources (G_EXT_ON): two spdif_tx here, on spdif_in1 (JA-1) and spdif_in2
+-- (DIP pin 21), each with its own NCO (128 * fs * (1 + ppm), as the core's internal
+-- source) and consumer PCM channel status; channels A and B carry -1 dBFS sines with an
+-- integer phase step k per frame on 4096 points (B 90 degrees later), so the post_check
+-- knows each output tone exactly: cycles per output sample = k * ui_inc / 2^40. With
+-- G_EXT_ON = false both lines stay '0'.
 --
 -- Commands go to port 1 (uart_rxd, USB) unless a test says port 2 (ctl_rxd, XIAO).
--- Tests (the core starts with input G_INPUT; default 1 = J6-1, idle here):
+-- Tests (the core starts with input G_INPUT; default 1 = JA-1, idle here):
 --   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
 --              G_PPM, no other command
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
@@ -29,7 +31,7 @@
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
 --   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
---              G_SW3_US; USER_BTN pressed at G_BTN_US (cycles 3 -> 1)
+--              G_SW3_US; the button pressed at G_BTN_US (cycles 3 -> 1)
 --   generator  'I' 3; at G_T_SINE_US 'W' 1, 'F' G_F_INC, 'L' 6; at G_T_K1_US 'K' 1; at
 --              G_T_SIL_US 'K' 3, 'W' 5; at G_T_SWP_US 'E' G_SW_LO/G_SW_HI, 'S' 2^24 - 1,
 --              'W' 2; at G_T_WHT_US 'W' 3
@@ -42,8 +44,8 @@
 --   eq         'I' 3; at G_EQ_T1_US 'Y' 0 (bypass off) and an EQ upload from G_EQ_FILE
 --              (written by the pre_config: the 'A' data, the word count, the words, the
 --              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
---              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_M10 selects the
---              board's EQ, G_EQ_STAGE_LOG2 the Cmod A7's size
+--              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets
+--              the EQ's size
 --   sensors    G_SENSORS (the core's `sens` port carries SENS_TB, a byte pattern): 'I' 3;
 --              'V' at G_SN_T1_US; 'T' and 'V' back to back at G_SN_T2_US (the status
 --              record goes first)
@@ -102,7 +104,6 @@ entity tb_selftest is
     G_P_T5_US   : natural := 11500;
     -- EQ commands ('eq')
     G_EQ_FILE   : string := "eq_upload.txt";
-    G_EQ_M10    : boolean := true;
     G_EQ_STAGE_LOG2 : positive := 5;
     G_EQ_T1_US  : natural := 3000;
     G_EQ_T2_US  : natural := 30000;
@@ -169,14 +170,14 @@ begin
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
-      G_EQ_M10 => G_EQ_M10, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS,
+      G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS,
       G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,
       sens => SENS_TB);
 
-  -- External S/PDIF sources on J6-1 and J6-7
+  -- External S/PDIF sources on inputs 1 (JA-1) and 2 (DIP pin 21)
   g_ext : if G_EXT_ON generate
     type int_arr_t  is array (1 to 2) of natural;
     type code_arr_t is array (1 to 2) of natural;
@@ -422,10 +423,10 @@ begin
       end loop;
       btn_n <= '1';
       wait_until_us(G_RUN_US);
-      -- input 1 again (button), locked: LED7 steady on, LED8 off
-      check_equal(led(0), '1', "LED1 rx locked");
-      check_equal(led(6), '1', "LED7 (input bit 0)");
-      check_equal(led(7), '0', "LED8 (input bit 1)");
+      -- input 1 again (button), locked: led(6) steady on, led(7) off
+      check_equal(led(0), '1', "led(0) rx locked");
+      check_equal(led(6), '1', "led(6) (input bit 0)");
+      check_equal(led(7), '0', "led(7) (input bit 1)");
     else
       wait_until_us(20);
       send_cmd('I', 3);
@@ -517,12 +518,12 @@ begin
         send_cmd('T', 0);
         wait_until_us(G_RUN_US);
       end if;
-      -- LEDs: rx locked, tracker locked, unmuted, input 3 (LED7 and LED8 steady on)
-      check_equal(led(0), '1', "LED1 rx locked");
-      check_equal(led(1), '1', "LED2 tracker locked");
-      check_equal(led(2), '1', "LED3 unmuted");
-      check_equal(led(6), '1', "LED7 (input bit 0)");
-      check_equal(led(7), '1', "LED8 (input bit 1)");
+      -- LEDs: rx locked, tracker locked, unmuted, input 3 (led(6) and led(7) steady on)
+      check_equal(led(0), '1', "led(0) rx locked");
+      check_equal(led(1), '1', "led(1) tracker locked");
+      check_equal(led(2), '1', "led(2) unmuted");
+      check_equal(led(6), '1', "led(6) (input bit 0)");
+      check_equal(led(7), '1', "led(7) (input bit 1)");
     end if;
     info("UART bytes received: " & integer'image(n_bytes) & ", framing errors: "
          & integer'image(n_ferr) & ", run time " & time'image(now - t0));

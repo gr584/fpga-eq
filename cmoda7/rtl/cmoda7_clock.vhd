@@ -1,4 +1,4 @@
--- Cmod A7 clocks (clock plan D, docs/cmod-a7-transition.md "Clock"): a PLLE2 on the
+-- Cmod A7 clocks (clock plan D, docs/cmoda7-board.md "Clock"): a PLLE2 on the
 -- 50 MHz oscillator X501 (DIP pin 18), D = 1, M = 29 (VCO 1450 MHz):
 --   CLKOUT0 / 4  = 362.5 MHz   clk_ser, the S/PDIF output serializers (OSERDESE2 4:1)
 --   CLKOUT1 / 16 = 90.625 MHz  clk, everything else

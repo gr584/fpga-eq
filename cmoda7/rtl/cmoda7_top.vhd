@@ -1,11 +1,11 @@
 -- Cmod A7-35T (xc7a35tcpg236-1) top level: clocks (cmoda7_clock) + eq_board_core +
--- output serializers and registers. The same design as max1000_top
--- (docs/cmod-a7-transition.md): S/PDIF in on either Pmod JA row or from the internal
--- test generator -> receiver + ASRC + EQ -> S/PDIF out (48 kHz) on both JA rows, plus
--- two UART command ports (USB and the XIAO ESP32C6 control port) that both receive the
--- status records.
+-- output serializers and registers (docs/cmoda7-board.md): S/PDIF in from the optical
+-- board (Pmod JA-1), the coax board (DIP pin 21) or the internal test generator ->
+-- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on JA-3 and DIP pin 22, plus two UART
+-- command ports (USB and the XIAO ESP32C6 control port) that both receive the status
+-- records.
 --
--- Pins (cmoda7/cmoda7.xdc; docs/cmod-a7-transition.md, section 5):
+-- Pins (cmoda7/cmoda7.xdc; docs/cmoda7-board.md, section 5; docs/cmoda7-wiring.md):
 --   clk50m     N3   DIP pin 18 (pio18, MRCC): the 50 MHz oscillator X501 (wired
 --                   2026-12-11), the design's clock (clock plan D)
 --   clk12m     L17  12 MHz from the FT2232HQ: only counted (board sensors)
@@ -31,12 +31,12 @@
 -- straight from its LOCKED pin with no register, so it shows a missing or stopped
 -- oscillator even though nothing clocked runs then (the DONE LED, LD3, still shows that
 -- the FPGA is configured). The RGB LED shows the selected input (green = input 1, blue
--- = input 2, red = the generator), blinking while the receiver is not locked, as
--- LED7/LED8 do on the MAX1000. It is driven at 1/8 duty: Digilent advises no more than
--- 50 % (steady on is glaring). (Until clock plan D, 2026-12-12: LD1 = receiver locked,
+-- = input 2, red = the generator), blinking while the receiver is not locked (the
+-- core's led(7..6)). It is driven at 1/8 duty: Digilent advises no more than 50 %
+-- (steady on is glaring). (Until clock plan D, 2026-12-12: LD1 = receiver locked,
 -- LD2 = tracker locked and unmuted.)
 --
--- Clock (clock plan D, docs/cmod-a7-transition.md "Clock"; cmoda7_clock): a PLL on X501
+-- Clock (clock plan D, docs/cmoda7-board.md "Clock"; cmoda7_clock): a PLL on X501
 -- makes the 90.625 MHz core clock and the 362.5 MHz serializer clock; the output rate is
 -- 90.625 MHz / 1888 = 48.0005 kHz (+11 ppm and X501's own error). The core gives 4 bits
 -- per clock (a UI is 59 of them); an OSERDESE2 (4:1 SDR) per output pin sends them.
@@ -120,8 +120,7 @@ begin
   u_core : entity work.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
-      G_INPUT => G_INPUT, G_EQ_M10 => false,         -- the Cmod A7's EQ (rtl/eq/)
-      G_SENSORS => true, G_OUT_DIV => OUT_DV, G_LANES => 4)
+      G_INPUT => G_INPUT, G_SENSORS => true, G_OUT_DIV => OUT_DV, G_LANES => 4)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd,
       btn_n => not btn,

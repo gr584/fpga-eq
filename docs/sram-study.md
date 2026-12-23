@@ -43,7 +43,7 @@ Status: study, 2026-12-13. Nothing is built. This is the separate study that [fi
 |---|---|---|
 | Part | ISSI IS61WV5128BLL-10BLI: 524,288 × 8, 36-ball mini-BGA, industrial | schematics B.1/C.0 sheet 6; ISSI datasheet Rev. I (08/10/09) |
 | Speed | 10 ns over 2.4–3.6 V; 8 ns at VDD = 3.3 V ± 5 % | ISSI p. 6 note 1 |
-| Supply | VCC3V3, 3.135–3.465 V (±5 % exactly, no margin for the 8 ns grade); 3.279 V measured by the XADC | Digilent manual Table 1.1 (unverified reading); `selftest.py --sensors` |
+| Supply | VCC3V3, 3.135–3.465 V (±5 % exactly, no margin for the 8 ns grade); 3.279 V measured by the XADC | Digilent manual Table 1.1 (unverified reading); `host/selftest.py --sensors` |
 | I/O levels | VIH 2.0 V, VIL 0.8 V, VOH 2.4 V at −4 mA, VOL 0.4 V at 8 mA, Cin 6 pF, CI/O 8 pF: compatible with LVCMOS33 | ISSI p. 4, DS181 |
 
 Read and write timing (ns), the -10 figures used throughout (-8 in brackets):
@@ -122,7 +122,7 @@ For scale: the planned FIR reads 32,768 coefficients per sample (2 banks × 2 ch
 
 ### 4.2 Power and noise
 
-- **Current:** about 40 mA typical, at most about 75 mA (unverified estimate: Icc plus the I/O's C·V·f) with the bus busy, on the 0.6 A VCC3V3 regulator that also feeds the FT2232HQ, the Pmod and all I/O. About 0.4 A remains by the estimate in [cmod-a7-transition.md](cmod-a7-transition.md); `report_power` would settle it.
+- **Current:** about 40 mA typical, at most about 75 mA (unverified estimate: Icc plus the I/O's C·V·f) with the bus busy, on the 0.6 A VCC3V3 regulator that also feeds the FT2232HQ, the Pmod and all I/O. The external loads take about 73 mA of it ([cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget)); the board's own draw on VCC3V3 is not documented (to check), so the headroom left for the SRAM is not known; `report_power` and a measurement would settle it.
 - **Switching noise:**
   - Up to 27 outputs toggle on bank 14, which also carries the optical output (`spdif_out1`, N18), the UART and Pmod JA.
   - The coax output to the AVR (`spdif_out2`, N2), the coax input (N1) and X501's clock input (N3) are on bank 35. So they see the SRAM bus only through the shared 3.3 V rail and the core supply.
@@ -320,5 +320,5 @@ The heavy uses cannot share the bus: the batched FIR tail (about 490 B per sampl
 - Digilent Cmod A7 schematics rev B.1 and C.0, sheets 2, 3 and 6; Cmod A7 reference manual §3 and Table 1.1 (the user's downloads, 2026-12-06).
 - Digilent `Cmod-A7-Master.xdc`: https://github.com/Digilent/digilent-xdc
 - Vivado 2026.2: `BITSTREAM.CONFIG.UNUSEDPIN` default "Pulldown" (`data/parts/xilinx/templates/vivado/xdc.xml`).
-- This repo: [fir-plan.md](fir-plan.md) §2.1, §3.1–3.5, §5.1–5.7, §6.3, §8.1, §11; [eq-iir-design.md](eq-iir-design.md) §7; [asrc-numerics.md](asrc-numerics.md); [rx-asrc-design.md](rx-asrc-design.md); [cmod-a7-transition.md](cmod-a7-transition.md); [cmoda7/README.md](../cmoda7/README.md); the build reports `cmoda7/build/util_hier.txt` and `build.log` (git-ignored, 2026-12-12); `model/asrc_design.py`.
+- This repo: [fir-plan.md](fir-plan.md) §2.1, §3.1–3.5, §5.1–5.7, §6.3, §8.1, §11; [eq-iir-design.md](eq-iir-design.md) §7; [asrc-numerics.md](asrc-numerics.md); [rx-asrc-design.md](rx-asrc-design.md); [cmoda7-board.md](cmoda7-board.md); [cmoda7/README.md](../cmoda7/README.md); the build reports `cmoda7/build/util_hier.txt` and `build.log` (git-ignored, 2026-12-12); `model/asrc_design.py`.
 - Computed for this study (numpy, 2026-12-13): resolution and coefficient-error tables, the stepped-morph simulation, ASRC image sums, a fixed-point FFT round trip.

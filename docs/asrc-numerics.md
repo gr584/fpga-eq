@@ -16,7 +16,7 @@ generates [rtl/asrc/asrc_coef_pkg.vhd](../rtl/asrc/asrc_coef_pkg.vhd)
 | Coefficients | 18-bit ROM words + a left shift per 128-word segment (0..6) | 18-bit mantissas + a left shift per tap (0..6) |
 | Passband (to 20 kHz) | ±0.0065 dB (0.4535 fs_in) | ±0.00012 dB (0.2268 fs_in) |
 | Stopband | −97.3 dB from 0.5465 fs_in, including the images of the linear interpolation | −97.0 dB from 0.2732 fs_in |
-| Storage | 2496 words used, ROM depth 2560 × 18 = **5 M9K** (dual-port) | 32 × 18 bit + 32 × 3 bit (logic) |
+| Storage | 2496 words used, ROM depth 2560 × 18 = 46,080 bits, **one dual-port block-RAM ROM** | 32 × 18 bit + 32 × 3 bit (logic) |
 | Accumulator | 49 bit | 49 bit |
 
 **The band edges scale with the input rate** (0.4535 / 0.5465 fs_in). At 44.1 and 48 kHz
@@ -29,20 +29,24 @@ check, 2026-11-30, review finding). This is accepted: 32 kHz material (broadcast
 play) is band-limited to about 15 kHz, so the attenuation costs little, and the worst
 image is 42 dB below a tone that is itself near the top of the material's band. A
 proper fix needs a narrower transition band centred on 16 kHz (about 1.5× the taps per
-output) or a second coefficient set for 32 kHz (5 more M9K); neither fits the budget now.
+output) or a second coefficient set for 32 kHz (another 2560 × 18 ROM). Neither is done.
+On the Cmod A7 a second ROM (about 1.5 block RAM tiles, our estimate) would fit beside
+the planned FIR (36.5 of 50 tiles, [fir-plan.md](fir-plan.md#54-resources)); to decide.
 
 Why the segment shifts: one fixed 2^17 scale for an 18-bit coefficient puts coefficient
 noise near −96 dB, which misses the −100 dB THD+N target. The tails of h are small, so they
 get up to 6 more fraction bits. The datapath therefore multiplies by an 18-bit mantissa
-and shifts the product left: one 24×18 multiply per tap. In Quartus a 24×18 multiply is
-4 nine-bit elements (2 of the 18×18 blocks); 24×24 would be 7.
+and shifts the product left: one 24×18 multiply per tap. On the Artix-7 a 24×18 multiply
+fits one DSP48E1 (its multiplier is 25 × 18); a 24×24 one would not.
 
-Memory estimate for the datapath: coefficient ROM 5 M9K, sample buffer 256 × 24 × 2 channels
-= 2 M9K, decimator delay lines 127 × 24 × 2 = 1 M9K. That is 8 of the 12 M9K budget.
-Multipliers: one 24×18 data multiplier (shared by the interpolator and the decimator) and one
-18×18 for the coefficient interpolation, so 3 of the 4 18×18 blocks allowed. Cycle count per
-48 kHz output: 2 × 52 interpolator taps, plus 2 × 64 decimator products at 88.2/96 kHz.
-That is about 240 of the 2048 clocks available.
+Memories of the datapath: coefficient ROM 2560 × 18, sample buffer 256 × 24 × 2 channels,
+decimator delay lines 127 × 24 × 2 (a 256 × 24 RAM). Multipliers: one 24×18 data multiplier
+(shared by the interpolator and the decimator) and one 18×18 for the coefficient
+interpolation. Vivado 2026.2 maps `asrc_datapath` to 3 block RAM tiles and 2 DSP48E1
+(`tools/vivado_check.sh -c 90.625`, out of context, 2026-12-22; 864 LUTs, setup slack
++4.149 ns post-synthesis). Cycle count per 48 kHz output: 2 × 52 interpolator taps, plus
+2 × 64 decimator products at 88.2/96 kHz. That is about 240 of the 1888 clocks per output
+on the Cmod A7 (2048 at the simulation default of 98.304 MHz).
 
 **Recommended tracker delay `ASRC_DELAY` = 40** input samples (N/2 + 14), the
 `asrc_track` default. The newest sample a read needs is `rd_idx + 26`.
@@ -122,14 +126,11 @@ because the sum is exact.
 - Do the shifts `<< SHL` (0..6) on 18-bit words, giving 24-bit values. Compute `delta`,
   then `delta*mu` on the 18×18 multiplier, then `c`, `m`, and `x*m` on the 24×18
   multiplier. Shift the product by `s`, then accumulate.
-- **ROM inference.** Quartus Lite only infers M9K for this ROM when it is a `signal`
-  array of `std_logic_vector`, initialized by a function from `ASRC_ROM`, with two
-  registered read ports whose addresses are `natural range 0 to ASRC_ROM_DEPTH-1`. That
-  gives a true-dual-port 2560×18 ROM: 46 080 bits, 5 M9K, checked with quartus_map.
-  The project must also set `INTERNAL_FLASH_UPDATE_MODE "SINGLE IMAGE WITH ERAM"`.
-  Without it, the 10M08 cannot initialize block RAM: Quartus tries to build the ROM in
-  registers and fails (error 276003). Indexing the `constant` directly, or guarding the
-  address with an `if`, also ends up in logic (about 7 500 LEs).
+- **ROM inference.** `asrc_coef_rom` copies `ASRC_ROM` into a `signal` array of
+  `std_logic_vector`, initialized by a function, with two registered read ports whose
+  addresses are `natural range 0 to ASRC_ROM_DEPTH-1`. Vivado infers one dual-port
+  2560×18 block-RAM ROM from that (2026-12-06); indexing the `constant` directly can end
+  up in logic. The contents come with the bitstream.
 
 ## Decimator algorithm (one channel, streaming)
 

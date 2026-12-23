@@ -22,16 +22,8 @@ menu "EQ controller"
         config EQ_FPGA_LINK_UART
             bool "UART1 to the FPGA (D9 TX, D10 RX, 1 Mbaud)"
         config EQ_FPGA_LINK_MOCK
-            bool "Mock FPGA in software (nothing wired)"
+            bool "Mock FPGA in software, as the Cmod A7 (nothing wired)"
     endchoice
-
-    config EQ_FPGA_MOCK_A7
-        bool "Mock FPGA has the Cmod A7's EQ"
-        depends on EQ_FPGA_LINK_MOCK
-        default n
-        help
-            Off: the MAX1000's EQ (16 biquads, 256-word uploads). On: the Cmod A7's
-            (32 biquads, 1024-word uploads, changes take time and block A, X and Y).
 
     config EQ_DEBUG_API
         bool "Debug API (raw records and commands)"

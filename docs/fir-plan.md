@@ -1,6 +1,6 @@
 # FIR room and speaker correction: research and plan
 
-Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on five research tracks (FPGA architecture, correction DSP, measurement, lip sync, and integration/control/testing) and on three reviews of the first draft. It replaces the rough FIR budget in Phase 3 item 16 of [cmod-a7-transition.md](cmod-a7-transition.md). Once the user signs off, the detailed spec becomes `docs/eq-fir-design.md` (step F0).
+Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on five research tracks (FPGA architecture, correction DSP, measurement, lip sync, and integration/control/testing) and on three reviews of the first draft. It replaces the rough FIR budget that the Cmod A7 transition plan (now [cmoda7-board.md](cmoda7-board.md), which points here for the FIR) had in its Phase 3. Once the user signs off, the detailed spec becomes `docs/eq-fir-design.md` (step F0).
 
 **unverified** marks facts that come from memory, from forums, or from sources that could not be read in full. Every number has its derivation in the text or in a table. Numbers marked "computed" were checked with numpy/scipy for this plan on 2026-12-13.
 
@@ -526,7 +526,7 @@ The risks are fan-out, the fabric sum and **hold** slack (today +0.006 ns), not 
 | Idle window | ~1,456 to 1,888 + 410 = 2,298 | ~842 clocks: leaving-word read (row base+1), coefficient writes (≤ 2 taps per `J` word), history clear after reset |
 
 - Finishing within one period would need lanes of ≤ ~780 taps (25 % of the BRAM depth wasted) or a faster clock. Not worth it: the cost is +20.8 µs.
-- The 2-period pipeline applies only when `G_FIR` = true. Builds without the FIR and the frozen MAX1000 path keep 1 period.
+- The 2-period pipeline applies only when `G_FIR` = true. Builds without the FIR keep 1 period.
 
 ### 5.6 Changes, crossfade and interaction with the IIR
 
@@ -692,12 +692,12 @@ Repo facts ([testgen.vhd](../rtl/testgen/testgen.vhd), [testgen_model.py](../mod
 
 ### 7.1 Modules
 
-Python with uv (`uv add sounddevice soundfile`). Each module has pytest tests. Host tools stay in [max1000/host/](../max1000/host/), the shared host folder (§11 question 16).
+Python with uv (`uv add sounddevice soundfile`). Each module has pytest tests. Host tools go in [host/](../host/), beside `selftest.py` (§11 question 16).
 
 | Module | Inputs → outputs |
 |---|---|
-| `max1000/host/measure.py` (capture CLI, beside `selftest.py`) | generator settings over the USB UART or the XIAO API; UMIK-1 capture (WASAPI exclusive, 48 kHz, 2 s pre-roll discarded) → WAV + JSON |
-| `max1000/host/abx.py` | blind, randomized preset switching over the API, with a trial log (§9.6) |
+| `host/measure.py` (capture CLI, beside `selftest.py`) | generator settings over the USB UART or the XIAO API; UMIK-1 capture (WASAPI exclusive, 48 kHz, 2 s pre-roll discarded) → WAV + JSON |
+| `host/abx.py` | blind, randomized preset switching over the API, with a trial log (§9.6) |
 | `model/meas.py` | capture + exact stimulus from `TestGen` → drift ε, resampled capture, regularized deconvolution H = Y·X\*/(\|X\|² + λ(f)), harmonic split, UMIK calibration (minimum phase), IRs per channel and position with sub-sample arrival times, SNR and THD gates |
 | `model/fdw.py` | FDW (right-half Hann window of c(f)/f; speaker magnitude 6 cycles, excess phase 3 cycles), power and complex fractional-octave smoothing, the fixed 1/3-octave analysis bank of §3.5, minimum/excess-phase split (cepstrum) |
 | `model/target.py` | neutral target, f_ext, band limits, slope fit, L/R linking, bass-management rule, default house curve |
@@ -788,7 +788,7 @@ The core's decoder ([eq_board_core.vhd](../rtl/system/eq_board_core.vhd)) routes
 - Whether a 60 dB warm-up is acceptable for quick A/B switches is measured in F7: its deviation from the ideal transition gets its own figure.
 - **Corrections to existing docs:**
   - [control-design.md](control-design.md) §3 assumed packed taps ("about 24 KB as data, 42 KB of commands, 0.4 s" for 4,096 × 24-bit taps). That stays right in kind; this plan's 8k × 18-bit bank is 64.5 KB and 0.645 s.
-  - Its "3 Mbaud at 98.3 MHz" is no longer possible: `selftest_uart` asserts 32·G_BAUD ≤ G_CLK_HZ, so G_BAUD ≤ 90.625e6/32 = 2.83 Mbaud. 2 Mbaud would work and is not needed.
+  - Its baud ceiling (corrected there on 2026-12-22): `selftest_uart` asserts 32·G_BAUD ≤ G_CLK_HZ, so G_BAUD ≤ 90.625e6/32 = 2.83 Mbaud. 2 Mbaud would work and is not needed.
   - The figures assume no gaps between frames. Whether the XIAO streams 9,218 frames back to back from LittleFS is **unverified** (measured in F11).
 
 ### 8.2 Atomic IIR + FIR changes
@@ -823,7 +823,7 @@ The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 
 | 88..91 | `out_count` latched at sequence start |
 | 92..115 | board sensors: the 24 bytes of today's `V` packet, same layout (format 2, [cmoda7_sensors.vhd](../cmoda7/rtl/cmoda7_sensors.vhd)); byte 93, their format version, = 0 means "no sensors" |
 
-**Board sensors move into the record** (user decision, 2026-12-14). The separate packet was there to leave the MAX1000's record and build unchanged, and that board is retired. Format 6 changes every decoder anyway.
+**Board sensors move into the record** (user decision, 2026-12-14). The separate packet was there only to leave the record and build of the retired MAX1000 unchanged. Format 6 changes every decoder anyway.
 
 - **No timer and no extra cache.** `cmoda7_sensors` already holds the latest readings: the XADC results are refreshed after every sequence (well under 1 ms), the 12 MHz count every 0.74 s, the PLL's lock and counters at once. Each record carries what the registers hold, at the record's own rate (every 85 ms and per `T`); between updates a value repeats.
 - **Snapshot:** the core still copies all 24 bytes in one clock as the record starts (`sens_snap`), so no 16- or 32-bit field can change while it is being sent.
@@ -831,7 +831,7 @@ The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 
 - **Removed from the hosts:** the second packet decoder in `selftest_proto` and `fpga_proto`, and the XIAO's request-and-wait code (`fpga_link_refresh_sensors`). The field decoding and unit conversions stay and read from offset 92.
 - **Kept:** `selftest.py --sensors` (it uses a status record) and the API's `fpga_sensors` object with its values in units, `null` without sensors. Its `seq` and `age_ms` go, as do `link.sensor_packets` and the separate sensor packet in `/api/debug/record`: the record's own apply.
 
-Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 116), `fpga_link.c`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py --sensors`, and the command and record tables in [max1000/README.md](../max1000/README.md). The XIAO's new firmware goes on first, then the FPGA build: today's firmware skips a 116-byte record as garbage, while the new decoders keep accepting the older record lengths, to report the version mismatch. The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
+Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 116), `fpga_link.c`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py --sensors`, and the command and record tables in [uart-link.md](uart-link.md#commands). The XIAO's new firmware goes on first, then the FPGA build: today's firmware skips a 116-byte record as garbage, while the new decoders keep accepting the older record lengths, to report the version mismatch. The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
 
 ### 8.4 XIAO side
 
@@ -903,7 +903,7 @@ Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (
 - **`tb_eq_block`** (`small`, `full`): command sequences against `EqCtl` + `Chain`.
 - **`tb_eq_system`**, a `_fir` configuration: tones through a known FIR × IIR; latency constant at 2 periods + D_c for every tap, source and fade.
 - **`tb_selftest`:**
-  - `fir_a7`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 6, `I 4`.
+  - `fir`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 6, `I 4`.
   - The "must be rejected" list changes to `I` 5 and `W` 8 (or another code that stays invalid), and `V` is rejected in every configuration.
   - `sensors`: the testbench's byte pattern arrives in bytes 92..115 of the status records, each record one snapshot; zeros with the port left open.
 - **`tb_testgen`:** W 6, W 7, `O`, `P`, safety.
@@ -919,7 +919,7 @@ Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (
 
 Results go into [cmoda7/README.md](../cmoda7/README.md).
 
-### 9.4 Bench (test bed `phenom`, Juli@ on `IEC958 In`, [juli.py](../max1000/host/juli.py))
+### 9.4 Bench (test bed `phenom`, Juli@ on `IEC958 In`, [juli.py](../host/juli.py))
 
 1. **Direct, dry:** 60 s of white noise = the generator model delayed, bit for bit.
 2. **Direct through an uploaded IIR:** bit-exact. This is the first whole-response hardware check of the A7's IIR, an open point in [eq-iir-design.md](eq-iir-design.md) §9.
@@ -979,7 +979,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 
 | Step | Deliverables | Acceptance | User |
 |---|---|---|---|
-| **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 6 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmod-a7-transition.md](cmod-a7-transition.md) Phase 3, [control-design.md](control-design.md) (§3 upload figures and ≤ 2.83 Mbaud; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [max1000/README.md](../max1000/README.md); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
+| **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 6 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmoda7-board.md](cmoda7-board.md) §1 (its summary of this plan's FIR budget), [control-design.md](control-design.md) (§3 upload figures; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [uart-link.md](uart-link.md#commands); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
 | **F1 Bench latency rig and input 2** | J305 wired from the Juli@ coax out; first test of input 2; `juli.py` play-and-record; cross-correlation latency script | input 2 passes the status and audio checks at 48 kHz; latency equal within ±0.1 sample across today's IIR presets, bypass and relocks; absolute total reported | **yes (wiring)** |
 | **F2 Generator measurement features and status 6** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 6 with FIR bytes 0 and the board sensors in it, `V` and its packet removed, FIFO 512); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`), the XIAO's sensor request code removed; `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact**; `selftest.py --sensors` and `check_api.py` pass on the board with the sensors from the record | no |
 | **F3 Measurement tool** | `measure.py` (WASAPI exclusive), `model/meas.py`, `fdw.py`; pytest (§9.1); REW IR import | synthetic tests pass; electrical loopback (direct sequence → Juli@ as a "perfect mic") recovers an uploaded IIR's response within 0.01 dB and its group delay within 1 µs; at ±100 ppm resampling, GD error < 10 µs | no |
@@ -988,7 +988,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | **F6 Design tool, IIR-only first** | `target.py`, `iir_cal.py`, `fir_design.py`, `fir_verify.py`, `fir_import.py`; run on F5's data; DRC-FIR cross-check on the same data; offline auralization; **upload the IIR calibration stages alone now** (the IIR exists) | float FIRs (options A, B, magnitude-only) pass §7.3; leave-one-out improves every position; IIR-only correction re-measured as predicted (§7.3 last row); 8,192 vs 10,240 taps decided from the data | **yes (re-measure, listen)** |
 | **F7 FIR and chain models** | `model/eq_fir.py`, `fir_coef.py`, extended `EqIir`/`EqCtl`, `Chain`, golden `eq_fir.json` | §9.1 identities and figures; chain-commit deviation ≤ −100 dBFS with a realistic FIR and preamp; 60 dB warm-up figure; numbers into `eq-fir-design.md` | no |
 | **F8 FIR engine RTL** | RAM-inference probe; NVC run-time estimate; `rtl/eq/eq_fir.vhd`; `tb_eq_fir` | bit-exact on NVC; OOC slack ≥ +1 ns at 90.625 MHz; 27 tiles, 32 DSP | no |
-| **F9 Integration** | `eq_iir` (per-bank node 0, sources, delay taps, D registers, node-saturation counter); `eq_ctl` (H/J/Z with unpacking and its own CRC, A, X, Y); `eq_fir` inside `eq_block`; separate component declarations with a `G_FIR` generate in `eq_rx_asrc` (the frozen `eq_block_m10` unchanged); 2-period pipeline; decoder routing of H/J/Z; reset clear; button long-press → dry; `tb_eq_iir`, `tb_eq_block`, `tb_eq_system`, `tb_selftest fir_a7` | full NVC suite passes; board build meets setup and hold; resources and power in README | no |
+| **F9 Integration** | `eq_iir` (per-bank node 0, sources, delay taps, D registers, node-saturation counter); `eq_ctl` (H/J/Z with unpacking and its own CRC, A, X, Y); `eq_fir` inside `eq_block`; separate component declarations with a `G_FIR` generate in `eq_rx_asrc`; 2-period pipeline; decoder routing of H/J/Z; reset clear; button long-press → dry; `tb_eq_iir`, `tb_eq_block`, `tb_eq_system`, `tb_selftest fir` | full NVC suite passes; board build meets setup and hold; resources and power in README | no |
 | **F10 Host tools and HIL** | `selftest_proto` (frames, packed `fir_upload`), `selftest.py --fir`, upload CLI, `abx.py` | bench §9.4 steps 3–6 pass; 1 h soak bit-exact; §9.5 relative latency acceptance for every tap, source and preset | Juli@ rig as now |
 | **F11 XIAO** | `fpga_proto` C (status 6, packing, CRC, WAV, quantization, preamp check) against the golden vectors on the Linux target; mock; LittleFS calibrations and presets; API (§8.4); page plot; `check_api.py` | golden vectors exact; `check_api` passes against the mock, then the FPGA; frame streaming measured gap-free (or the times corrected); preset apply time = predicted (upload + warm-up + fade) +10 %; plot matches the model within 0.01 dB | flash the XIAO; its wiring per [control-board.md](control-board.md), only on request |
 | **F12 Room end to end** | upload the F6 designs; re-measure (same session as dry); blind A/B of options A, B, magnitude-only and alignment-only; lip-sync check incl. Wireless Audio Sync; AVR delay set if audio is early | measured improvement vs predicted within §7.3; no audible artefact on preset switches; E_el 0 to +30 ms; latency change matches the bench within ±10 ms; **latency class confirmed or lowered** | **yes** |
@@ -1015,7 +1015,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | 13 | AirPlay or HomePod speakers in use? | if none, Wireless Audio Sync is irrelevant and its test is skipped |
 | 14 | UMIK orientation and file | **90°, pointing up**; 0° per speaker for the optional speaker data |
 | 15 | Seats: main seat only, or the whole sofa? | **main seat ±30 cm** (9 positions); add other seats as extra positions at weight 1 if wanted |
-| 16 | Folder for new host tools | **keep `max1000/host/`** (the shared host folder per CLAUDE.md); a rename is a separate cleanup |
+| 16 | Folder for new host tools | **`host/`**, beside `selftest.py` (moved there from `max1000/host/` in the clean-up of 2026-12-22) |
 | 17 | Apple TV Audio Format | try **Stereo Only** and **Auto** by ear; Enhance Dialogue and Reduce Loud Sounds **off** |
 | 18 | UART speed | **keep 1 Mbaud** (0.645 s per packed FIR upload) |
 | 19 | Default preset in the Cmod's QSPI flash (MX25L3233F, room beside the bitstream), so the box comes up corrected without the XIAO | **later (F13)**; until then it boots to dry at the same latency |
@@ -1086,7 +1086,7 @@ Read on 2026-12-13 by the research tracks and reviews. "Abstract" means only the
 - Espressif, cores with FPU (the ESP32-C6 has none): https://developer.espressif.com/blog/2025/10/cores_with_fpu/
 
 **Repo files**
-- Design docs: [eq-iir-design.md](eq-iir-design.md) §2, §3, §4, §5, §7, §9; [cmod-a7-transition.md](cmod-a7-transition.md) (Clock, Phase 3); [control-design.md](control-design.md) §3, §9; [rx-asrc-design.md](rx-asrc-design.md), [asrc-tracker.md](asrc-tracker.md), [asrc-numerics.md](asrc-numerics.md); [optical-board.md](optical-board.md) (planned, not built); [control-board.md](control-board.md)
+- Design docs: [eq-iir-design.md](eq-iir-design.md) §2, §3, §4, §5, §7, §9; [cmoda7-board.md](cmoda7-board.md) (Clock; read as the Cmod A7 transition plan, whose Phase 3 then held the rough FIR budget); [control-design.md](control-design.md) §3, §9; [rx-asrc-design.md](rx-asrc-design.md), [asrc-tracker.md](asrc-tracker.md), [asrc-numerics.md](asrc-numerics.md); [optical-board.md](optical-board.md) (planned, not built); [control-board.md](control-board.md)
 - Board: [cmoda7/README.md](../cmoda7/README.md) (Results: setup +2.791 ns, hold +0.006 ns); [cmoda7/rtl/cmoda7_top.vhd](../cmoda7/rtl/cmoda7_top.vhd) (`G_FS_CODE` 2)
 - RTL:
   - [rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) (node RAM addressing, "node 0 is shared")
@@ -1099,5 +1099,5 @@ Read on 2026-12-13 by the research tracks and reviews. "Abstract" means only the
   - [rtl/testgen/testgen.vhd](../rtl/testgen/testgen.vhd)
 - Tests: [sim/tb/selftest/tb_selftest.vhd](../sim/tb/selftest/tb_selftest.vhd) (`I` 4 and `W` 6 in the reject list)
 - Models: [model/testgen_model.py](../model/testgen_model.py), [model/eq_iir.py](../model/eq_iir.py) (`settle_samples`, `warm_code`, `bank_writes`: k = 5..7 spare except the gain word), [model/eq_coef.py](../model/eq_coef.py)
-- Host and firmware: [max1000/host/selftest_proto.py](../max1000/host/selftest_proto.py), [max1000/host/juli.py](../max1000/host/juli.py) (capture only), [esp32/partitions.csv](../esp32/partitions.csv) (`storage` 0xD0000), `esp32/components/fpga_proto/include/fpga_proto.h` (`FPGA_STATUS_LEN` 63), [pyproject.toml](../pyproject.toml) (no `sounddevice` yet)
+- Host and firmware: [host/selftest_proto.py](../host/selftest_proto.py), [host/juli.py](../host/juli.py) (capture only), [esp32/partitions.csv](../esp32/partitions.csv) (`storage` 0xD0000), `esp32/components/fpga_proto/include/fpga_proto.h` (`FPGA_STATUS_LEN` 63), [pyproject.toml](../pyproject.toml) (no `sounddevice` yet)
 - Design record: [fpga-room-eq-conversation.md](../fpga-room-eq-conversation.md) Part 6

@@ -9,9 +9,10 @@ XIAO's C code must reproduce:
 
     uv run python -m model.eq_coef            # rewrites model/golden/eq_coef.json
 
-Engines ("kind" here, as the status record's byte 62 b3 names them): "m10" is the
-MAX1000's (model/eq_iir_m10.py: Q3.29, 16 biquads, gain word unity 2^20), "a7" the Cmod
-A7's (model/eq_iir.py: Q4.44, 32 biquads, gain word unity 2^44).
+Engine ("kind" here, after the status record's byte 62 b3, which is 1 for it): "a7",
+the Cmod A7's EQ (model/eq_iir.py: Q4.44, 32 biquads, gain word unity 2^44). The
+vectors keep one entry per engine under its kind, so the layout stays the same if
+another engine is added.
 
 Settings (the API's `PUT /api/eq` body):
 
@@ -69,10 +70,10 @@ import random
 from pathlib import Path
 from typing import Any, Sequence
 
-from model import biquad, eq_iir, eq_iir_m10
+from model import biquad, eq_iir
 from model.biquad import Biquad
 
-ENGINES = {"m10": eq_iir_m10, "a7": eq_iir}
+ENGINES = {"a7": eq_iir}
 FS = biquad.FS
 GAIN_TYPES = ("peak", "low_shelf", "high_shelf")
 DESIGN_TYPES = tuple(biquad.DESIGNERS)          # the RBJ types
@@ -216,10 +217,9 @@ def image_from_hex(text: str) -> list[int]:
 
 def image_ram(image: Sequence[int], kind: str) -> list[int]:
     """The coefficient RAM words (signed) of one bank that an image writes, by address
-    (ch & stage & k)."""
-    if kind == "a7":
-        return [eq_iir.image_value(image[i], image[i + 1]) for i in range(0, len(image), 2)]
-    return [w - (1 << 32) if w >> 31 else w for w in image]
+    (ch & stage & k): two image words per RAM word, low first."""
+    m = ENGINES[kind]
+    return [m.image_value(image[i], image[i + 1]) for i in range(0, len(image), 2)]
 
 
 def settings_doubles(settings: dict) -> dict:
@@ -462,14 +462,13 @@ def _settings_cases() -> list[tuple[str, dict]]:
                          "R": [{"type": "notch", "f": 50.0, "q": 20.0}]}}),
         ("16 bands per channel", {
             "preamp_db": -9.0, "channels": {"L": many[:16], "R": many[16:32]}}),
-        ("17 bands on L, 2 of them off", {
-            "channels": {"L": many[:7] + [_peak(100.0, 1.0, 1.0, on=False)] * 2 + many[7:15],
+        ("34 bands on L, 2 of them off", {
+            "channels": {"L": many[:16] + [_peak(100.0, 1.0, 1.0, on=False)] * 2 + many[16:32],
                          "R": []}}),
-        ("17 bands on L", {"channels": {"L": many[:17], "R": []}}),
         ("32 bands per channel", {
             "preamp_db": -12.0, "channels": {"L": many[:32], "R": many[1:33]}}),
         ("33 bands on R", {"channels": {"L": [], "R": many}}),
-        ("+18 dB shelf (MAX1000 range)", {
+        ("+18 dB shelf, -18 dB preamp", {
             "preamp_db": -18.0,
             "channels": {"L": [{"type": "high_shelf", "f": 5000.0, "q": 0.7, "gain_db": 18.0}],
                          "R": []}}),
@@ -478,7 +477,7 @@ def _settings_cases() -> list[tuple[str, dict]]:
                          "R": [_peak(100.0, 1.0, 1.0), _peak(100.0, 0.0, 1.0)]}}),
         ("bad band off is ignored", {
             "channels": {"L": [_peak(100.0, 0.0, 1.0, on=False)], "R": []}}),
-        ("preamp +20 dB (Cmod A7 range)", {"preamp_db": 20.0, "channels": {"L": [], "R": []}}),
+        ("preamp +20 dB (out of range)", {"preamp_db": 20.0, "channels": {"L": [], "R": []}}),
     ]
 
 
@@ -511,7 +510,7 @@ def golden() -> dict:
 
     gains = []
     for db in (-60.0, -24.0, -12.0, -6.0, -3.0, -0.5, 0.0, 0.5, 3.0, 6.0, 12.0, 17.9, 18.1,
-               20.0, 66.0, 67.0):
+               20.0):
         entry = {"preamp_db": db, "linear": preamp_linear(db).hex()}
         for kind in ENGINES:
             try:

@@ -1,6 +1,6 @@
--- Stereo IIR EQ for the Cmod A7 (the MAX1000 has max1000/rtl/eq/eq_iir_m10.vhd): two
--- coefficient banks of 2^G_STAGE_LOG2 biquads per channel, Direct Form I with
--- first-order error feedback, click-free changes by crossfading between the banks.
+-- Stereo IIR EQ for the Cmod A7: two coefficient banks of 2^G_STAGE_LOG2 biquads per
+-- channel, Direct Form I with first-order error feedback, click-free changes by
+-- crossfading between the banks.
 -- Spec: docs/eq-iir-design.md; bit-exact model: model/eq_iir.py (the model wins).
 --
 -- Formats (integers; a sample is 24-bit, full scale +/-2^23):

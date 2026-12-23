@@ -6,12 +6,12 @@
 -- VCCBRAM, VAUX4 (DIP pin 15) and VAUX12 (DIP pin 16), each the average of 16 samples;
 -- ADC clock = clk / 4 (22.7 MHz at 90.625 MHz; at most 26 MHz). The INIT values are
 -- the ones Vivado 2026.2's XADC Wizard generated for these settings (DCLK 98.3077 MHz,
--- 1 MSPS, continuous sequence, 16-sample averaging, calibration on; user temperature
--- and supply alarms off, over-temperature alarm on; 2026-12-11); at 90.625 MHz the
--- same divider gives 0.87 MSPS. After each end of sequence the DRP reader copies the
--- six result registers. On the board DIP pins 15 and 16 pass a 2.32 kohm / 1 kohm
--- divider (and 140 ohm, 1 nF) before the XADC, so 3.3 V on pin 15 reads as 0.994 V of
--- the 1 V unipolar range (docs/cmoda7-wiring.md).
+-- the core clock of bring-up step 1 then; 1 MSPS, continuous sequence, 16-sample
+-- averaging, calibration on; user temperature and supply alarms off, over-temperature
+-- alarm on; 2026-12-11); at 90.625 MHz the same divider gives 0.87 MSPS. After each end
+-- of sequence the DRP reader copies the six result registers. On the board DIP pins 15
+-- and 16 pass a 2.32 kohm / 1 kohm divider (and 140 ohm, 1 nF) before the XADC, so
+-- 3.3 V on pin 15 reads as 0.994 V of the 1 V unipolar range (docs/cmoda7-wiring.md).
 --
 -- 12 MHz count: since clock plan D the system clock comes from X501 (cmoda7_clock), so
 -- X501 can no longer be counted against it; the board's 12 MHz (from the FT2232HQ, L17)

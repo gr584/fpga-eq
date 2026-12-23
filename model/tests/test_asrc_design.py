@@ -43,10 +43,12 @@ def test_parameters_within_limits(d):
 
 
 def test_memory_budget(d):
-    # Coefficient ROM in 512x18 M9K blocks + 2 buffer blocks (256 x 24 bit x 2 ch)
-    # + 1 block for the decimator delay lines (127 x 24 bit x 2 ch): well under 12.
-    assert d.figures["rom_m9k"] == 5
-    assert d.figures["rom_m9k"] + 2 + 1 <= 9
+    # Coefficient ROM 2560 x 18 bit = 5 units of 512x18 (the size budget the ASRC was
+    # designed to), + 2 for the buffer (256 x 24 bit x 2 ch) + 1 for the decimator delay
+    # lines (127 x 24 bit x 2 ch). On the Cmod A7 the datapath takes 3 block RAM tiles
+    # (docs/rx-asrc-design.md, "Resources").
+    assert d.figures["rom_blocks"] == 5
+    assert d.figures["rom_blocks"] + 2 + 1 <= 9
 
 
 def test_interpolator_response(d):

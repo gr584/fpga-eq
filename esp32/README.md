@@ -2,7 +2,8 @@
 
 Firmware for the Seeed XIAO ESP32C6 that will control the FPGA's EQ over Wi-Fi.
 Design: [docs/control-design.md](../docs/control-design.md); hardware:
-[docs/control-board.md](../docs/control-board.md).
+[docs/control-board.md](../docs/control-board.md); the FPGA's commands and status
+records: [docs/uart-link.md](../docs/uart-link.md#commands).
 
 **Status (2026-12-14): step 2, on the real UART link.** The XIAO joins the Wi-Fi
 (reconnecting after any loss), announces itself as `eq.local`, talks to the FPGA over
@@ -29,9 +30,9 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
-| `main/fpga_mock.c` | the mock FPGA: takes command frames, keeps the FPGA's state, sends format-5 records every 85 ms and per `T`; checks EQ uploads (whole bank, CRC-32); as the Cmod A7 answers `V` with fixed sensor readings |
+| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends format-5 records every 85 ms and per `T`; checks EQ uploads (whole bank, CRC-32); answers `V` with fixed sensor readings |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
-| `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of `max1000/host/selftest_proto.py` |
+| `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
@@ -71,8 +72,8 @@ state 5 s after boot and every minute after that, for example
 changing `sdkconfig.defaults`, delete `sdkconfig` before building.
 
 Options in `idf.py menuconfig` → `EQ controller`: host name (`eq`), external antenna,
-**FPGA link** (UART, the default since 2026-12-14, or the mock), the mock's EQ (MAX1000, default, or
-Cmod A7), debug API (on).
+**FPGA link** (UART, the default since 2026-12-14, or the mock, which acts as the Cmod A7),
+debug API (on).
 
 ## API
 
@@ -81,8 +82,8 @@ is at `/`.
 
 | Request | Answer |
 |---|---|
-| `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `xiao` (`uptime_s`, `temperature_c`: the ESP32-C6's die, not the air), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind, size, bypass, bank, CRC, commits), `null` before the first; `fpga_sensors`: the latest sensor packet in units (temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15 = the 3.3 V rail, DIP 16, oscillator Hz and ppm, the 12 MHz, PLL lock, lock losses, watchdog resets, `age_ms`), `null` before the first. On the Cmod A7 this request first sends `V` if the latest packet is older than 0.5 s (at most one per 0.5 s, none while a command sequence runs) and waits up to 50 ms for the answer; the MAX1000 has no sensors and gets no `V` |
-| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = J6 row 1, 2 = row 2, 3 = test generator |
+| `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `xiao` (`uptime_s`, `temperature_c`: the ESP32-C6's die, not the air), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits), `null` before the first; `fpga_sensors`: the latest sensor packet in units (temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15 = the 3.3 V rail, DIP 16, oscillator Hz and ppm, the 12 MHz, PLL lock, lock losses, watchdog resets, `age_ms`), `null` before the first. This request first sends `V` if the latest packet is older than 0.5 s (at most one per 0.5 s, none while a command sequence runs) and waits up to 50 ms for the answer, but not while the EQ kind reads `"unknown"` |
+| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (the coax board, `spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
 | `GET /api/debug/record` | the latest record and sensor packet (`sensors`) as received (hex) and decoded, the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |
@@ -90,7 +91,7 @@ is at `/`.
 
 A changing request answers once a status record newer than its command shows the
 change: **200** with the status; **409** if the FPGA did not apply it (rejected, or a
-Cmod A7 change running); **504** if no record came within 300 ms; **400** for a bad
+crossfaded change running); **504** if no record came within 300 ms; **400** for a bad
 request, with the reason in `{"error": …}`.
 
 Check from the PC (all checks passed with the mock, 2026-12-07):

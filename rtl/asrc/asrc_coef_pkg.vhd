@@ -37,10 +37,9 @@ package asrc_coef_pkg is
 
   -- Aligned value of index i (units of 2^-23): ASRC_ROM(i) * 2**ASRC_ROM_SHL(i / 2**ASRC_SEG_BITS)
   -- ~ h(i / L) * 2^23 (h even, h(N/2) = 0). Zero padded to ASRC_ROM_DEPTH.
-  -- Block-RAM inference (Quartus, 10M08): copy ASRC_ROM into a SIGNAL array of
+  -- Block-RAM inference (asrc_coef_rom): copy ASRC_ROM into a SIGNAL array of
   -- std_logic_vector, read it with two registered ports addressed by `natural range 0 to
-  -- ASRC_ROM_DEPTH - 1` -> one true-dual-port 2560x18 ROM = 5 M9K. Initialized block RAM
-  -- needs the device option INTERNAL_FLASH_UPDATE_MODE "SINGLE IMAGE WITH ERAM".
+  -- ASRC_ROM_DEPTH - 1` -> one dual-port 2560x18 block-RAM ROM.
   constant ASRC_ROM_SHL : asrc_shl_t := (
     6, 4, 3, 3, 2, 2, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
   );

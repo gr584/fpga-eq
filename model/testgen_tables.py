@@ -8,7 +8,7 @@ numbers: the model calls the functions here, the hardware reads the package, and
 generation. `rhu(x)` = floor(x + 0.5) (round half up).
 
     SINE_Q(j)   quarter-wave sine, -1 dBFS, round(SINE_AMP * sin(2*pi*(j + 0.5) / 4096)),
-                j = 0..1023 (the old max1000 self-test table, unchanged)
+                j = 0..1023 (the first self-test's table, unchanged)
     EXP2(k)     rhu(2^17 * 2^(k/512)), k = 0..511: mantissa table of the log sweep
     LEVEL_M/E   attenuation a dB = M(a) / 2^(16 + E(a)), a = 0..127
     PINK_*      Paul Kellet's refined pink-noise filter, coefficients in Q1.17

@@ -1,15 +1,15 @@
 /* Mock FPGA (docs/control-design.md section 5): answers the link in software, byte for
- * byte, so the firmware and the web page work with the XIAO alone. It takes the command
- * frames the board core takes (max1000/README.md "Commands"), keeps the state a status
- * record reports, and sends format-5 records every 85 ms and after each 'T'.
+ * byte, as the Cmod A7 would, so the firmware and the web page work with the XIAO alone.
+ * It takes the command frames the board core takes (docs/uart-link.md#commands), keeps
+ * the state a status record reports, and sends format-5 records every 85 ms and after
+ * each 'T'.
  *
- * Simulated: inputs 1 and 2 have nothing connected (no activity, unlocked, muted); input
- * 3, the test generator, locks at its rate. The EQ is the MAX1000's (16 biquads, 256-word
- * uploads, instant switches) or, with EQ_FPGA_MOCK_A7, the Cmod A7's (32 biquads,
- * 1024 words, and A, X, Y rejected while a change runs, here for 100 ms). Uploads are
- * checked as the FPGA checks them: whole bank, then the CRC-32 in 'X'. As the Cmod A7
- * it also answers 'V' with a sensor packet (format 2) of plausible fixed readings; as
- * the MAX1000 it rejects 'V', as that board does.
+ * Simulated: inputs 1 (optical) and 2 (coax) have nothing connected (no activity,
+ * unlocked, muted); input 3, the test generator, locks at its rate. The clock is clock
+ * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
+ * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
+ * FPGA checks them: whole bank, then the CRC-32 in 'X'. 'V' answers with a sensor packet
+ * (format 2) of plausible fixed readings.
  */
 #include "fpga_transport.h"
 
@@ -20,14 +20,12 @@
 #include "freertos/semphr.h"
 #include "freertos/stream_buffer.h"
 #include "fpga_proto.h"
-#include "sdkconfig.h"
 
-#define CLK_HZ_M10       98307692u  /* the MAX1000's core clock (12 MHz through the PLL) */
 #define CLK_HZ_A7        90625000u  /* the Cmod A7's (clock plan D) */
 #define GATE_A7          (1u << 26) /* cmoda7_sensors' gate */
 #define RECORD_PERIOD_US 85333      /* every 4096 outputs at 48 kHz */
 #define OUT_FIFO         256        /* the FPGA's status FIFO: three records */
-#define CHANGE_US        100000     /* Cmod A7: how long a change runs here */
+#define CHANGE_US        100000     /* how long a change runs here */
 
 static const char *TAG = "fpga_mock";
 
@@ -57,7 +55,7 @@ static void set_rate(uint8_t code)
 
 static bool changing(void)
 {
-    return s_st.eq_kind == FPGA_EQ_KIND_A7 && esp_timer_get_time() < s_change_until;
+    return esp_timer_get_time() < s_change_until;
 }
 
 /* The fields that follow from the input and the source, as the hardware would show. */
@@ -128,7 +126,6 @@ static void emit_sensors(void)
 
 static bool exec(char c, uint32_t d)
 {
-    const bool a7 = s_st.eq_kind == FPGA_EQ_KIND_A7;
     switch (c) {
     case 'I':
         if (d < 1 || d > 3) return false;
@@ -142,7 +139,6 @@ static bool exec(char c, uint32_t d)
         s_st.ui_inc = d;
         return true;
     case 'V':
-        return a7;
     case 'T':
     case 'N':
     case 'G':
@@ -204,13 +200,13 @@ static bool exec(char c, uint32_t d)
             s_st.eq_crc = s_up.crc;
             s_st.eq_bank ^= 1;
             s_st.eq_commits++;
-            if (a7) s_change_until = esp_timer_get_time() + CHANGE_US;
+            s_change_until = esp_timer_get_time() + CHANGE_US;
         }
         return ok;
     }
     case 'Y':
         if (changing()) return false;
-        if (a7 && (bool)(d & 1) != s_st.eq_bypass) {
+        if ((bool)(d & 1) != s_st.eq_bypass) {
             s_change_until = esp_timer_get_time() + CHANGE_US;
         }
         s_st.eq_bypass = d & 1;
@@ -278,16 +274,10 @@ static esp_err_t mock_init(void)
     /* the state after FPGA configuration and reset */
     memset(&s_st, 0, sizeof s_st);
     s_st.version = FPGA_STATUS_VERSION;
-#if CONFIG_EQ_FPGA_MOCK_A7
     s_st.clk_hz = CLK_HZ_A7;
     s_st.eq_kind = FPGA_EQ_KIND_A7;
     s_st.eq_stage_log2 = 5;
-#else
-    s_st.clk_hz = CLK_HZ_M10;
-    s_st.eq_kind = FPGA_EQ_KIND_M10;
-    s_st.eq_stage_log2 = 4;
-#endif
-    s_st.input_sel = FPGA_INPUT_ROW1;
+    s_st.input_sel = FPGA_INPUT_JA1;
     set_rate(3);
     s_st.route_a = s_st.route_b = true;
     s_st.eq_bypass = true;
@@ -299,9 +289,8 @@ static esp_err_t mock_init(void)
     if (err == ESP_OK) {
         err = esp_timer_start_periodic(timer, RECORD_PERIOD_US);
     }
-    ESP_LOGW(TAG, "MOCK FPGA, nothing goes to the UART: %s's EQ, %u biquads per channel, "
-                  "%u-word uploads",
-             s_st.eq_kind == FPGA_EQ_KIND_A7 ? "Cmod A7" : "MAX1000",
+    ESP_LOGW(TAG, "MOCK FPGA, nothing goes to the UART: Cmod A7's EQ, %u biquads per "
+                  "channel, %u-word uploads",
              1u << s_st.eq_stage_log2, (unsigned)s_bank_words);
     return err;
 }

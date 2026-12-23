@@ -1,9 +1,9 @@
 """Biquad filter design: the RBJ "Audio EQ Cookbook" in double precision.
 
-Shared by both IIR EQ engines: the Cmod A7's (model/eq_iir.py, docs/eq-iir-design.md)
-and the MAX1000's (model/eq_iir_m10.py, docs/max1000-eq-iir.md). Each engine has its
-own coefficient format and quantizes these designs itself. The set of filter types is
-the control API's (docs/control-design.md section 6).
+Used by the Cmod A7's IIR EQ (model/eq_iir.py, docs/eq-iir-design.md), which quantizes
+these designs in its own coefficient format, and by the XIAO's reference
+(model/eq_coef.py). The set of filter types is the control API's
+(docs/control-design.md section 6).
 """
 
 from __future__ import annotations

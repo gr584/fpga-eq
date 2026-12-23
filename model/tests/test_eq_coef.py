@@ -14,9 +14,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from model import biquad, eq_coef as ec, eq_iir, eq_iir_m10
+from model import biquad, eq_coef as ec, eq_iir
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "max1000" / "host"))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "host"))
 import selftest_proto as sp  # noqa: E402
 
 
@@ -85,7 +85,7 @@ def test_settings_images_rebuild_from_the_reference_doubles(golden_file):
             assert len(img) == ec.golden()["engines"][kind]["bank_words"]
 
 
-def test_golden_covers_every_type_error_and_both_engines(golden_file):
+def test_golden_covers_every_type_and_error(golden_file):
     types = {b["band"].get("type") for b in golden_file["bands"]}
     assert set(ec.DESIGN_TYPES) | {"biquad"} <= types
     codes = {b.get("error") for b in golden_file["bands"]}
@@ -94,12 +94,9 @@ def test_golden_covers_every_type_error_and_both_engines(golden_file):
     assert {"type", "frequency", "q", "gain", "coefficients", "range", "unstable"} <= codes
     errs = {s[k].get("error") for s in golden_file["settings"] for k in ec.ENGINES}
     assert {"stages", "range", "q"} <= errs
-    # cases where only one engine refuses, both ways
-    assert any(b.get("m10") == "range" and isinstance(b.get("a7"), list)
-               for b in golden_file["bands"])
-    # the MAX1000's gain word reaches +-2048, the Cmod A7's only +-8 (Q4.44)
-    assert any(isinstance(p["m10"], int) and p["a7"] == "range" for p in golden_file["preamp"])
-    assert any(p["m10"] == p["a7"] == "range" for p in golden_file["preamp"])
+    # the gain word reaches +-8 (Q4.44): +18.06 dB
+    assert any(isinstance(p["a7"], int) and p["preamp_db"] == 17.9 for p in golden_file["preamp"])
+    assert any(p["a7"] == "range" and p["preamp_db"] == 18.1 for p in golden_file["preamp"])
 
 
 # --- compare() ---------------------------------------------------------------------------------
@@ -110,10 +107,10 @@ def test_compare_catches_a_changed_word(golden_file):
     bad["bands"][i]["a7"][0] += 1
     assert any("a7" in p for p in ec.compare(golden_file, bad))
     bad = copy.deepcopy(golden_file)
-    s = next(s for s in bad["settings"] if "crc" in s["m10"] and s["doubles"]["L"])
-    img = ec.image_from_hex(s["m10"]["image"])
+    s = next(s for s in bad["settings"] if "crc" in s["a7"] and s["doubles"]["L"])
+    img = ec.image_from_hex(s["a7"]["image"])
     img[0] ^= 4
-    s["m10"]["image"] = ec.image_hex(img)
+    s["a7"]["image"] = ec.image_hex(img)
     assert any("settings" in p for p in ec.compare(golden_file, bad))
 
 
@@ -173,14 +170,14 @@ def test_error_order_and_location():
     assert e.value.code == "gain"                       # the preamp first
     with pytest.raises(ec.EqCoefError) as e:
         ec.settings_image({"channels": {"L": [_peak(100.0, 1.0, 1.0), {"type": "x"}],
-                                        "R": [{"type": "y"}]}}, "m10")
+                                        "R": [{"type": "y"}]}}, "a7")
     assert (e.value.code, e.value.channel, e.value.band) == ("type", "L", 1)
-    many = [_peak(100.0, 1.0, 1.0)] * 17
+    many = [_peak(100.0, 1.0, 1.0)] * 33
     with pytest.raises(ec.EqCoefError) as e:
-        ec.settings_image({"channels": {"L": many[:15] + [{"type": "x"}]}, "R": []}, "m10")
-    assert e.value.code == "type"                       # 16 on: fits, then the bad band
+        ec.settings_image({"channels": {"L": many[:31] + [{"type": "x"}]}, "R": []}, "a7")
+    assert e.value.code == "type"                       # 32 on: fits, then the bad band
     with pytest.raises(ec.EqCoefError) as e:
-        ec.settings_image({"channels": {"L": many + [{"type": "x"}]}}, "m10")
+        ec.settings_image({"channels": {"L": many + [{"type": "x"}]}}, "a7")
     assert (e.value.code, e.value.band) == ("stages", None)   # count before the bands
 
 
@@ -199,11 +196,8 @@ def test_stable_matches_the_poles():
 
 
 def test_engine_sizes_and_ranges(fresh):
-    assert fresh["engines"]["m10"] == {"coef_bits": 32, "coef_frac": 29, "gain_unity": 20,
-                                       "stages": 16, "bank_words": 256}
+    assert list(fresh["engines"]) == ["a7"]
     assert fresh["engines"]["a7"] == {"coef_bits": 48, "coef_frac": 44, "gain_unity": 44,
                                       "stages": 32, "bank_words": 1024}
-    assert sp.eq_bank_words(sp.EQ_KIND_M10, 4) == 256
     assert sp.eq_bank_words(sp.EQ_KIND_A7, 5) == 1024
     assert eq_iir.EQ_KIND == sp.EQ_KIND_A7
-    assert eq_iir_m10.STAGE_LOG2 == 4

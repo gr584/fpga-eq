@@ -38,8 +38,8 @@ size_t fpga_link_last_sensor_packet(uint8_t buf[FPGA_SENSORS_PACKET], fpga_senso
 
 /* Ask for a fresh sensor packet ('V') if the latest is older than max_age_ms and no
  * 'V' went out in that time, and wait up to timeout_ms for it. Only if the latest
- * status record says the board is a Cmod A7 (the board with sensors; the MAX1000
- * rejects 'V'), and only if no command sequence is running (then it does nothing). */
+ * status record says the board is a Cmod A7 (EQ kind FPGA_EQ_KIND_A7), and only if no
+ * command sequence is running (then it does nothing). */
 void fpga_link_refresh_sensors(uint32_t max_age_ms, uint32_t timeout_ms);
 
 /* The latest record as received (sync to CRC) and decoded, for the debug API. Returns

@@ -1,6 +1,5 @@
--- EQ control for the Cmod A7's IIR EQ (rtl/eq/eq_iir.vhd; the MAX1000 has
--- max1000/rtl/eq/eq_ctl_m10.vhd): uploads into the shadow bank, a checksummed commit
--- that starts a crossfaded bank switch, crossfaded bypass changes.
+-- EQ control for the IIR EQ (rtl/eq/eq_iir.vhd): uploads into the shadow bank, a
+-- checksummed commit that starts a crossfaded bank switch, crossfaded bypass changes.
 -- Spec: docs/eq-iir-design.md, "Commands"; model: model/eq_iir.py `EqCtl` (the model
 -- wins).
 --
