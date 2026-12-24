@@ -290,5 +290,8 @@ J304 on a scope, a soak on the new pin, input 2 (DIP pin 21, not connected).
 2026-12-24, **the build identifier** (sensor format 3), a build with uncommitted changes
 on commit 2c70782: setup +2.889 ns, hold +0.024 ns. Loaded into SRAM, not written to the
 flash: `--sensors` passes and reports the build `2c70782-dirty`, the same value as
-USR_ACCESS over JTAG (0xD2C70782), and `--no-audio` passes at every rate. Not done: the
-XIAO reading it (its firmware has to be updated first).
+USR_ACCESS over JTAG (0xD2C70782), and `--no-audio` passes at every rate. The same day a
+clean build of commit 7f94441 (same slacks) was written to the flash, after the XIAO's
+firmware from the same commit: `--sensors`, `esp32/host/check_api.py` and the XIAO's page
+all show the build `7f94441`, and the full `host/selftest.py` with audio passes at every
+rate.
