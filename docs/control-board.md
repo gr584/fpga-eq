@@ -227,6 +227,9 @@ the page's Status card.
   about 45 minutes of logging. A short dip between two readings would not show. Suspects: a loose
   contact at X501, whose supply row (DIP 15) also feeds the divider on D2, or the ADC's
   continuous sampling. Since status format 6 the FPGA reports the time since its last loss.
+  The same afternoon the user added 10 µF and 100 nF to both rails and shortened the 3.3 V
+  wire ([power-supply.md](power-supply.md#1-the-supplies)); the firmware's sampling stayed
+  as it was.
 
 ### D0 on GND
 

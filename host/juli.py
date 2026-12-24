@@ -19,7 +19,8 @@ device 1.
 The remote side sets `Multi Track Internal Clock` to `IEC958 In` (on its internal clock
 the Juli@ cannot record S/PDIF: the AK4114 measures the input rate against the card's
 own clock and the ak4114 driver stops the capture) and back to 48000 when arecord ends,
-which it does when this end closes the connection (SIGPIPE) or after MAX_SECONDS.
+which it does when this end closes the connection (SIGPIPE) or after max_seconds.
+A long recording frees what it has checked with rec.drop(f) (host/soak.py).
 
 Timing: samples arrive here about one ALSA period (10 ms) plus the network delay after
 they were recorded, so frames() at time t covers the output up to roughly t - 20 ms.
@@ -39,7 +40,7 @@ USER = "user"
 CARD = 2
 DEVICE = 1
 FS = 48000
-MAX_SECONDS = 3600          # arecord stops by itself after this
+MAX_SECONDS = 3600          # arecord stops by itself after this (default)
 WARMUP = 0.5                # seconds of audio dropped after the start (AK4114 lock)
 
 REMOTE = """\
@@ -59,8 +60,9 @@ class JuliError(RuntimeError):
 
 
 class JuliRec:
-    def __init__(self, host: str = HOST, user: str = USER, timeout: float = 10.0):
-        script = REMOTE.format(card=CARD, device=DEVICE, fs=FS, max_s=MAX_SECONDS)
+    def __init__(self, host: str = HOST, user: str = USER, timeout: float = 10.0,
+                 max_seconds: int = MAX_SECONDS):
+        script = REMOTE.format(card=CARD, device=DEVICE, fs=FS, max_s=max_seconds)
         self.p = subprocess.Popen(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-l", user, host,
              "bash", "-s"],
@@ -68,6 +70,7 @@ class JuliRec:
         self.p.stdin.write(script.encode())
         self.p.stdin.close()
         self.buf = bytearray()
+        self.cut = 0                # raw frames dropped from the buffer's start
         self.lock = threading.Lock()
         self.err = bytearray()
         self.eof = False
@@ -101,7 +104,7 @@ class JuliRec:
     def frames(self, raw: bool = False) -> int:
         """Stereo frames received so far (after the warm-up unless raw)."""
         with self.lock:
-            n = len(self.buf) // 8
+            n = self.cut + len(self.buf) // 8
         return n if raw else n - self.base
 
     def wait(self, n: int, timeout: float = 2.0) -> bool:
@@ -117,9 +120,20 @@ class JuliRec:
         """Channels A and B of frames f0 .. f1 - 1 (24-bit values as int32)."""
         f0, f1 = f0 + self.base, f1 + self.base
         with self.lock:
+            if f0 < self.cut:
+                raise ValueError("frames already dropped")
+            f0, f1 = f0 - self.cut, f1 - self.cut
             raw = bytes(self.buf[8 * f0:8 * f1])
         x = np.frombuffer(raw, dtype="<i4").reshape(-1, 2) >> 8
         return x[:, 0].copy(), x[:, 1].copy()
+
+    def drop(self, f: int) -> None:
+        """Free the frames before f; frame numbers stay as they were."""
+        with self.lock:
+            n = min(f + self.base - self.cut, len(self.buf) // 8)
+            if n > 0:
+                del self.buf[:8 * n]
+                self.cut += n
 
     def stderr(self) -> str:
         return self.err.decode(errors="replace").strip()

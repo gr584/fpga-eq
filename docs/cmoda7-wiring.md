@@ -24,7 +24,7 @@ Marks used below: **unverified** (no primary source found, check before relying 
 it), **our estimate** (our own calculation; the assumptions are stated), **planned**
 (not built), **to check** (a value the repo has no source for yet).
 
-Designators: parts off the board are 5xx (X501, C501; R501 is suggested, not fitted);
+Designators: parts off the board are 5xx (X501, C501, C503–C506; R501 is suggested, not fitted);
 the Cmod's own parts keep Digilent's names (JA, J3 the micro-USB, BTN0, LD1, …). The
 control module is 4xx (U401, R401, R402), the optical board and its cable W201 2xx, the
 coax circuit 3xx.
@@ -201,6 +201,9 @@ there (2026-12-12).
   recommends "approximately 0.01 µF between PIN 2 and 4" (the part has no pin 2: VDD and
   GND are pins 8 and 4); 100 nF works as well (our estimate: with the leads' few nH both
   values behave the same at 50 MHz).
+- **C503 (10 µF) and C504 (100 nF)**, both ceramic, on the breadboard's 3.3 V rail, and a
+  shorter wire from JA-12 to it (user, 2026-12-24). The 5 V rail (VU) got the same pair,
+  C505 and C506 ([power-supply.md](power-supply.md#1-the-supplies)).
 - **Output: X501 pin 5 → DIP pin 18 directly**, through about 1 cm of the breadboard
   strip, with no series resistor (R501 not fitted). That short a path doesn't ring
   enough to matter at X501's edges of up to 5 ns (our estimate; a jumper of about 10 cm
@@ -211,9 +214,10 @@ there (2026-12-12).
   SRAM; that the shipped image matches it is **unverified**). A 33–100 Ω resistor at
   X501's output would only matter as protection against a wrong bitstream driving the
   pin.
-- **JA-12 stays X501's 3.3 V:** only the optical board goes on JA (upper row, its
+- **JA-12 is X501's 3.3 V for now:** only the optical board goes on JA (upper row, its
   3.3 V from JA-6). The coax input will take its 3.3 V from the same breadboard row as
-  X501 ([4](#4-the-coax-circuit-on-the-breadboard)).
+  X501 ([4](#4-the-coax-circuit-on-the-breadboard)). A dedicated supply would free JA-12
+  for a display ([power-supply.md](power-supply.md#the-reason-a-display-on-ja)).
 
 ### Checking it: the board sensors
 
@@ -485,7 +489,7 @@ FPGA's I/O banks, the SRAM, the USB chip (FT2232HQ), the LEDs and the button (ma
 schematic; [cmoda7-board.md](cmoda7-board.md)). Outside the board it is reached only on
 JA-6 and JA-12 (the DIP header has no 3.3 V pin). The manual rates the JA power pins
 for up to 1 A, but only within the regulator's budget. A plan to feed the breadboard's rail
-(row 15) from an AMS1117-3.3 module on VU instead of JA-12 is in
+(row 15) from an AMS1117-3.3 module on VU, to free JA-12 for a display, is in
 [power-supply.md](power-supply.md) (not built).
 
 | Load | Supply | Current | Source |
@@ -517,7 +521,7 @@ for up to 1 A, but only within the regulator's budget. A plan to feed the breadb
   external 3.3 V loads above take about 50–60 mA of that from USB at a buck efficiency
   of 80–90 % (our estimate). Only the XIAO's UART lines cross to the 3.3 V side, at
   most about 3 mA through R401/R402.
-- C203, C306 (10 µF each), C501 and the modules' decoupling charge from the rail at
+- C203, C306, C503 (10 µF each), C501, C504 and the modules' decoupling charge from the rail at
   power-up: harmless, but one more reason to connect boards only with USB unplugged.
 
 ## 7. Bring-up and test checklist
@@ -565,10 +569,11 @@ power and never move it while powered.
    [coax-board.md](coax-board.md#checks-before-connecting) (items 2–5). A bridge from row
    43 to GND or 3.3 V would short the output pin directly (its short-circuit current,
    about 29–53 mA).
-7. **The breadboard,** USB unplugged: row 23 empty; row 24 holds only the XIAO's 5V
-   wire; row 43 only R301; row 21 only R308 (once the input is built); X501's dot (pin 1)
+7. **The breadboard,** USB unplugged: row 23 empty; row 24 holds only the
+   5 V rail's wiring (the XIAO's 5V pad, R403, C505, C506); row 43 only R301; row 21 only R308 (once the input is built); X501's dot (pin 1)
    on the GND rail, level with row 15. Meter: row 15 to the GND rail not shorted (the
-   reading climbs as C501 and C306 charge); row 43 not shorted to rows 42 and 44, to
+   reading climbs as C501, C503 and C504 charge, and C306 once the input is built); the
+   5 V rail (VU) to the GND rail not shorted either (C505, C506); row 43 not shorted to rows 42 and 44, to
    the GND rail or to row 15 (3.3 V); once the input is built, row 21 not shorted to rows
    20 and 22, to the GND rail or to row 15; no loose strand between rows
    ([Misplugging on the breadboard](#misplugging-on-the-breadboard)).

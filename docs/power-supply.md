@@ -4,6 +4,10 @@ Where the power comes from, and the plan to feed the breadboard's 3.3 V rail fro
 AMS1117-3.3 module (U501) on the Cmod A7's VU instead of from Pmod JA. **Started
 2026-12-24. Status: planned, not built**; today the rail comes from JA-12.
 
+**Why a dedicated supply** (user, 2026-12-24): to free JA-12 for a possible **display**.
+Displays often come with a Pmod connector, and with the rail's wire in JA-12 there is no
+easy way to plug one in ([the display](#the-reason-a-display-on-ja)).
+
 **Result of the check:** it works once everything is running, but not wired straight in.
 
 1. **Power-up order.** U501 comes up about 3–4 ms before the FPGA's own 3.3 V. The
@@ -13,9 +17,9 @@ AMS1117-3.3 module (U501) on the Cmod A7's VU instead of from Pmod JA. **Started
 2. **Input voltage.** The AMS1117 needs about 4.6 V at its input to be sure of 3.3 V.
    VU is about 4.65 V from a good 5.0 V USB port and less from a weak one, so there is
    almost no margin. **Measure VU first** ([2](#2-is-vu-high-enough)).
-3. **The load is no reason to change.** The rail needs at most about 46 mA, and the
-   Cmod's regulator gives 600 mA. Unless there is another reason (a cleaner supply for
-   X501, or larger loads later), JA-12 is the simpler and safer source.
+3. **The load is no reason to change**, the connector is. The rail needs at most about
+   46 mA, and the Cmod's regulator gives 600 mA. Until there is a display, JA-12 is the
+   simpler and safer source.
 4. **This module has a poor record.** Its Amazon review summary says some units pass the
    input voltage straight through, and that one buyer found 7 of 10 defective. That would
    put about 4.65 V on X501 and the FPGA's pins ([5](#the-module-u501)).
@@ -52,6 +56,31 @@ The load figures are from
 [cmoda7-wiring.md, section 6](cmoda7-wiring.md#6-33-v-power-budget). The **optical board
 stays on JA-6**: its 3.3 V comes through its own cable, and its receiver then powers up
 and down with the FPGA pin it drives.
+
+**Rail capacitors** (user, 2026-12-24): 10 µF and 100 nF, all ceramic, on each of the
+breadboard's two rails: C503 (10 µF) and C504 (100 nF) on 3.3 V, C505 (10 µF) and C506
+(100 nF) on the 5 V rail (VU). The wire from JA-12 to the 3.3 V rail was made shorter at
+the same time. This was done while looking for the cause of the PLL's lock losses
+([control-board.md](control-board.md#rail-results)). With U501, C503 would sit in
+parallel with C502 ([4](#4-other-checks)).
+
+### The reason: a display on JA
+
+JA's lower row (JA-7 to JA-12) has four free signal pins (7–10), GND on 11 and 3.3 V on
+12: the layout of a 6-pin Pmod. The only thing in it is the rail's wire on JA-12, and
+that blocks the connector.
+
+- **Fits once JA-12 is free:** a display with a 6-pin (1 × 6) Pmod connector, plugged into
+  the lower row, or on a cable if the optical board's cable in the upper row leaves no
+  room (not tried).
+- **Does not fit:** a display with a 12-pin (2 × 6) connector. It needs both rows, and
+  the upper row is the optical board's.
+- **To check when choosing one:** its current (from JA-12, out of the Cmod's 0.6 A), and
+  its signal speed through JA's 200 Ω series resistors.
+- **Then nothing else may use JA-12:** the enable wire and the reading on DIP pin 16
+  suggested below would have to come from JA-6 (the same VCC3V3). The optical board's
+  cable W201 plugs in there, so that takes a second wire spliced into W201's position 6;
+  a plain jumper in JA-6 works only until the optical board is connected.
 
 ## 2. Is VU high enough?
 
@@ -109,9 +138,10 @@ With JA-12 none of this can happen, because X501 and the bank share one supply.
   or 150 Ω lets more than 10 mA through. On this rail R308 must be **330 Ω** too.
 - **DIP pin 15** is safe: its divider's 2.32 kΩ limits the current to about 1.4 mA.
 
-**Alternative without R501:** a regulator with an **enable pin**, enabled from JA-12, so
-that it starts after VCC3V3. A low-dropout type would solve [section 2](#2-is-vu-high-enough)
-as well. The power-off order would still need checking.
+**Alternative without R501:** a regulator with an **enable pin**, enabled from VCC3V3
+(JA-6, as JA-12 is to stay free), so that it starts after it. A low-dropout type would
+solve [section 2](#2-is-vu-high-enough) as well, so this is the better choice if the
+supply is built for a display. The power-off order would still need checking.
 
 ## 4. Other checks
 
@@ -123,11 +153,11 @@ as well. The power-off order would still need checking.
 | Minimum load | None: the fixed 3.3 V part is specified from 0 mA (the datasheet's 10 mA minimum is for the adjustable version): **fine** |
 | Heat | (4.7 − 3.3) V × 46 mA + 4.7 V × 11 mA ≈ 0.12 W, about 11 °C at 90 °C/W: **fine** |
 | USB current | About 15–20 mA more than today, because a linear regulator draws its full load current from VU (our estimate): **fine** |
-| Output capacitor | The regulator needs one to be stable. The datasheet guarantees **22 µF solid tantalum** in all conditions, allows smaller ones on a fixed part like this, and says nothing about ceramic. C502 (22 µF tantalum) is the safe choice whatever the module carries |
+| Output capacitor | The regulator needs one to be stable. The datasheet guarantees **22 µF solid tantalum** in all conditions, allows smaller ones on a fixed part like this, and says nothing about ceramic. C502 (22 µF tantalum) is the safe choice whatever the module carries. C503 (10 µF ceramic, fitted) in parallel lowers the total series resistance; whether the regulator stays stable with it is not in the datasheet: **check on a scope**, or remove C503 |
 | Noise | 0.003 % of the output, about 0.1 mV RMS (10 Hz–10 kHz); at least 60 dB ripple rejection at 120 Hz with 1.5 V across it. Not specified at the frequencies of switching noise, nor near dropout |
 
 **The rail reading changes meaning.** DIP pin 15 would then show U501's output, and
-nothing would watch VCC3V3 any more (the XADC can't read it internally). A wire from JA-12
+nothing would watch VCC3V3 any more (the XADC can't read it internally). A wire from JA-6
 to **DIP pin 16**, which is free and has the same divider, keeps it visible:
 `host/selftest.py --sensors` already prints that pin.
 
@@ -142,10 +172,11 @@ the self-test, even 4.7 V. Check this rail with a multimeter.
 | the GND rail (DIP pin 25) | U501 GND |
 | U501 output (VOUT) | the row of DIP pin 15 |
 | C502, 22 µF tantalum, 10 V or more | U501 output (+) to GND, close to the module |
-| X501 pin 8 (VDD) | the 3.3 V rail, C501 (100 nF) beside it |
+| X501 pin 8 (VDD) | the 3.3 V rail, C501 (100 nF) beside it; C503 and C504 are on that rail already |
 | X501 pins 4 and 1 | the GND rail, as now |
 | X501 pin 5 (output) → **R501 330 Ω** → | DIP pin 18, with R501 close to X501 |
-| JA-12 (moved from row 15) | DIP pin 16, for the VCC3V3 reading (optional) |
+| JA-6, by a second wire in W201's position 6 | DIP pin 16, for the VCC3V3 reading (optional) |
+| JA-12 | nothing: free for the display |
 
 - **Remove the JA-12 wire from row 15 before connecting U501.** Two regulators must never
   drive the same rail: the one set slightly higher would feed the other's loads,
@@ -190,7 +221,9 @@ Change wires only with the Cmod's USB unplugged.
    running and the XIAO's web page in use. A multimeter doesn't show Wi-Fi dips; a scope
    does. Go on with the AMS1117 only if VU stays at 4.6 V or more.
 2. **The module alone:** VU and GND to U501, C502 fitted, nothing connected to row 15, and
-   68 Ω (½ W) from its output to GND as a load of about 49 mA. Expect 3.25–3.35 V.
+   68 Ω (½ W) from its output to GND as a load of about 49 mA, and a 10 µF ceramic beside
+   C502 in place of C503. On a scope, check that the output doesn't oscillate; without a
+   scope, leave it out and remove C503 in step 3. Expect 3.25–3.35 V.
    **Above 3.4 V, stop:** recheck the module's pins and its GND; if they are right, the
    module is bad. Leave it running for an hour and measure again, also after a few
    power-ups.
@@ -210,7 +243,7 @@ R501 can stay.
 
 ## 7. Open points
 
-- Whether to do it at all: JA-12 covers today's loads
+- Whether to do it at all: only for the display. JA-12 covers today's loads
   ([section 2](#2-is-vu-high-enough) and [3](#3-power-up-order) are the price).
 - VU: **4.756 V** on 2026-12-24 (twice the multimeter's reading at the XIAO's divider, so
   ±1 %), about 0.15 V above the 4.6 V needed and better than the estimate in

@@ -24,7 +24,7 @@ Marks: **unverified** (no primary source read, or our own design or calculation)
 1. [Overview](#overview)
 2. [The test bed PC](#the-test-bed-pc)
 3. [Juli@ clock mode](#juli-clock-mode)
-4. [Host tools: selftest.py and juli.py](#host-tools-selftestpy-and-julipy)
+4. [Host tools: selftest.py, soak.py and juli.py](#host-tools-selftestpy-soakpy-and-julipy)
 5. [Input selection and test signals](#input-selection-and-test-signals)
 6. [Recording checks](#recording-checks)
 7. [Grounds](#grounds)
@@ -119,7 +119,7 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
 
   The recording is 24-bit audio in 32-bit words (low byte 0).
 
-## Host tools: selftest.py and juli.py
+## Host tools: selftest.py, soak.py and juli.py
 
 - **`host/selftest.py`** runs on the Windows PC. It finds the Cmod's USB UART by its
   FTDI serial number, 210328BF9F3DB (`--port COMx` overrides), sends commands and
@@ -137,6 +137,17 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
   What each run checks is in the script's docstring and in
   [uart-link.md](uart-link.md#commands). The audio checks need the coax output
   (J304) on the Juli@'s coax input; without it use `--no-audio`.
+- **`host/soak.py`** (2026-12-24) runs the whole box for hours, 2 by default: the
+  generator's dual sine at 44.1 kHz through the receiver, the ASRC and an active EQ,
+  with **every recorded sample checked** against the exact expected sine (clicks, mutes,
+  lost samples, level, phase), every status record on USB, the XIAO's status twice a
+  second, the rails and the PLL's lock. The first half is steady; the second adds constant Wi-Fi traffic and an
+  EQ upload every 20 s. After a lock loss it prints the rails around it, sets the board up
+  again and goes on. It needs the USB port and the Juli@ for itself:
+
+      uv run python host/soak.py
+      uv run python host/soak.py --hours 0.05      # a three-minute trial
+
 - **`host/juli.py`** streams the recording live over ssh: it starts `arecord -D hw:2,1
   -f S32_LE -r 48000 -c 2` on the test bed (period 480 frames), after switching the
   Juli@ to `IEC958 In`; a shell trap sets 48000 again when `arecord` ends, which it

@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -73,3 +74,20 @@ def test_max_zero_run():
     assert juli.max_zero_run(a, b) == 3
     assert juli.max_zero_run(np.ones(4), np.zeros(4)) == 0
     assert juli.max_zero_run(np.zeros(5), np.zeros(5)) == 5
+
+
+def test_drop_keeps_frame_numbers():
+    """A recording that frees what was checked still returns the right frames."""
+    import threading
+    r = juli.JuliRec.__new__(juli.JuliRec)
+    x = np.arange(2000, dtype="<i4").reshape(-1, 2) << 8
+    r.buf, r.lock, r.cut, r.base = bytearray(x.tobytes()), threading.Lock(), 0, 100
+    assert r.frames() == 900
+    want = r.get(400, 500)
+    r.drop(300)
+    r.drop(200)                             # already gone: nothing happens
+    assert r.frames() == 900 and len(r.buf) == 600 * 8
+    for a, b in zip(r.get(400, 500), want):
+        assert np.array_equal(a, b)
+    with pytest.raises(ValueError):
+        r.get(299, 500)
