@@ -403,7 +403,7 @@
 <text x="516" y="981" font-size="12" text-anchor="start" fill="#1f2328">unconnected, and no wire runs over them.</text>
 <text x="516" y="1004" font-size="12" text-anchor="start" fill="#1f2328">C203 10 µF (suggested, dashed) next to J201: + to</text>
 <text x="516" y="1021" font-size="12" text-anchor="start" fill="#1f2328">J201-6, − to the GND rail. It damps the cable's</text>
-<text x="516" y="1038" font-size="12" text-anchor="start" fill="#1f2328">supply loop, as C306 on the coax board.</text>
+<text x="516" y="1038" font-size="12" text-anchor="start" fill="#1f2328">supply loop, as C306 does in the coax input.</text>
 <text x="24" y="1244" font-size="14.5" text-anchor="start" fill="#1f2328" font-weight="600">4. Pin mapping: J201 pin n = position n = JA-n</text>
 <rect x="24" y="1258" width="852" height="210" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="36" y="1284" font-size="12.5" text-anchor="start" fill="#1f2328" font-weight="600">pos.</text>

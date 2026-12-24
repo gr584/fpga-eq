@@ -5,9 +5,9 @@ recording instead. A 48 min soak on 2026-12-04 (on the retired MAX1000, the same
 in git history up to commit 59794ce) showed the Juli@ recording equal to the FPGA's
 output bit for bit, so it can stand in for the old UART audio stream.
 
-Wiring (docs/test-rig.md): the coax board's output (DIP pin 22, panel RCA J304) to the
+Wiring (docs/test-rig.md): the coax output (DIP pin 43, panel RCA J304) to the
 Juli@'s coax input; the optical output (Pmod JA-3) carries the same stream. Test bed:
-`ssh -l user 192.168.137.196` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
+`ssh -l user 192.168.137.14` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
 device 1.
 
     rec = JuliRec()                 # starts the remote recording, waits for audio
@@ -34,7 +34,7 @@ import time
 
 import numpy as np
 
-HOST = "192.168.137.196"
+HOST = "192.168.137.14"
 USER = "user"
 CARD = 2
 DEVICE = 1

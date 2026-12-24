@@ -8,7 +8,7 @@
 #
 # <part> is the flash chip printed on IC3: micron (N25Q032A, rev. B boards) or macronix
 # (MX25L3233F, rev. C). A flash write takes up to 4-5 minutes (Digilent), mostly the
-# erase. Write this project's image to the flash before connecting any daughter board:
+# erase. Write this project's image to the flash before connecting anything to the pins:
 # the flash image is what drives the pins at power-up (docs/cmoda7-board.md).
 # Files from cmoda7/build.sh: cmoda7/build/cmoda7_top.bit and .mcs.
 set -euo pipefail

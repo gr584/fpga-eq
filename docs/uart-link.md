@@ -32,7 +32,7 @@ external source is needed. The PC talks to the FPGA over the Cmod A7's USB UART 
 of its FT2232HQ, FTDI serial number `210328BF9F3DB`, COM5 on the development PC):
 commands one way, status records the other. The UART carries no audio (since status
 format 3, 2026-12-04): [`host/selftest.py`](../host/selftest.py) records the 48 kHz
-output on the test bed's Juli@ (output 2 on DIP pin 22 → coax board → panel RCA J304 →
+output on the test bed's Juli@ (output 2 on DIP pin 43 → T301 → panel RCA J304 →
 Juli@ coax in), streamed live over SSH by [`host/juli.py`](../host/juli.py), which also
 switches the Juli@ to `IEC958 In` and back ([test-rig.md](test-rig.md#juli-clock-mode)).
 On the recording and the status records it checks lock, rate, channel status, THD+N,
@@ -40,9 +40,8 @@ frequency and level, injects glitches (each must be concealed: no unlock, no mut
 switches the source to non-audio channel status (the output must mute, and unmute when
 it is cleared) and checks the generator's waveforms and the EQ commands. With input 1 or
 2 it checks an external source on that input instead (input 1: JA-1, the optical board;
-input 2: DIP pin 21, the coax board). The host sends `I` 3 itself. `--no-audio` runs
-only the status checks (no test bed needed; the only choice while the coax board is
-disconnected, as it has been since 2026-12-14).
+input 2: DIP pin 21, the coax input). The host sends `I` 3 itself. `--no-audio` runs
+only the status checks (no test bed needed).
 
 ```sh
 cmoda7/build.sh && cmoda7/program.sh                          # the one bitstream (SRAM)
@@ -123,7 +122,7 @@ output serializers and the board sensors from
 
     spdif_in1 (JA-1)   --2FF--+                         +--> activity bits (status)
     spdif_in2 (DIP 21) --2FF--+--> input selector ------+--> eq_rx_asrc --> spdif_out1 (JA-3)
-    internal source ----------+    (1 / 2 / 3, gap)          (EQ inside)   spdif_out2 (DIP 22)
+    internal source ----------+    (1 / 2 / 3, gap)          (EQ inside)   spdif_out2 (DIP 43)
       (NCO + spdif_tx + testgen)                                 ^          48 kHz, both
                                                                  | EQ commands A D X Y
     uart_rxd (USB)     --> command port 1 --+                    |     status records --> uart_txd
@@ -137,7 +136,7 @@ output serializers and the board sensors from
   Channel status: consumer PCM, the source's fs code, 24-bit. The source runs all the
   time, whatever input is selected.
 - **Input selector:** input 1 = JA-1 (the optical board), 2 = DIP pin 21 (the coax
-  board), 3 = the internal source; input 1 after configuration and reset (generic
+  input), 3 = the internal source; input 1 after configuration and reset (generic
   `G_INPUT`). Each external input goes through a 2-FF synchronizer; the selected line
   is registered once more (`rx_line`, glitch free) into `eq_rx_asrc`.
 - **Input switching:** every accepted `I` command and every button press (even to the
@@ -145,7 +144,7 @@ output serializers and the board sensors from
   silence timeout unlocks it, `eq_rx_asrc` mutes (sends zeros) and resets the tracker,
   then acquires the new input from scratch and unmutes once locked: no mixed or
   half-decoded frames of two sources reach the ASRC. The S/PDIF outputs keep running from
-  the local clock all the time (zeros while muted), so equipment on JA-3 and DIP pin 22
+  the local clock all the time (zeros while muted), so equipment on JA-3 and DIP pin 43
   never loses its signal. A switch made while locked counts one rx unlock; the host
   clears the counters (`C`) after a switch.
 - **Activity bits:** per external input, "at least one edge in the last 2^16 clocks
@@ -247,7 +246,7 @@ record. Generator settings apply from the next source frame.
 
 | Letter | Data | Accepted when | Effect |
 |---|---|---|---|
-| `I` 0x49 | input | d ∈ {1, 2, 3} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax board) or 3 (generator); switch gap as above |
+| `I` 0x49 | input | d ∈ {1, 2, 3} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax input) or 3 (generator); switch gap as above |
 | `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`) |
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 0 b4); to both ports |

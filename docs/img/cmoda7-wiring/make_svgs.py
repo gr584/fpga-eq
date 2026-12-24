@@ -53,12 +53,12 @@ LEFT = [(1, "pio1", "M3", "", "free"),
         (18, "pio18", "N3", "clk50m ← X501 OUT (direct)", "osc"),
         (19, "pio19", "P3", "MRCC N: no clock (PLIO-9)", "free"),
         (20, "pio20", "M2", "", "free"),
-        (21, "pio21", "N1", "spdif_in2 ← coax board J301-1", "sig"),
-        (22, "pio22", "N2", "spdif_out2 → coax board J301-3", "sig"),
+        (21, "pio21", "N1", "spdif_in2 ← coax input (not connected)", "sig"),
+        (22, "pio22", "N2", "", "free"),
         (23, "pio23", "P1", "", "free"),
         (24, "VU", "", "5 V → XIAO (U401) 5V pad", "pwr")]
 # Right side, pin 25 (USB end) to pin 48 (JA end)
-RIGHT = [(25, "GND", "", "GND: breadboard rail (X501)", "gnd"),
+RIGHT = [(25, "GND", "", "GND: the breadboard's GND rail", "gnd"),
          (26, "pio26", "R3", "", "free"),
          (27, "pio27", "T3", "", "free")]
 _RB = {28: "R2", 29: "T1", 30: "T2", 31: "U1", 32: "W2", 33: "V2", 34: "W3", 35: "V3",
@@ -66,6 +66,7 @@ _RB = {28: "R2", 29: "T1", 30: "T2", 31: "U1", 32: "W2", 33: "V2", 34: "W3", 35:
        44: "U3", 45: "U7", 46: "W7", 47: "U8", 48: "V8"}
 _RCC = {36: "MRCC P", 38: "SRCC P", 46: "MRCC P", 47: "SRCC P"}
 RIGHT += [(p, f"pio{p}", b, f"{_RCC[p]}: clock-capable" if p in _RCC else "", "free")
+          if p != 43 else (p, "pio43", b, "spdif_out2 → R301 (coax out)", "sig")
           for p, b in _RB.items()]
 
 
@@ -114,7 +115,7 @@ def dip_header():
         s.text(bx0 - 70, cy + 4.5, ball, size=12, anchor="end", color=MUTED)
         if use:
             s.text(bx0 - 116, cy + 4.5, use, size=12.5, anchor="end",
-                   color=use_color(kind), weight="600" if pin in (15, 18, 21, 22) else "normal")
+                   color=use_color(kind), weight="600" if pin in (15, 18, 21) else "normal")
     for pin, name, ball, use, kind in RIGHT:
         cy = y1 + (48 - pin) * P
         s.wire((xr + 9, cy), (bx1 + 12, cy), net=BORDER, w=1.2)
@@ -122,13 +123,17 @@ def dip_header():
         s.text(bx1 + 18, cy + 4.5, name, size=13, color=KINDS[kind][0], weight="600")
         s.text(bx1 + 70, cy + 4.5, ball, size=12, color=MUTED)
         if use:
-            s.text(bx1 + 108, cy + 4.5, use, size=12.5, color=use_color(kind))
-    # the pins in use (2026-12-11; the coax board 2026-12-12; the XIAO's power
-    # 2026-12-14): a ring around each
+            s.text(bx1 + 108, cy + 4.5, use, size=12.5, color=use_color(kind),
+                   weight="600" if pin == 43 else "normal")
+    # the pins in use (2026-12-11; the XIAO 2026-12-14; the coax output on pin 43
+    # 2026-12-23): a ring around each; dashed: the coax input, not connected yet
     for pin, col in ((4, KINDS['prop'][0]), (5, KINDS['prop'][0]), (15, PWR), (18, OSC),
-                     (21, SIG), (22, SIG), (24, PWR)):
+                     (24, PWR)):
         s.el.append(f'<circle cx="{xl}" cy="{y1 + (pin - 1) * P}" r="14" fill="none" '
                     f'stroke="{col}" stroke-width="2.2"/>')
+    for cx_, row, da in ((xr, 48 - 43, ""), (xl, 21 - 1, ' stroke-dasharray="4 3"')):
+        s.el.append(f'<circle cx="{cx_}" cy="{y1 + row * P}" r="14" fill="none" '
+                    f'stroke="{SIG}" stroke-width="2.2"{da}/>')
 
     y = yb1 + 40
     x = 30
@@ -147,11 +152,11 @@ def dip_header():
         "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
         "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
         "rail: 'V' command, selftest.py --sensors.",
-        "Coax board (wired 2026-12-12, disconnected since 2026-12-14; ringed blue): "
-        "input 2 on pin 21 (from U301 through "
-        "R308), its output network (R301) on pin 22; its GND from the breadboard's GND "
-        "rail (pin 25), its 3.3 V from pin 15's row. Pin 24 (VU, 5 V) is two rows below "
-        "the output: keep pin 23's row empty.",
+        "Coax output (2026-12-23; ringed blue): on pin 43, the sixth pin from the top on "
+        "the right, straight into R301 on the same breadboard; its GND is the "
+        "breadboard's GND rail (pin 25). It was on pin 22 before. The coax input (dashed) "
+        "is planned on pin 21 (from U301 through R308) and not connected yet. Pin 24 "
+        "carries 5 V (VU): keep pin 23's row empty.",
         "XIAO ESP32C6 (U401, 2026-12-14): on the breadboard, its 5V pad on pin 24 (VU, "
         "ringed; no diode), its USB-C unplugged; its UART on pins 4 (ctl_txd → R402 → D10) "
         "and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO. The link works.",
@@ -284,7 +289,7 @@ JA_TOP = [(1, "spdif_in1", "G17", "sig"), (2, "unused", "G19", "free"),
           (5, "GND", "", "gnd"), (6, "3.3 V", "", "pwr")]
 JA_BOT = [(7, "unused", "H17", "free"), (8, "unused", "H19", "free"),
           (9, "unused", "J19", "free"), (10, "unused", "K18", "free"),
-          (11, "GND", "", "gnd"), (12, "3.3 V → X501, coax", "", "pwr")]
+          (11, "GND", "", "gnd"), (12, "3.3 V → X501", "", "pwr")]
 
 
 def ja_header():
@@ -363,13 +368,13 @@ def ja_header():
         "board's own rail (VCC3V3, 0.6 A regulator, shared with the FPGA's I/O, the SRAM "
         "and the USB chip): it is off whenever the Cmod is off.",
         "In use: pin 12 feeds 3.3 V to the breadboard row of DIP pin 15, which powers "
-        "the oscillator X501 (since 2026-12-11) and the coax board (wired 2026-12-12, "
-        "disconnected since 2026-12-14). The optical board (planned) goes on the upper "
+        "the oscillator X501 (since 2026-12-11) and later the coax input's U301 (planned). "
+        "The optical board (planned) goes on the upper "
         "row through W201.",
         "Every signal pin passes a 200 Ω series resistor on the board. While this "
         "project's bitstream runs, pin 3 carries the S/PDIF output and pin 1 is an input "
         "with a pull-up (the optical board's row). The lower row's signal pins are "
-        "unused since 2026-12-12: the coax board moved to DIP pins 21 and 22, which "
+        "unused: the coax circuit is on DIP pins 43 (out) and 21 (in), which "
         "have no series resistors. Don't drive any JA pin above 3.4 V."], 840)
     s.h = round(y + 2)
     s.save()
@@ -498,7 +503,7 @@ def legend(s, y, items, x=30):
 def test_setup():
     s = Sheet("test-setup", 900, 740, "Test rig (hardware-in-the-loop) with the Cmod A7",
               "The test bed PC plays and records S/PDIF; the optical board on JA, the coax "
-              "board on DIP pins 21/22; a UART command picks the input.")
+              "circuit on DIP pins 43 and 21; a UART command picks the input.")
     box(s, 24, 96, 250, 360, "Test bed PC (phenom)", "Debian, reached over ssh",
         fill=FILL)
     s.rect(40, 140, 218, 84, rx=8, fill="#ffffff", stroke=INK, sw=1.4)
@@ -512,15 +517,16 @@ def test_setup():
         s.text(244, py + 4.5, t, size=12.5, anchor="end")
         s.rect(252, py - 6, 12, 12, rx=2, fill=INK, stroke=INK, sw=1)
 
-    # the daughter boards
+    # the optical board and the coax circuit
     box(s, 316, 96, 208, 170, "Optical board", "JA upper row · W201 · input 1",
         fill=FILL, stroke=WARN, dash="6 4")
     s.text(510, 119, "planned", size=12, anchor="end", color=WARN, weight="600")
     chip(s, 330, 150, 170, 44, "U201 FCR684205R", "optical receiver")
     chip(s, 330, 206, 170, 44, "U202 FCR684205T", "optical transmitter")
-    box(s, 316, 300, 208, 162, "Coax board", "DIP 21/22 · W301 · input 2",
+    box(s, 316, 300, 208, 162, "Coax circuit", "on the Cmod's breadboard",
         fill=FILL)
-    chip(s, 330, 350, 180, 44, "J305 → T302 → U301", "coax in")
+    chip(s, 330, 350, 180, 44, "J305 → T302 → U301", "coax in: not connected",
+         dash="6 4")
     chip(s, 330, 404, 180, 44, "R301 … T301 → J304", "coax out")
 
     # optical: Juli@ or VT1708S into U201 (one TOSLINK plug)
@@ -530,7 +536,7 @@ def test_setup():
     s.fibre((500, 228), (512, 228), (512, 283), (480, 283))
     s.text(474, 287, "loopback or soundbar", size=12, anchor="end", color=MUTED)
     # coax: the recording loop
-    coax_link(s, (264, 372), (326, 372))
+    s.wire((264, 372), (326, 372), net=SIG, w=1.8, arrow=True, dash="6 4")   # planned
     coax_link(s, (330, 426), (268, 426))
     s.lines(316, 480, ["J304 → Juli@ coax in records the output;",
                        "isolated by T301, T302"], size=12, color=MUTED, step=15)
@@ -542,11 +548,13 @@ def test_setup():
               [(166, "1", "in1", SIG), (188, "3", "out1", SIG), (210, "5", "GND", GND),
                (232, "6", "3.3 V", PWR), (260, "12", "tap", PWR)])
     s.wire((592, 246), (640, 246), net="#8c959f", w=1.2)
-    hdr_strip(s, 590, 296, 54, "DIP", [(310, "21", "in2", SIG), (332, "22", "out2", SIG)])
+    hdr_strip(s, 590, 296, 54, "DIP", [(310, "21", "in2", SIG), (332, "43", "out2", SIG)])
     cable_link(s, (524, 199), (590, 199))
-    cable_link(s, (524, 381), (556, 381), (556, 321), (590, 321))
+    # the coax circuit: straight wires on the breadboard (the input planned)
+    s.wire((510, 372), (546, 372), (546, 310), (586, 310), net=SIG, w=1.8, arrow=True,
+           dash="6 4")
+    s.wire((590, 332), (566, 332), (566, 426), (514, 426), net=SIG, w=1.8, arrow=True)
     s.text(557, 186, "W201", size=11.5, anchor="middle", color=MUTED)
-    s.text(540, 404, "W301", size=11.5, anchor="middle", color=MUTED)
     # input selector: each input arrow meets its own line; in2 hops over the
     # transmitter's line to out1
     s.rect(712, 150, 154, 118, rx=7, fill="#ffffff", stroke=INK, sw=1.4)
@@ -581,7 +589,7 @@ def test_setup():
     s.wire((600, 640), (149, 640), (149, 456), net=GND, w=2.5, dash="2 5")
     s.text(400, 633, "LAN (ssh)", size=12, color=MUTED)
     legend(s, 700, [("fibre", "TOSLINK fibre"), ("coax", "coax, isolated (T301, T302)"),
-                    ("cable", "cable (two twisted pairs)"), ("usb", "USB"),
+                    ("cable", "cable W201 (two twisted pairs)"), ("usb", "USB"),
                     ("lan", "LAN")])
     s.h = 728
     s.save()

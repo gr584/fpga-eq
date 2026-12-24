@@ -1,30 +1,22 @@
-# Daughter-board port and cables
+# Daughter-board port and cable
 
-Both daughter boards, the [optical board](optical-board.md) and the
-[coax board](coax-board.md), use one interface: a 6-position port at the board's Molex
-KK header, and a 4-wire cable (two twisted pairs) from the host to it. This document
-defines the port, the two cables W201 and W301, how they meet the host, the Digilent
-Cmod A7-35T, and how boards are connected. Status: **planned, not built**, except the
-coax board's output side, built and in use since 2026-12-04 (on the Cmod A7 since
-2026-12-12, temporarily disconnected since 2026-12-14; [coax-board.md](coax-board.md)).
+The interface of the [optical board](optical-board.md), now the only daughter board: a
+6-position port at the board's Molex KK header, and a 4-wire cable, W201 (two twisted
+pairs), from the host to it. This document defines the port and the cable, how they meet
+the host, the Digilent Cmod A7-35T, and how the board is connected. Status: **planned, not
+built**.
 
-**Host: the Cmod A7-35T** ([cmoda7-wiring.md](cmoda7-wiring.md)). The two boards meet it
-in different places (user decision, 2026-12-12):
+**The coax parts no longer use it** (user, 2026-12-23): they sit on the Cmod's breadboard
+and connect straight to its DIP pins 43 and 21 ([coax-board.md](coax-board.md)). Their
+cable W301 and header J301 are gone; the version of this document that covers them is in
+git history up to commit 995bedc.
 
-- **The optical board on Pmod JA's upper row,** through W201: position n on JA-n (JA-1
-  `spdif_in1`, JA-3 `spdif_out1`, JA-5 GND, JA-6 3.3 V). Each JA signal pin passes a
-  **200 Ω series resistor** on the Cmod (schematic R14–R22).
-- **The coax board on DIP pins 21 and 22,** through W301, whose host end is four single
-  contacts in the breadboard: position 1 in the row of DIP pin 21 (`spdif_in2`), 3 in
-  the row of DIP pin 22 (`spdif_out2`), 5 in the GND rail (fed from DIP pin 25), 6 in
-  the row of DIP pin 15 (the 3.3 V tap fed from JA-12). The DIP pins have **no series
-  resistors**, which the coax board's output network needs: through JA's 200 Ω its
-  level would drop to about 0.3 Vpp into 75 Ω, below the 0.4 Vpp minimum
-  ([coax-board.md](coax-board.md#coax-output-isolated)).
-- JA's lower row is unused (JA-12 carries the 3.3 V tap for the oscillator X501 and
-  the coax board), so **the boards no longer swap places**: the optical board is
-  always input 1 and the coax board input 2; input 3 is the internal test-signal
-  generator.
+**Host: the Cmod A7-35T** ([cmoda7-wiring.md](cmoda7-wiring.md)). The optical board goes on
+**Pmod JA's upper row**, position n on JA-n (JA-1 `spdif_in1`, JA-3 `spdif_out1`, JA-5 GND,
+JA-6 3.3 V). Each JA signal pin passes a **200 Ω series resistor** on the Cmod (schematic
+R14–R22). JA's lower row is unused, except JA-12, the 3.3 V tap for the oscillator X501.
+The optical board is input 1; input 2 is the coax input, input 3 the internal test-signal
+generator.
 
 What depends on the host's pins in detail (the misplug currents, the crosstalk margin,
 the 3.3 V budget) is in [cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)
@@ -42,81 +34,66 @@ Marks, as in the other wiring docs:
 ## Contents
 
 1. [The port](#the-port)
-2. [The cables W201 and W301](#the-cables-w201-and-w301)
-3. [Pin mapping through the cables](#pin-mapping-through-the-cables)
-4. [Connecting boards](#connecting-boards)
+2. [The cable W201](#the-cable-w201)
+3. [Pin mapping through the cable](#pin-mapping-through-the-cable)
+4. [Connecting the board](#connecting-the-board)
 5. [Sources](#sources)
 
 ## The port
 
-Each board's KK header carries the port; where each position lands on the Cmod is in
-[Pin mapping through the cables](#pin-mapping-through-the-cables).
+The board's KK header J201 carries the port; where each position lands on the Cmod is in
+[Pin mapping through the cable](#pin-mapping-through-the-cable).
 
 | Position | Use | Seen from the host |
 |---|---|---|
-| 1 | S/PDIF from the board (optical: U201 via R202; coax: U301 via R308) | input |
+| 1 | S/PDIF from the board (U201 via R202) | input |
 | 2 | unused: no wire, no contact | – |
-| 3 | S/PDIF to the board (optical: R201 → U202; coax: R301 → C301 → R302 ‖ T301) | output |
+| 3 | S/PDIF to the board (R201 → U202) | output |
 | 4 | unused: no wire, no contact | – |
 | 5 | GND | GND |
 | 6 | 3.3 V, from the host | 3.3 V supply |
 
-Both boards have the same port, so W201 and W301 carry the same four wires; only their
-host ends differ (W201 a 1 × 6 housing for JA, W301 four single contacts for the
-breadboard). Both outputs always carry the same stream.
-
 What the Cmod A7 provides ([cmoda7.xdc](../cmoda7/cmoda7.xdc); board facts in
 [cmoda7-board.md](cmoda7-board.md)):
 
-- **3.3 V logic** on positions 1 and 3, and **3.3 V on position 6** (JA-6, or the
-  breadboard row of DIP pin 15), never 5 V: a receiver on 5 V would put about 5 V on the
-  input pin. VU on DIP pin 24, two rows from the coax board's output, carries 5 V: keep
-  the coax board's contacts away from it.
-- **The inputs (position 1):** LVCMOS33 with `PULLUP`, which keeps an unplugged input
+- **3.3 V logic** on positions 1 and 3, and **3.3 V on position 6** (JA-6), never 5 V: a
+  receiver on 5 V would put about 5 V on the input pin.
+- **The input (position 1):** LVCMOS33 with `PULLUP`, which keeps an unplugged input
   from floating. There is no hysteresis (DS181 specifies none; VIL 0.8 V, VIH 2.0 V), so
   the margin against crosstalk rests on clean levels and short, twisted wiring
   ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)). On JA-1 the 200 Ω
   and the pin's ≈ 5.8 pF (AMD's IBIS model) add a ≈ 1.2 ns low-pass
   ([optical-board.md](optical-board.md#optical-input-fcr684205r)).
-- **The outputs (position 3):** LVCMOS33, `DRIVE 8`, `SLEW SLOW`, from an OSERDESE2:
+- **The output (position 3):** LVCMOS33, `DRIVE 8`, `SLEW SLOW`, from an OSERDESE2:
   about 14 Ω pulling down and 24 Ω pulling up (IBIS, typical;
   [coax-board.md](coax-board.md#coax-output-isolated)). On JA-3 the 200 Ω follows,
   which terminates W201 at its source and limits a short to about 15 mA
-  ([optical-board.md](optical-board.md#r201-on-the-cmod-a7)); DIP pin 22 drives W301
-  directly, as the coax board's output network needs.
-- **Positions 2 and 4:** no wire and no contact in either cable. On JA, JA-2 and JA-4
+  ([optical-board.md](optical-board.md#r201-on-the-cmod-a7)).
+- **Positions 2 and 4:** no wire and no contact in the cable. On JA, JA-2 and JA-4
   are not in the design (inputs with the bitstream's default weak pull-down); the
   misplug analysis assumes they stay undriven.
-- **Supply:** up to 20 mA for the optical board from JA-6 and about 5 mA for the coax
-  board from the 3.3 V tap, plus the output pins' current from the FPGA's I/O supply
-  (about ±5.8 mA into the coax output network), all from the Cmod's 0.6 A 3.3 V regulator
+- **Supply:** up to 20 mA from JA-6, from the Cmod's 0.6 A 3.3 V regulator
   ([cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget)).
 - **Why S/PDIF in on position 1 and out on 3** (the 2026-12-02 choice): with the
   output on position 4 instead, a one-position shift towards pin 1 would put a board's
-  GND on the output pin and its 3.3 V on the host's GND. On a pin with no series
-  resistor, such as DIP pin 22, that is the pin's short-circuit current, about
-  29–53 mA in the IBIS model (our reading), several times its 8 mA setting; on JA-3 the
-  200 Ω would hold it to about 15 mA. A shift can happen at W201's host end and at the
-  KK end of either cable.
+  GND on the output pin and its 3.3 V on the host's GND: JA's 200 Ω would hold that
+  to about 15 mA, still over the pin's 8 mA setting. A shift can happen at either end of
+  the cable.
 
-## The cables W201 and W301
+## The cable W201
 
-The drawings of the two boards show the cables:
+The drawing of the board shows the cable, JA and J201:
 [optical-board.svg](img/daughter-boards/optical-board.svg) in the
-[optical board layout](optical-board.md#layout) (W201, JA, J201) and
-[coax-board.svg](img/daughter-boards/coax-board.svg) in the
-[coax board layout](coax-board.md#layout) (W301, the breadboard, J301).
+[optical board layout](optical-board.md#layout).
 
 | Ref | Part | Note |
 |---|---|---|
 | W201 | **Optical board cable** (JA's upper row to J201). Four stranded wires, 26 AWG (28 AWG also fine), PVC about 1 mm across, as **two twisted pairs**: pair A = position 1 (S/PDIF in, `spdif_in1`, yellow) with position 5 (GND, black); pair B = position 3 (S/PDIF out, `spdif_out1`, blue) with position 6 (3.3 V, red) (colours our choice). Length **100 mm** between the housings (50–100 mm recommended; 150 mm at most). About one full twist per 10–15 mm, the two pairs with different lay lengths; the wires paired (1 with 5, 3 with 6) right where they leave each housing. Positions 2 and 4: no wire, no contact. | Host end: Pololu 1905 (1 × 6, 0.1-inch crimp housing) with Pololu 1931 male crimp pins (22–28 AWG) in positions 1, 3, 5, 6. Board end: Molex KK 254 housing 22-01-3067 (2695 series, polarized, friction lock) with 08-50-0114 female crimp terminals (2759 series, 22–30 AWG, tin) in positions 1, 3, 5, 6. |
-| W301 | **Coax board cable** (the breadboard to J301): the same wires, pairs (`spdif_in2`, `spdif_out2`), length and board end as W201. | Host end: four single contacts for the breadboard, one per wire, the pairs twisted up to the breadboard (planned: W301's 1 × 6 housing re-pinned into 1 × 1 housings, or a cable of its own; [cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)). Board end as W201. |
 | J201 | Molex KK 254 6-way vertical friction-lock header 22-23-2061 (6373 series), 2.54 mm, on the optical board; check that the part ordered has the friction-lock wall | was a 2 × 6 shrouded header |
-| J301 | same part as J201, on the coax board | was a 2 × 6 shrouded header |
 
 Why each end:
 
-- **W201's host end, a 1 × 6 crimp housing with male pins:** it sits in JA's upper row,
+- **Host end, a 1 × 6 crimp housing with male pins:** it sits in JA's upper row,
   beside the wire on JA-12 in the lower row (2.54 mm apart, so the housing may be at
   most 2.54 mm thick); no adapter; male pins of the Pmod size (0.64 mm square) go
   straight into JA's female contacts (check that the pins seat fully). Such housings
@@ -128,13 +105,10 @@ Why each end:
   1 × 6 housing can go in turned round, shifted along the row, or into the lower row:
   see
   [cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk).
-- **W301's host end, single contacts:** a 1 × 6 housing would not go into the
-  breadboard as one piece: its six positions would land in six neighbouring rows,
-  DIP pin 24's VU among them ([cmoda7-wiring.md](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
 - **Board end, Molex KK 254:** polarized (the housing's ramp fits the header's
   friction-lock wall only one way, if the parts really block a reversed housing:
-  **unverified**, test-fit as in the boards' checks before connecting) and held by a friction lock, not a positive
-  latch; the header's 2.54 mm pins fit perfboard. The board end is where boards are
+  **unverified**, test-fit as in the board's checks before connecting) and held by a friction lock, not a positive
+  latch; the header's 2.54 mm pins fit perfboard. The board end is where the board is
   connected and disconnected, so it is the most-mated interface; it can be misplugged
   too ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)).
 - **Twisted pairs instead of flat ribbon:** a flat cable puts the output inside the
@@ -164,19 +138,17 @@ Mechanics on the Cmod A7 (our estimates):
   puts pin 1 at the top right), i.e. on JA-1. That corner comes from Digilent's drawing
   and is not checked on the board: mark position 1 on the housing (Pololu housings
   carry a triangle; add paint) and the JA-1 end on the Cmod.
-- **Leave W201's housing in JA, and W301's contacts in their rows.** Boards are
-  connected and disconnected at the KK end. Label the KK end of W201 "IN 1" and of
-  W301 "IN 2", the input number of each board.
+- **Leave W201's housing in JA.** The board is connected and disconnected at the KK end.
+  Label that end "IN 1".
 - **Strain relief:** only the friction of four 0.64 mm pins in JA holds W201's housing,
-  and one breadboard contact each W301 wire, while the KK friction lock takes a few
-  newtons to release, so a pull at the KK end can draw a contact partly out or tilt it
-  unseen. Tie both cables down about 10–20 mm from their host ends, to the breadboard
-  or whatever it stands on, with a little slack between the tie and the host end. When
-  unplugging, hold the KK header and the housing, not the wires.
-- **Length:** 100 mm (50–100 mm recommended; at most 150 mm). On the bench the optical
-  board sits beyond the Cmod's JA end and the coax board beside the breadboard near DIP
-  pins 21 and 22, cable edges facing the Cmod. Later both boards stand along the rear
-  panel.
+  while the KK friction lock takes a few newtons to release, so a pull at the KK end can
+  draw a contact partly out or tilt it unseen. Tie the cable down about 10–20 mm from its
+  host end, to the breadboard or whatever it stands on, with a little slack between the
+  tie and the host end. When unplugging, hold the KK header and the housing, not the
+  wires.
+- **Length:** 100 mm (50–100 mm recommended; at most 150 mm). On the bench the board
+  sits beyond the Cmod's JA end, its cable edge facing the Cmod; later it stands along the
+  rear panel.
 - **Crimping:** Pololu pins with Pololu 1928 (16–28 AWG) or an equivalent 0.1-inch
   "Dupont" ratchet crimper whose die crimps the full length of the wire barrel; not
   Pololu 1929, which by Pololu's own page does not crimp the full barrel of these
@@ -184,31 +156,31 @@ Mechanics on the Cmod A7 (our estimates):
   and check continuity with the wire flexed at the crimp: a half-crimped barrel gives
   an intermittent contact that shows up as receiver errors.
 
-Checking a cable, unplugged: position n at the host end reaches KK position n for
+Checking the cable, unplugged: position n at the host end reaches KK position n for
 n = 1, 3, 5, 6 (about 0 Ω, and steady while each wire is flexed at its crimps);
 positions 2 and 4 empty at both ends; no two wires connected; pairs A (1 with 5) and B
-(3 with 6) twisted; position 1 marked on W201's host-end housing; the KK ends labelled
-IN 1 (W201) and IN 2 (W301).
+(3 with 6) twisted; position 1 marked on the host-end housing; the KK end labelled
+IN 1.
 
-## Pin mapping through the cables
+## Pin mapping through the cable
 
-- Each cable carries position n of its host end to position n of its KK housing, and
-  so to pin n of J201 or J301 (n = 1, 3, 5, 6; positions 2 and 4 are empty at both
-  ends). So **J201 pin n and J301 pin n are position n**.
+- The cable carries position n of its host end to position n of its KK housing, and so to
+  pin n of J201 (n = 1, 3, 5, 6; positions 2 and 4 are empty at both ends). So **J201 pin n
+  is position n**.
 - On the Cmod A7:
 
-  | Position | Optical board (W201): Cmod A7, JA | Coax board (W301): Cmod A7, breadboard | Wire | J201 / J301 | Optical board | Coax board |
-  |---|---|---|---|---|---|---|
-  | 1 | JA-1 → 200 Ω → G17, `spdif_in1` | row of DIP pin 21 (N1), `spdif_in2` | yellow, pair A | pin 1 | ← R202 ← U201 Vout | ← R308 ← U301 OUT |
-  | 2 | JA-2 (G19), unused | – | none | pin 2 | open | open |
-  | 3 | JA-3 ← 200 Ω ← N18, `spdif_out1` | row of DIP pin 22 (N2), `spdif_out2` | blue, pair B | pin 3 | → R201 → U202 Vin | → R301 → C301 → R302 ‖ T301 |
-  | 4 | JA-4 (L18), unused | – | none | pin 4 | open | open |
-  | 5 | JA-5, GND | GND rail (fed from DIP pin 25) | black, pair A | pin 5 | GND | GND |
-  | 6 | JA-6, 3.3 V | row of DIP pin 15 (3.3 V from JA-12) | red, pair B | pin 6 | L201 → U201; U202 Vcc; C203 | U301 V+, R305, C305, C306 |
+  | Position | Cmod A7, JA | Wire | J201 | Optical board |
+  |---|---|---|---|---|
+  | 1 | JA-1 → 200 Ω → G17, `spdif_in1` | yellow, pair A | pin 1 | ← R202 ← U201 Vout |
+  | 2 | JA-2 (G19), unused | none | pin 2 | open |
+  | 3 | JA-3 ← 200 Ω ← N18, `spdif_out1` | blue, pair B | pin 3 | → R201 → U202 Vin |
+  | 4 | JA-4 (L18), unused | none | pin 4 | open |
+  | 5 | JA-5, GND | black, pair A | pin 5 | GND |
+  | 6 | JA-6, 3.3 V | red, pair B | pin 6 | L201 → U201; U202 Vcc; C203 |
 
 - **Orientation:** W201's housing goes into JA with position 1 on the right seen from
-  outside (on JA-1). At the KK end: J201 or J301 seen from above with the ports or
-  terminals away from you has pin 1 on the right, so the header reads like JA's upper
+  outside (on JA-1). At the KK end: J201 seen from above with the ports
+  away from you has pin 1 on the right, so the header reads like JA's upper
   row seen from outside (6 … 1). The KK housing fits only one way (ramp against the
   header's wall).
 - **Pairing at the housings:** position 1 (yellow) crosses over to pair with position 5
@@ -218,22 +190,18 @@ IN 1 (W201) and IN 2 (W301).
   with which mattered more than the twist rate
   ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)).
 
-## Connecting boards
+## Connecting the board
 
 1. Unplug the Cmod's USB first (it also powers the XIAO through VU). Never connect or
-   disconnect a board, at either end, while the Cmod is powered: C306, C203 and the
-   modules' capacitors would load the 3.3 V rail live, a housing going in at an angle
-   passes through misplug positions, and a breadboard contact on its way in can touch a
-   neighbouring row (VU, 5 V, is two rows from DIP pin 22).
-2. Leave W201's housing in JA (upper row, position 1 on the marked JA-1 end) and
-   W301's contacts in their rows; connect and disconnect the boards at the KK end. The
-   optical board (W201) is input 1, the coax board (W301) input 2.
-3. Before every power-up after any board change: all six positions of W201's housing
-   inside JA's upper row, position 1 on JA-1 (nothing hangs past either end of JA);
-   W301's contacts in the rows of DIP pins 21 (position 1) and 22 (3), the GND rail (5)
-   and the row of DIP pin 15 (6), with DIP pin 23's row empty; each KK housing covering
-   all six header pins with its ramp on the header's wall.
-4. Plug in USB. The image is the same for any arrangement; select the input you want
+   disconnect the board, at either end, while the Cmod is powered: C203 and the modules'
+   capacitors would load the 3.3 V rail live, and a housing going in at an angle passes
+   through misplug positions.
+2. Leave W201's housing in JA (upper row, position 1 on the marked JA-1 end); connect and
+   disconnect the board at the KK end.
+3. Before every power-up after any change: all six positions of W201's housing inside JA's
+   upper row, position 1 on JA-1 (nothing hangs past either end of JA); the KK housing
+   covering all six header pins with its ramp on the header's wall.
+4. Plug in USB. The image is the same with or without the board; select the input you want
    (command `I` 1, 2 or 3, e.g. `uv run python host/selftest.py --select 1`;
    [uart-link.md](uart-link.md#commands)).
 

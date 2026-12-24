@@ -83,7 +83,7 @@ is at `/`.
 | Request | Answer |
 |---|---|
 | `GET /api/status` | firmware, `app` (running slot, version, build time, ELF SHA-256, `on_trial`), Wi-Fi (address, signal), link (transport, records, CRC errors, age of the last record), `xiao` (`uptime_s`, `temperature_c`: the ESP32-C6's die, not the air), `fpga`: the latest record (input, lock and rate, mute, errors, command counters, EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits), `null` before the first; `fpga_sensors`: the latest sensor packet in units (temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15 = the 3.3 V rail, DIP 16, oscillator Hz and ppm, the 12 MHz, PLL lock, lock losses, watchdog resets, `age_ms`), `null` before the first. This request first sends `V` if the latest packet is older than 0.5 s (at most one per 0.5 s, none while a command sequence runs) and waits up to 50 ms for the answer, but not while the EQ kind reads `"unknown"` |
-| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (the coax board, `spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
+| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
 | `GET /api/debug/record` | the latest record and sensor packet (`sensors`) as received (hex) and decoded, the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |

@@ -8,7 +8,7 @@
     uv run python host/selftest.py --no-eq             # skip the EQ command checks
     uv run python host/selftest.py --no-audio          # status checks only (no test bed)
     uv run python host/selftest.py --input 1           # external source on JA-1 (optical board)
-    uv run python host/selftest.py --input 2 --seconds 5   # external source on DIP 21 (coax board)
+    uv run python host/selftest.py --input 2 --seconds 5   # external source on DIP 21 (coax input)
     uv run python host/selftest.py --monitor 10        # only print status lines
     uv run python host/selftest.py --select 2          # select input 2 and exit
     uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
@@ -19,8 +19,8 @@ cmoda7/program.sh); its USB UART is found by the FTDI serial number (--port over
 Record format and commands: selftest_proto.py and docs/uart-link.md.
 
 Audio: since status format 3 the UART carries only status records. The 48 kHz output is
-recorded by the test bed's Juli@ from the coax output (DIP pin 22 -> coax board -> panel
-RCA J304 -> Juli@ coax in; docs/test-rig.md), streamed here over SSH while the test runs
+recorded by the test bed's Juli@ from the coax output (DIP pin 43 -> T301 -> panel RCA
+J304 -> Juli@ coax in; docs/test-rig.md), streamed here over SSH while the test runs
 (juli.py; it sets the Juli@ to `IEC958 In` and back). A capture is the stretch of that
 recording between two marks; each mark comes at least 0.3 s after the last command,
 which covers the recording's delay (about 20 ms) and the ASRC's transient. Mutes and
@@ -64,7 +64,7 @@ Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass
 an EQ left loaded by an earlier run doesn't change the levels.
 
 --input 1 / 2 (an external S/PDIF source on the optical board, Pmod JA-1, or on the coax
-board, DIP pin 21): selects it, waits for lock, captures --seconds and checks the link,
+input, DIP pin 21): selects it, waits for lock, captures --seconds and checks the link,
 lock (never muted, no unlocks) and receiver errors; prints rate, channel status, tracker
 period and per-channel tone figures (information only). --rates, --ppm, --robust and
 --gen do not apply.
@@ -937,7 +937,7 @@ def main() -> int:
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
                      help="test this input: 1 = JA-1 (optical board), 2 = DIP 21 (coax "
-                          "board), 3 = internal generator (default)")
+                          "input), 3 = internal generator (default)")
     sel.add_argument("--select", type=int, choices=(1, 2, 3), default=None,
                      help="only select this input and leave it selected (no checks)")
     ap.add_argument("--wave", type=int, choices=range(6), default=None,

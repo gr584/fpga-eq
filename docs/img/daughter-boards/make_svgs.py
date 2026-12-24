@@ -1,5 +1,6 @@
-"""Draw the daughter-board diagrams for docs/optical-board.md, docs/coax-board.md and
-docs/daughter-board-port.md as SVG files.
+"""Draw the S/PDIF interface diagrams for docs/optical-board.md (a daughter board),
+docs/daughter-board-port.md and docs/coax-board.md (the coax circuit, on the Cmod A7's
+breadboard) as SVG files.
 
 Standard library only. Run from the repo root:
 
@@ -13,19 +14,20 @@ marks. Running the script rewrites every drawing and deletes any other .svg in t
 folder, so no stale drawing survives a rename. Edit the script, not the SVGs.
 
 Designators: the optical board and its cable are 2xx (W201, J201, U201, ...), the coax
-board and its cable 3xx (W301, J301, T301, ...). (Until 2026-12-02 the coax parts were
-1xx, on a carrier under the first host board; the old numbers are in git history.)
+circuit 3xx (T301, U301, ...). J301 and W301, the coax parts' header and cable while they
+were a daughter board (until 2026-12-23), are not reused; that board's layout drawing is
+in git history up to commit 995bedc.
 
 Host: the Digilent Cmod A7-35T (docs/cmoda7-wiring.md). The optical board is on Pmod
 JA's upper row through W201: JA-1 spdif_in1 (G17), JA-3 spdif_out1 (N18), JA-5 GND,
 JA-6 3.3 V; every JA signal pin passes a 200 ohm series resistor on the Cmod. The coax
-board is on DIP pins 21 (spdif_in2, N1) and 22 (spdif_out2, N2), which have none,
-through W301, whose host end is four single contacts in the breadboard: GND from the
-rail fed by DIP pin 25, 3.3 V from the row of DIP pin 15 (fed from JA-12). Input 1 =
-the optical board, input 2 = the coax board, input 3 = the internal test-signal
-generator; both outputs always carry the same stream.
+circuit is on the Cmod's own breadboard, wired straight to DIP pins 43 (spdif_out2, W6)
+and 21 (spdif_in2, N1; not connected yet), which have none: GND from the rail fed by DIP
+pin 25, 3.3 V (input only) from the row of DIP pin 15 (fed from JA-12). Input 1 = the
+optical board, input 2 = the coax input, input 3 = the internal test-signal generator;
+both outputs always carry the same stream.
 
-Drawings: optical-board, coax-board, optical-io, coax-out, coax-in.
+Drawings: optical-board, optical-io, coax-out, coax-in.
 
 Text is laid out for fonts as wide as Verdana / DejaVu Sans: long lines are wrapped by
 para() and note(), and badges are sized generously.
@@ -37,8 +39,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import svgkit  # noqa: E402  (docs/img/svgkit.py: Sheet, colours, pads)
-from svgkit import (BORDER, DNC, FILL, GND, INK, ISO, MUTED, PWR, SIG,  # noqa: E402
-                    STUB, WARN, WARN_BG, Sheet)
+from svgkit import (BORDER, FILL, GND, INK, ISO, MUTED, PWR, SIG,  # noqa: E402
+                    STUB, WARN, Sheet)
 
 svgkit.start(Path(__file__).resolve().parent)
 
@@ -134,8 +136,8 @@ def panel_rca(s, cx, cy, ref, note, tip_from, sleeve_from, label="above"):
 def hdr(s, x, y, w, h, pins, title, side="r", title_y=None):
     """Connector or header as a block. pins: (y, stub label, name, grey line).
 
-    The stub label (e.g. "J301-3") is written on the stub, the name inside the
-    box, and the grey line (e.g. "DIP 22 · N2") under the name; a tuple of grey
+    The stub label (e.g. "J201-3") is written on the stub, the name inside the
+    box, and the grey line (e.g. "row 43 · W6") under the name; a tuple of grey
     lines is written one under the other. Returns {stub label: outer stub end}.
     """
     nets = {"3.3 V": PWR, "GND": GND}
@@ -167,43 +169,16 @@ def hop_rail(s, y, x1, x2, hops, net, r=6, dash=None, w=2.4):
                 f'stroke-linejoin="round" stroke-linecap="round"{da}/>')
 
 
-def twisted_line(s, p0, p1, n, net_a, net_b, sep=4.5, dash=None, w=2.2, lead=0.12):
-    """Twisted pair along any straight line from p0 to p1: straight leads at
-    both ends (fraction lead of the length), n crossings in between. Wire a
-    ends on the left of the direction of travel, wire b on the right."""
-    (x0, y0), (x1, y1) = p0, p1
-    dx, dy = x1 - x0, y1 - y0
-    ln = math.hypot(dx, dy)
-    ux, uy = dx / ln, dy / ln
-    nx, ny = -uy, ux
-
-    def at(t, side):
-        return (round(x0 + dx * t + nx * side * sep, 1),
-                round(y0 + dy * t + ny * side * sep, 1))
-
-    ts = [lead + (1 - 2 * lead) * i / n for i in range(n + 1)]
-    for net, sg in ((net_a, 1), (net_b, -1)):
-        pts = [at(0, sg)]
-        for i, t in enumerate(ts):
-            pts.append(at(t, sg if i % 2 == 0 else -sg))
-        pts.append(at(1, sg if n % 2 == 0 else -sg))
-        s.wire(*pts, net=net, w=w, dash=dash)
-    end_a = at(1, 1 if n % 2 == 0 else -1)
-    end_b = at(1, -1 if n % 2 == 0 else 1)
-    return at(0, 1), at(0, -1), end_a, end_b
-
-
 # ---------------------------------------------------------------------------
 # Daughter boards: cables, pin mapping, layouts
 # ---------------------------------------------------------------------------
 NETCOL = {"sig": (SIG, "#ddf4ff"), "pwr": (PWR, "#ffebe9"), "gnd": (GND, "#eaeef2"),
           "free": (MUTED, "#ffffff")}
-# port position -> kind (the same on J201 and on J301)
+# port position -> kind
 POS_KIND = {1: "sig", 3: "sig", 5: "gnd", 6: "pwr"}
 # Pmod JA's upper row on the Cmod A7: position n = JA-n (FPGA ball; the signal pins
 # pass a 200 ohm series resistor on the Cmod)
 JA_FPGA = {1: "G17", 2: "G19", 3: "N18", 4: "L18"}
-CMOD, CMOD_EDGE, CMOD_TEXT = "#eef6ee", "#8fb996", "#3d7a46"   # Cmod A7 PCB
 BOARD, BOARD_EDGE, HOLE = "#f7f1e1", "#c9b98f", "#d8cba6"
 KK_BODY, KK_WALL = "#2d333b", "#8c959f"   # KK 254 header body, friction-lock wall
 # cable wire colours (our choice): pair A = position 1 yellow + 5 black,
@@ -445,125 +420,6 @@ def end_views_ja(s, y0=352):
                              ("nc", "header: n.c. (2, 4)")))
 
 
-# The Cmod A7's left-hand DIP pins on the breadboard (top view, JA up), rows 14..24:
-# (pin, label, kind); kind picks the strip's colour.
-DIP_ROWS = [(14, "14", "free"), (15, "15 · AIN15: 3.3 V tap", "pwr"),
-            (16, "16 · AIN16", "free"), (17, "17", "free"),
-            (18, "18 · clk50m ← X501", "free"), (19, "19", "free"), (20, "20", "free"),
-            (21, "21 · spdif_in2 (N1)", "sig"), (22, "22 · spdif_out2 (N2)", "sig"),
-            (23, "23 · keep its row empty", "warn"), (24, "24 · VU, 5 V", "dnc")]
-STRIP = {"free": (BORDER, "#f6f8fa"), "pwr": (PWR, "#ffebe9"), "sig": (SIG, "#ddf4ff"),
-         "warn": (WARN, WARN_BG), "dnc": (DNC, "#fbefff")}
-
-
-def cable_breadboard(s):
-    """Section 1 of the coax board: W301 from J301 to its four single contacts in
-    the breadboard beside the Cmod A7's left-hand DIP pins (top view, not to scale).
-    """
-    head(s, 98, "1. The cable: J301 to the breadboard beside the Cmod A7 (top view, "
-         "not to scale)")
-
-    def ry(p):                                  # breadboard row of DIP pin p
-        return 150 + (p - 14) * 20
-
-    holes = (578, 596, 614, 632, 650)           # free holes; the Cmod's pin at 684
-    xr = 548                                     # GND rail
-    # Cmod A7 body, its left-hand pins and the row labels
-    s.rect(684, 134, 196, 230, rx=8, fill=CMOD, stroke=CMOD_EDGE, sw=1.5)
-    s.rect(xr - 7, 138, 14, 230, rx=3, fill="#eaeef2", stroke=GND, sw=1.2)
-    for p, lab, kind in DIP_ROWS:
-        y = ry(p)
-        col, bg = STRIP[kind]
-        s.rect(568, y - 6, 122, 12, rx=3, fill=bg, stroke=col, sw=1.1,
-               dash="4 3" if kind == "warn" else None)
-        for x in holes:
-            s.el.append(f'<circle cx="{x}" cy="{y}" r="2.2" fill="{MUTED}"/>')
-        s.el.append(f'<circle cx="{xr}" cy="{y}" r="2.2" fill="{MUTED}"/>')
-        s.rect(679, y - 5, 10, 10, rx=1.5, fill="#ffffff", stroke=INK, sw=1.4)
-        tc = {"free": CMOD_TEXT, "pwr": PWR, "sig": SIG, "warn": WARN,
-              "dnc": DNC}[kind]
-        s.text(696, y + 4.5, lab, size=11.5, color=tc,
-               weight="normal" if kind == "free" else "600")
-    # DIP pin 25 (GND) at the bottom of the right-hand side: it feeds the rail
-    s.wire((xr, 368), (xr, 378), (888, 378), (888, 352), (880, 352), net=GND, w=2)
-    s.text(872, 356, "25 · GND", size=11.5, anchor="end", color=GND, weight="600")
-    s.text(xr - 12, 373, "GND rail", size=11.5, anchor="end", color=GND,
-           weight="600")
-    s.text(880, 396, "Cmod A7, top view (JA up): left-hand pins 14–24", size=12,
-           anchor="end", color=CMOD_TEXT)
-    # X501 (oscillator, cmoda7-wiring.md): pins 8 and 5 in rows 15 and 18, 1 and 4
-    # in the rail
-    s.rect(xr - 7, ry(15) - 9, 44, ry(18) - ry(15) + 18, rx=3, fill="none",
-           stroke=MUTED, sw=1.2, dash="4 3")
-    s.text(xr - 12, (ry(15) + ry(18)) / 2 + 4, "X501", size=11, anchor="end",
-           color=MUTED, weight="600")
-    # the JA-12 wire into row 15 (the 3.3 V tap)
-    s.wire((650, 118), (650, ry(15)), net=PWR, w=2)
-    s.dot(650, ry(15), PWR)
-    s.text(656, 124, "from JA-12 (3.3 V)", size=11.5, color=PWR)
-
-    # left: the coax board, the cable, and notes
-    s.rect(30, 226, 200, 68, rx=8, fill=FILL, stroke=INK, sw=1.4)
-    s.text(44, 250, "coax board", size=13, weight="600")
-    s.text(44, 268, "J301: KK 254 housing", size=12, color=MUTED)
-    s.text(44, 284, "labelled IN 2", size=12, color=MUTED)
-    s.text(30, 140, "W301: two twisted pairs, 100 mm (≤ 150 mm)", size=12.5,
-           weight="600")
-    for y, (ca, cb), txt in (
-            (160, (YEL, BLK), "pair A: position 1 (spdif_in2) + 5 (GND)"),
-            (178, (BLU, RED), "pair B: position 3 (spdif_out2) + 6 (3.3 V)")):
-        cwire(s, [(30, y - 4), (44, y - 4)], ca, w=3)
-        cwire(s, [(48, y - 4), (62, y - 4)], cb, w=3)
-        s.text(70, y, txt, size=12, color=MUTED)
-    s.text(30, 196, "the pairs stay twisted up to the breadboard", size=12,
-           color=MUTED)
-    yc = 260
-    pairs = ((-4.5, BLU, RED, 30), (4.5, BLK, YEL, 22))
-    twisted_cable(s, [(230, yc), (470, yc)], pairs, lead=14)
-    # fan-out to the four contacts (one crossing: blue over yellow, hopped)
-    yr_, yb_, yy_, yk_ = yc - 6.7, yc - 2.3, yc + 2.3, yc + 6.7
-    cwire(s, [(470, yr_), (480, yr_), (480, 132), (614, 132), (614, ry(15))], RED)
-    cwire(s, [(470, yk_), (490, yk_), (490, 330), (xr, 330)], BLK)
-    cwire(s, [(470, yy_), (500, yy_), (500, ry(21))], YEL)
-    for col, w in ((SIG, 3.6), (YEL, 1.8)):    # yellow hops blue and the rail
-        hop_rail(s, ry(21), 500, 614, [510, xr], col, r=4, w=w)
-    cwire(s, [(470, yb_), (510, yb_), (510, ry(22))], BLU)
-    hop_rail(s, ry(22), 510, 614, [xr], BLU, r=4, w=1.8)
-    for x, y in ((614, ry(15)), (614, ry(21)), (614, ry(22)), (xr, 330)):
-        s.rect(x - 5, y - 5, 10, 10, rx=1.5, fill="#2d333b", stroke="#2d333b", sw=1)
-    s.lines(30, 322, ["W301's host end: four single contacts in the",
-                      "breadboard (planned: 1 × 1 housings;",
-                      "cmoda7-wiring.md, section 4). Row 23 stays",
-                      "empty: it lies between the output (22) and",
-                      "VU (24, 5 V)."], size=12, color=MUTED, step=15)
-
-
-def coax_ends(s, y0):
-    """Section 2 of the coax board: where each position lands, and J301 from
-    above."""
-    head(s, y0, "2. The ends: W301's contacts and J301")
-    s.text(230, y0 + 32, "W301's host end (breadboard)", size=13, anchor="middle",
-           weight="600")
-    s.text(230, y0 + 49, "one single contact per wire", size=12, anchor="middle",
-           color=MUTED)
-    rows = ((1, "row of DIP pin 21: spdif_in2"), (3, "row of DIP pin 22: spdif_out2"),
-            (5, "GND rail (fed from DIP pin 25)"),
-            (6, "row of DIP pin 15: 3.3 V (JA-12)"))
-    for k, (pos, t) in enumerate(rows):
-        y = y0 + 82 + k * 24
-        cwire(s, [(56, y - 4), (76, y - 4)], WIRE_COL[pos], w=3)
-        col = NETCOL[POS_KIND[pos]][0]
-        s.text(84, y, f"{pos} →", size=12.5, color=col, weight="600")
-        s.text(116, y, t, size=12.5, color=INK)
-    s.text(56, y0 + 82 + 4 * 24, "positions 2 and 4: no wire, no contact", size=12,
-           color=MUTED)
-    s.text(56, y0 + 199, "check every contact's row before power", size=12,
-           color=WARN)
-    kk_view(s, "J301", "(terminals away from you)", y0)
-    legend_row(s, y0 + 232, (("sig", "S/PDIF in (1), out (3)"), ("gnd", "GND (5)"),
-                             ("pwr", "3.3 V (6)"), ("nc", "header: n.c. (2, 4)")))
-
-
 def map_table(s, x0, y0, ref, host_title, host, uses, foot, w=852):
     """Position-to-pin table for one board. host: {position: text}. Returns the
     bottom y."""
@@ -763,7 +619,7 @@ def optical_board():
         "to U202 Vcc). Pins "
         "2 and 4 stay unconnected, and no wire runs over them.",
         "C203 10 µF (suggested, dashed) next to J201: + to J201-6, − to the GND "
-        "rail. It damps the cable's supply loop, as C306 on the coax board."],
+        "rail. It damps the cable's supply loop, as C306 does in the coax input."],
         size=12, step=17)
 
     # ---- 4. mapping table ---------------------------------------------------------
@@ -800,332 +656,6 @@ def optical_board():
         "works."])
     s.h = round(y + 16)
     s.save()
-
-
-def coax_board():
-    s = Sheet("coax-board", 900, 2400,
-              "Coax daughter board on the Cmod A7's DIP pins 21 and 22",
-              "Isolated coax output (T301) and input (T302, U301) on one perfboard, "
-              "joined to the breadboard beside the Cmod A7 by the 6-way cable W301.")
-    cable_breadboard(s)
-    coax_ends(s, 404)
-    DY = 50                                   # sections 3 and 4 moved down by DY
-
-    # ---- 3. layout, to scale ------------------------------------------------------
-    head(s, 640 + DY, "3. Coax board, top view (to scale)")
-    K = 12.0                                  # px per mm
-    ox, oy = 84, 1400 + DY                    # board corner (0, 0): bottom left
-    BW, BH = 60.96, 48.26                     # 24 x 19 holes
-
-    def B(x, y):
-        return (round(ox + x * K, 1), round(oy - y * K, 1))
-
-    def H(i, j):                              # hole (i, j) in mm
-        return (round(1.27 + 2.54 * i, 2), round(1.27 + 2.54 * j, 2))
-
-    def BH_(i, j):                            # hole (i, j) in px
-        return B(*H(i, j))
-
-    def brect(x0, y0, x1, y1, **kw):
-        (a, b), (c_, d) = B(x0, y1), B(x1, y0)
-        s.rect(a, b, round(c_ - a, 1), round(d - b, 1), **kw)
-
-    def hole(x, y, d):
-        cx, cy = B(x, y)
-        s.el.append(f'<circle cx="{cx}" cy="{cy}" r="{round(d / 2 * K, 1)}" '
-                    f'fill="#ffffff" stroke="{MUTED}" stroke-width="1.3" '
-                    f'stroke-dasharray="3 2"/>')
-
-    def pad(i, j, net, r=5):
-        cx, cy = BH_(i, j)
-        s.el.append(f'<circle cx="{cx}" cy="{cy}" r="{r}" fill="#ffffff" '
-                    f'stroke="{net}" stroke-width="2"/>')
-
-    W = 1.8
-
-    def w(*ij, net, dash=None):
-        s.wire(*[BH_(*p) for p in ij], net=net, w=W, dash=dash)
-
-    # board and grid
-    brect(0, 0, BW, BH, rx=4, fill=BOARD, stroke=BOARD_EDGE, sw=1.5)
-    for i in range(24):
-        for j in range(19):
-            cx, cy = BH_(i, j)
-            s.el.append(f'<circle cx="{cx}" cy="{cy}" r="1.4" fill="{HOLE}"/>')
-    for x, y in ((2.54, 2.54), (58.42, 2.54), (30.48, 44.45)):
-        hole(x, y, 3.2)
-
-    # ---- bodies (under the wires) ----------------------------------------------
-    for x0, ref in ((4.39, "T301"), (47.57, "T302")):
-        # Murata DA101C: 9.00 x 9.52 mm body, pin rows 10.16 mm apart just outside it
-        brect(x0, 24.45, x0 + 9.0, 33.97, rx=3, fill="#eaeef2", stroke=INK, sw=1.4)
-        tx, ty = B(x0 + 4.5, 27.9)
-        s.text(tx, ty, ref, size=12, anchor="middle", weight="600")
-        s.text(tx, ty + 14, "DA101C", size=10.5, anchor="middle", color=MUTED)
-    for x0 in (3.79, 46.97):                   # J302, J303 (5.08 mm pitch)
-        brect(x0, 40.4, x0 + 10.2, 48.26, rx=2, fill="#d0e8d0", stroke=INK, sw=1.4)
-    brect(45.3, 10.1, 56.5, 18.9, rx=2, fill="#ffffff", stroke=INK, sw=1.4)  # U301
-    # C306: 5 mm radial electrolytic, + at (5, 2), - at (5, 3)
-    cx, cy = B(13.97, 7.62)
-    s.el.append(f'<circle cx="{cx}" cy="{cy}" r="{2.5 * K}" fill="#eaeef2" '
-                f'stroke="{INK}" stroke-width="1.4"/>')
-    s.el.append(f'<path d="M{cx - 2.5 * K},{cy} A{2.5 * K},{2.5 * K} 0 0 1 '
-                f'{cx + 2.5 * K},{cy} z" fill="#8c959f"/>')     # - stripe side
-    tx, ty = B(16.0, 4.9)
-    s.text(tx, ty + 4, "+", size=13, anchor="middle", weight="700", color=PWR)
-    # small-parts zone of the input
-    brect(33.0, 10.16, 44.9, 22.86, rx=4, fill="#ffffff", stroke=MUTED, sw=1.2,
-          dash="5 3")
-    s.lines(B(33.4, 0)[0], B(0, 21.2)[1], ["C302, R304–R307,", "C303, C304:",
-                                           "standing parts,", "wire per",
-                                           "coax-in.svg"],
-            size=11, color=MUTED, step=13.5)
-    # J301: 1 x 6 KK header (body approximate), friction-lock wall at the edge
-    # ---- wires (solder side) ---------------------------------------------------
-    # GND rail along j 3 (hops over the J301-3 riser), J301-5, C306 -
-    hop_rail(s, BH_(0, 3)[1], BH_(0, 3)[0], BH_(15, 3)[0], [BH_(12, 3)[0]], GND,
-             r=4, w=W)
-    w((10, 2), (10, 3), net=GND)
-    w((0, 3), (0, 7), (2, 7), net=GND)                 # R302 to GND
-    w((2, 7), (2, 9), net=GND)                         # T301 board-side GND end
-    s.wire(BH_(14, 3), (BH_(14, 3)[0], B(0, 10.16)[1]), net=GND, w=W)  # zone GND
-    # 3.3 V: J301-6, C306 +, along j 0 to U301 V+; branch to the zone
-    w((5, 2), (9, 2), net=PWR)
-    w((9, 2), (9, 0), (21, 0), (21, 4), net=PWR)
-    w((21, 3), (16, 3), net=PWR)
-    s.wire(BH_(16, 3), (BH_(16, 3)[0], B(0, 10.16)[1]), net=PWR, w=W)
-    # output: J301-3 -> R301 -> C301 -> node A -> R302 || T301
-    w((12, 2), (12, 5), net=SIG)
-    w((8, 5), (8, 6), net=SIG)
-    w((6, 6), (6, 8), (4, 8), (4, 9), net=SIG)
-    # isolated windings to the screw terminals
-    w((4, 13), (4, 17), net=SIG)
-    w((2, 13), (2, 17), net=INK)
-    w((19, 13), (19, 17), net=SIG)
-    w((21, 13), (21, 17), net=INK)
-    # input: T302 board side -> R303; signal into the zone; GND end -> SHDN
-    w((19, 9), (19, 8), net=SIG)
-    s.wire(BH_(19, 8), (B(44.9, 0)[0], BH_(19, 8)[1]), net=SIG, w=W)
-    w((21, 9), (21, 8), (22, 8), (22, 6), (21, 6), net=GND)
-    # U301 left column into the zone
-    for j, net in ((4, SIG), (5, GND), (6, SIG)):
-        s.wire(BH_(18, j), (B(44.9, 0)[0], BH_(18, j)[1]), net=net, w=W)
-    # on the adapter: SHDN tied to V-, C305 across V+ and V-
-    xm = B(50.8, 0)[0]
-    s.wire(BH_(21, 6), (xm, BH_(21, 6)[1]), (xm, BH_(18, 5)[1]), BH_(18, 5), net=GND,
-           w=W)
-    s.wire(BH_(21, 4), (xm + 14, BH_(21, 4)[1]), net=PWR, w=W)
-    # spdif_in: U301 OUT -> R308 -> J301-1, hopping over the 3.3 V riser
-    w((21, 5), (22, 5), net=SIG)
-    w((22, 4), (22, 2), net=SIG)
-    hop_rail(s, BH_(0, 2)[1], BH_(14, 2)[0], BH_(22, 2)[0], [BH_(21, 2)[0]], SIG,
-             r=4, w=W)
-    # J301: 1 x 6 KK header (body approximate), friction-lock wall at the edge;
-    # drawn see-through over the wires, because the GND rail at y 8.89 mm runs on
-    # the solder side under the edge of the body
-    n0 = len(s.el)
-    brect(22.9, 3.3, 38.1, 9.3, rx=2, fill=KK_BODY, stroke=KK_BODY, sw=1)
-    brect(22.9, 3.3, 38.1, 4.3, rx=1, fill=KK_WALL, stroke=KK_WALL, sw=1)
-    s.el[n0:] = [e.replace("<rect ", '<rect opacity="0.6" ', 1) for e in s.el[n0:]]
-    for (i, j), net in (((2, 7), GND), ((6, 7), SIG), ((10, 3), GND),
-                        ((14, 3), GND), ((21, 3), PWR), ((19, 8), SIG)):
-        s.dot(*BH_(i, j), net=net)
-    s.dot(xm, BH_(18, 5)[1], net=GND)
-
-    # ---- small parts -----------------------------------------------------------
-    def part_h(i0, i1, j, ref, val=None, label="above", wid=1.7):
-        xa, y = H(i0, j)
-        xb, _ = H(i1, j)
-        lo, hi = min(xa, xb), max(xa, xb)
-        s.wire(B(lo, y), B(hi, y), net=INK, w=1.4)
-        brect(lo + 0.9, y - wid / 2, hi - 0.9, y + wid / 2, rx=2, fill="#ffffff",
-              stroke=INK, sw=1.4)
-        tx, ty = B((lo + hi) / 2, y)
-        t = ref if val is None else f"{ref} {val}"
-        s.text(tx, ty - 16 if label == "above" else ty + 22, t, size=11,
-               anchor="middle", weight="600", halo=BOARD)
-
-    part_h(8, 12, 5, "R301", "220 Ω")
-    part_h(6, 8, 6, "C301", label="below", wid=1.3)
-    part_h(2, 6, 7, "R302", "110 Ω", label="below")
-    part_h(19, 21, 8, "R303", label="below", wid=1.3)
-    # R308 standing at the adapter's OUT side
-    xr, _ = H(22, 4)
-    brect(xr - 0.8, H(0, 4)[1] + 0.35, xr + 0.8, H(0, 5)[1] - 0.35, rx=2,
-          fill="#ffffff", stroke=INK, sw=1.4)
-    tx, ty = B(61.6, 13.2)
-    s.lines(tx, ty, ["R308", "47/150 Ω"], size=11.5, weight="600", step=14)
-    # C305 on the adapter (vertical, V+ wire to the V- tie)
-    cy0, cy1 = BH_(18, 5)[1], BH_(21, 4)[1]
-    ym = (cy0 + cy1) / 2
-    s.wire((xm + 14, cy1), (xm + 14, ym + 4), net=PWR, w=W)
-    s.wire((xm + 14, ym - 4), (xm + 14, cy0), (xm, cy0), net=GND, w=W)
-    for dy in (-4, 4):
-        s.wire((xm + 6, ym + dy), (xm + 22, ym + dy), net=INK, w=2.4)
-    s.text(xm + 3, ym + 4, "C305", size=9.5, anchor="end", weight="600")
-    # C306 label
-    tx, ty = B(7.9, 11.4)
-    s.lines(tx, ty, ["C306", "10 µF"], size=11, weight="600", anchor="middle",
-            step=13)
-
-    # ---- pads --------------------------------------------------------------------
-    for n in range(1, 7):                      # J301: position n, pin 1 square
-        col, bg = NETCOL[POS_KIND.get(n, "free")]
-        cx, cy = BH_(15 - n, 2)
-        if n == 1:
-            s.el.append(f'<rect x="{cx - 8}" y="{cy - 8}" width="16" height="16" '
-                        f'rx="1.5" fill="{bg}" stroke="{col}" stroke-width="1.8"/>')
-        else:
-            s.el.append(f'<circle cx="{cx}" cy="{cy}" r="8" fill="{bg}" '
-                        f'stroke="{col}" stroke-width="1.8"/>')
-        s.text(cx, cy + 3.5, str(n), size=9.5, anchor="middle", color=INK,
-               weight="700")
-    x, y = B(30.48, 4.75)
-    s.text(x, y + 4, "J301", size=10.5, anchor="middle", color="#ffffff",
-           weight="600")
-    for (i, j), net in (((2, 9), GND), ((4, 9), SIG), ((2, 13), INK), ((4, 13), SIG),
-                        ((19, 9), SIG), ((21, 9), GND), ((19, 13), SIG),
-                        ((21, 13), INK), ((5, 2), PWR), ((5, 3), GND)):
-        pad(i, j, net)
-    for i, j, nm, net, dy in ((18, 6, "−IN", SIG, -10), (18, 5, "V−", GND, -10),
-                              (18, 4, "+IN", SIG, -10), (21, 4, "V+", PWR, -10),
-                              (21, 5, "OUT", SIG, -10), (21, 6, "SHDN", GND, -10)):
-        pad(i, j, net)
-        cx, cy = BH_(i, j)
-        n = {"−IN": 1, "V−": 2, "+IN": 3, "V+": 4, "OUT": 5, "SHDN": 6}[nm]
-        s.text(cx, cy + dy, f"{n} {nm}", size=9.5, anchor="middle", color=net,
-               weight="600", halo="#ffffff")
-    tx, ty = B(50.9, 10.6)
-    s.text(tx, ty, "U301 TLV3501", size=10.5, anchor="middle", weight="600",
-           halo="#ffffff")
-    # screw terminals: clamps over the pins, drill marks 1.3 mm
-    for i in (2, 4, 19, 21):
-        cx, cy = BH_(i, 17)
-        s.el.append(f'<circle cx="{cx}" cy="{cy}" r="7.8" fill="none" '
-                    f'stroke="{MUTED}" stroke-width="1.2" stroke-dasharray="3 2"/>')
-        s.el.append(f'<circle cx="{cx}" cy="{cy}" r="4.5" fill="#ffffff" '
-                    f'stroke="{INK}" stroke-width="1.4"/>')
-    for x0, ref, an, dx in ((14.3, "J302", "start", 0), (46.7, "J303", "end", 0)):
-        tx, ty = B(x0, 45.6)
-        s.text(tx, ty, ref, size=12, weight="600", anchor=an)
-        s.text(tx, ty + 14, "out" if ref == "J302" else "in", size=11, anchor=an,
-               color=MUTED)
-
-    # ---- isolated zones (drawn over the bodies: only the transformer crosses) --
-    for x0, x1, tx_mm, t, an in ((0.35, 17.8, 12.4, "(output)", "start"),
-                                 (43.2, 60.6, 48.6, "(input)", "end")):
-        brect(x0, 29.2, x1, 47.9, rx=6, fill="none", stroke=ISO, sw=1.6, dash="6 4")
-        tx, ty = B(tx_mm, 38.6)
-        s.lines(tx, ty, ["isolated", t], size=11, color=ISO, weight="600",
-                anchor=an, step=13)
-
-    # ---- panel RCAs and the pairs (off the board) ------------------------------
-    def to_panel(i_hot, i_ret, cx_rca, ref, lines_, side):
-        """Pair from the terminal's wire entries (far edge) up to a panel RCA."""
-        xh, xr_ = BH_(i_hot, 17)[0], BH_(i_ret, 17)[0]
-        ytop_ = B(0, BH)[1]
-        xc = (xh + xr_) / 2
-        sh = 1 if xh > xr_ else -1             # side the hot wire arrives on
-        want = -1 if side == "r" else 1        # side it must leave the pair on
-        s.wire((xh, ytop_), (xh, ytop_ - 10), (xc + 5 * sh, ytop_ - 26), net=SIG)
-        s.wire((xr_, ytop_), (xr_, ytop_ - 10), (xc - 5 * sh, ytop_ - 26), net=INK)
-        twisted_line(s, (xc, ytop_ - 26), (xc, ytop_ - 96), 4 if want == sh else 3,
-                     SIG if sh == 1 else INK, INK if sh == 1 else SIG, sep=5, w=2,
-                     lead=0.05)
-        yr = 690 + DY
-        s.wire((xc + 5 * want, ytop_ - 96), (xc + 5 * want, yr + 4), (cx_rca, yr),
-               net=SIG)
-        s.wire((xc - 5 * want, ytop_ - 96), (xc - 5 * want, yr + 26),
-               (cx_rca, yr + 26), (cx_rca, yr + 13), net=INK)
-        s.el.append(f'<circle cx="{cx_rca}" cy="{yr}" r="13" fill="#ffffff" '
-                    f'stroke="{INK}" stroke-width="2"/>')
-        s.el.append(f'<circle cx="{cx_rca}" cy="{yr}" r="3.5" fill="{INK}"/>')
-        tx = cx_rca + 22 if side == "r" else cx_rca - 22
-        an = "start" if side == "r" else "end"
-        s.text(tx, yr - 2, ref, size=12.5, anchor=an, weight="600")
-        s.lines(tx, yr + 15, lines_, size=12, anchor=an, color=MUTED, step=15)
-
-    to_panel(4, 2, BH_(3, 0)[0] + 70, "J304 panel RCA: coax out",
-             ["insulated from the panel;", "pair ≤ 15 cm"], "r")
-    to_panel(19, 21, BH_(20, 0)[0] - 70, "J305 panel RCA: coax in",
-             ["insulated from the panel;", "pair ≤ 15 cm"], "l")
-
-    # ---- captions under the board -------------------------------------------------
-    x, y = B(30.48, 0)
-    s.text(x, y + 22, "J301: 1 × 6 Molex KK 254 header on the cable edge, pin 1 "
-           "(square) at the right, wall (grey) towards the edge", size=12,
-           anchor="middle", weight="600")
-    s.text(x, y + 40, "about 61 × 48 mm (24 × 19 holes); wires on the solder side; "
-           "dashed circles: drill (M3 3.2 mm,", size=12, anchor="middle",
-           color=MUTED)
-    s.text(x, y + 56, "J302 / J303 pins 1.3 mm). Hops are not connections. Exact "
-           "holes for the small parts may move.", size=12, anchor="middle",
-           color=MUTED)
-    s.text(x, y + 72, "U301 adapter pin n = chip pin n unverified; C305 sits on "
-           "the adapter; J301 body approximate (check the part)", size=12,
-           anchor="middle", color=WARN)
-
-    # ---- 4. mapping table and parts list -----------------------------------------
-    y += 114
-    head(s, y, "4. Pin mapping: J301 pin n = position n")
-    bot = map_table(s, 36, y + 40, "J301", "Cmod A7 (breadboard · FPGA ball)",
-                    {1: "DIP 21 row · N1", 2: "–", 3: "DIP 22 row · N2", 4: "–",
-                     5: "GND rail (DIP 25)", 6: "DIP 15 row (JA-12)"},
-                    {1: "spdif_in2 ← R308 ← U301", 2: "n.c.",
-                     3: "spdif_out2 → R301", 4: "n.c.", 5: "GND", 6: "3.3 V"},
-                    ["J301 pin n = position n. DIP pins 21 and 22 have no series "
-                     "resistors (unlike JA's 200 Ω), so the output network works as "
-                     "built. The coax board is input 2."])
-    parts = [("J301", "1 × 6 Molex KK 254 header (22-23-2061)"),
-             ("R301", "220 Ω 1 %"), ("C301", "100 nF X7R"), ("R302", "110 Ω 1 %"),
-             ("T301", "Murata DA101C 1:1 (mandatory)"),
-             ("J302 / J303", "2-way screw terminal, 5.08 mm"),
-             ("J304 / J305", "panel RCA, insulated (off board)"),
-             ("T302", "Murata DA101C 1:1 (mandatory)"), ("R303", "75 Ω 1 %"),
-             ("C302", "100 nF"), ("R304", "10 kΩ"), ("R305, R307", "10 kΩ 1 %"),
-             ("R306", "120 Ω 1 %"), ("C303, C304, C305", "100 nF X7R"),
-             ("U301", "TLV3501 on SOT-23-6 adapter"),
-             ("R308", "47 Ω; 150 Ω recommended (Cmod A7)"),
-             ("C306", "10 µF ≥ 16 V, electrolytic")]
-    ty0 = bot + 50
-    idx = len(s.el)
-    s.text(36, ty0, "Parts", size=12.5, weight="600")
-    half = (len(parts) + 1) // 2
-    for k, (ref, val) in enumerate(parts):
-        px = 36 if k < half else 470
-        yy = ty0 + 22 + (k % half) * 19
-        s.text(px, yy, ref, size=12, weight="600")
-        s.text(px + 122, yy, val, size=12, color=MUTED)
-    pbot = ty0 + 22 + half * 19 - 4
-    s.el.insert(idx, f'<rect x="24" y="{ty0 - 26}" width="852" '
-                     f'height="{pbot - ty0 + 26}" rx="8" fill="{FILL}" '
-                     f'stroke="{BORDER}" stroke-width="1"/>')
-
-    y = s.note(24, pbot + 24, 852, [
-        "Isolation (our rules): plain perfboard with separate pads, never "
-        "stripboard. Nothing crosses an isolated zone's edge (orange dashed) except "
-        "the transformer itself; no board GND or 3.3 V copper inside, and at least "
-        "two empty hole pitches (≈ 5 mm) between isolated copper and any other. The "
-        "two isolated sides are separate islands: no link between them, or to board "
-        "GND, the 3.3 V or the chassis. Winding polarity does not matter (1:1, "
-        "biphase code); each winding stays on its own side.",
-        "Panel RCAs J304 (out) and J305 (in) are insulated from the panel; check with "
-        "a meter. Twisted pairs ≤ 15 cm (RG-179 coax if longer than about 20–30 cm); "
-        "never bond an RCA sleeve to the chassis or board GND.",
-        "R308: source termination for the cable and the only "
-        "current limit between U301 and DIP pin 21, which has no series resistor. "
-        "Through 47 Ω U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA "
-        "pin in our earlier cable model, at the Cmod's 3.75 V absolute maximum; "
-        "150 Ω gave about 3.3 V (4–5 ns edge): recommended on the Cmod A7 (our "
-        "estimate, not decided). C306 at J301 damps the supply loop against C305 "
-        "(our estimate).",
-        "Drawn from the component side. Never mount J301 on the solder side: the KK "
-        "housing would then fit only with position n on pin 7 − n. Connect and "
-        "disconnect the board only with USB unplugged, at the KK end; W301's four "
-        "contacts stay in their breadboard rows."])
-    s.h = round(y + 16)
-    s.save()
-
 
 
 # ---------------------------------------------------------------------------
@@ -1239,15 +769,15 @@ def optical_io():
 # ---------------------------------------------------------------------------
 def coax_out():
     s = Sheet("coax-out", 900, 520, "Coax output: isolated, screw terminal, panel RCA",
-              "spdif_out2 (DIP pin 22, N2, no series resistor) → W301 → J301-3 → "
-              "75 Ω, 0.5 Vpp S/PDIF, isolated by T301.")
+              "spdif_out2 (DIP pin 43, W6, no series resistor) → 75 Ω, 0.5 Vpp S/PDIF, "
+              "isolated by T301. On the Cmod's breadboard.")
     j = hdr(s, 30, 80, 140, 270,
-            [(170, "J301-3", "spdif_out2", ("DIP 22 · N2", "no series R")),
-             (300, "J301-5", "GND", "GND rail (DIP 25)")],
-            title=("J301", "to Cmod A7", "via W301"), title_y=104)
-    s.lines(100, 240, ["pin ≈ 14–24 Ω (IBIS),", "100 mm twisted pair"], size=12,
-            anchor="middle", color=MUTED, step=15)
-    s.wire(j["J301-3"], (200, 170))
+            [(170, "43", "spdif_out2", ("pio43 · W6", "no series R")),
+             (300, "25", "GND", "GND rail")],
+            title=("Cmod A7", "DIP pins"), title_y=108)
+    s.lines(100, 236, ["pin ≈ 14–24 Ω", "(IBIS)"], size=12, anchor="middle",
+            color=MUTED, step=15)
+    s.wire(j["43"], (200, 170))
     s.resistor(200, 170, "R301", "220 Ω")
     s.wire((260, 170), (280, 170))
     s.capacitor(280, 170, "C301", "100 nF")
@@ -1258,7 +788,7 @@ def coax_out():
     s.resistor(370, 200, "R302", "110 Ω", v=True, net=GND, side="left")
     s.wire((370, 260), (370, 300), net=GND)
     s.dot(370, 300, GND)
-    s.wire(j["J301-5"], (430, 300), (430, 275), net=GND)
+    s.wire(j["25"], (430, 300), (430, 275), net=GND)
     s.label(270, 292, "GND", net=GND)
     pt, pb, st, sb = transformer(s, 430, 235, "T301", "DA101C 1:1", nums=("1", "3", "6", "4"),
                                  label_x=398, label_y=340)
@@ -1297,26 +827,24 @@ def coax_out():
         "Source ≈ 75 Ω · 0.52 Vpp into 75 Ω at 3.3 V, 0.48–0.55 Vpp over the "
         "Artix-7 pin's IBIS corners of supply, temperature and process (spec "
         "0.4–0.6; our estimate). Same with T301: its 1:1 ratio passes level and "
-        "impedance through. The cable changes nothing here (our estimate): 100 mm "
-        "of pair B adds about 0.05 µH and 5 pF, a few ohms at 6 MHz against the "
-        "≈ 240 Ω arm. The line rings at R301's input (a resistor, no rating issue); "
-        "C301, R302 and T301's leakage filter it.",
-        "R301 right at J301-3 (within about 10 mm), so the cable ends in R301. C301 "
+        "impedance through. A few centimetres of jumper wire and contact strip "
+        "change nothing here (our estimate).",
+        "R301 close to pin 43 (in its breadboard row if it fits). C301 "
         "blocks DC (pin current ≈ ±5.8 mA). T301 (mandatory): 2000 Vrms; its "
         "1.00–2.06 mH on the ≈ 38 Ω node gives a 2.9–6.0 kHz corner (at most 1.8 % "
         "droop at 48 kHz). Dots: pins 1 and 6. No resistor on the secondary; never bond J304's sleeve to the "
-        "chassis or the board ground."])
+        "chassis or the Cmod's ground."])
     s.h = y + 16
     s.save()
 
 
 # ---------------------------------------------------------------------------
-# Coax input: isolated, screw terminal, on position 1 like the optical board
+# Coax input: isolated, screw terminal (planned)
 # ---------------------------------------------------------------------------
 def coax_in():
     s = Sheet("coax-in", 940, 680, "Coax input: isolated, screw terminal",
               "Panel RCA J305 → J303 → T302 (isolation) → comparator U301 → R308 → "
-              "J301-1 → W301 → DIP pin 21 (spdif_in2, N1; no series resistor).")
+              "DIP pin 21 (spdif_in2, N1; no series resistor). Planned, not connected.")
     # isolated side: J305, the pair, J303, T302 primary
     s.rect(14, 118, 202, 244, rx=10, fill="none", stroke=ISO, sw=1.4, dash="6 5")
     s.lines(20, 382, ["isolated: no link", "to board GND"], size=12, color=ISO,
@@ -1412,22 +940,22 @@ def coax_in():
     s.text(gx + 6, 300, "2 V−", size=12, color=MUTED)
     s.text(hx - 6, 312, "6 SHDN", size=12, anchor="end", color=MUTED)
     j = hdr(s, 790, 196, 140, 260,
-            [(230, "J301-1", "spdif_in2", ("DIP 21 · N1", "no series R")),
-             (340, "J301-6", "3.3 V", "DIP 15 row (JA-12)"),
-             (410, "J301-5", "GND", "GND rail (DIP 25)")],
-            title=("J301", "to Cmod A7", "via W301"), title_y=292, side="l")
+            [(230, "21", "spdif_in2", ("pio21 · N1", "no series R")),
+             (340, "15", "3.3 V", "row 15 (from JA-12)"),
+             (410, "25", "GND", "GND rail")],
+            title=("Cmod A7", "DIP pins"), title_y=296, side="l")
     s.text(670, 218, "5 OUT", size=12, color=MUTED)
     s.wire((xa, 230), (696, 230))
     s.resistor(696, 230, "R308", "47 Ω", side="below")
     s.text(726, 274, "150 Ω recommended", size=11.5, anchor="middle", color=WARN)
     s.text(726, 289, "on the Cmod A7", size=11.5, anchor="middle", color=WARN)
-    s.wire((756, 230), j["J301-1"])
+    s.wire((756, 230), j["21"])
     arrow_on(s, 758, 230, "right")
     s.power(696, 340)
-    s.wire(j["J301-6"], (696, 340), net=PWR)
-    s.wire(j["J301-5"], (696, 410), net=GND)
+    s.wire(j["15"], (696, 340), net=PWR)
+    s.wire(j["25"], (696, 410), net=GND)
     s.ground(696, 410)
-    # C306: bulk bypass at J301 (+ to 3.3 V)
+    # C306: bulk bypass of the circuit's supply (+ to 3.3 V)
     s.dot(730, 340, PWR)
     s.capacitor(730, 340, "C306", "10 µF", v=True, net=PWR, side="left")
     s.text(740, 352, "+", size=13, weight="700", color=PWR)
@@ -1439,21 +967,20 @@ def coax_in():
         "line on the board-side winding.",
         "R305/R306/R307 set IN− ≈ 20 mV above VREF (1.64 V), so with no signal the "
         "output sits low instead of chattering. TLV3501: 4.5 ns, 6 mV hysteresis, "
-        "push-pull output; SHDN tied to V− = on. C305 at U301; C306 (10 µF) at J301 "
-        "damps the supply loop through the cable and the breadboard (our "
-        "estimate).",
-        "R308: source termination for the cable and the only "
-        "current limit between U301 and DIP pin 21, which has no series resistor. "
-        "In our earlier cable model U301's 1.5 ns edges reached about 3.6–3.8 V at "
-        "a bare FPGA pin through 47 Ω (50–150 mm), at the Cmod's 3.75 V absolute "
-        "maximum, and about 3.3 V through 150 Ω (4–5 ns edge, nothing against the "
-        "163 ns cell): 150 Ω recommended (our estimate, not decided). Our own "
-        "design, planned, not tested."])
+        "push-pull output; SHDN tied to V− = on. C305 at U301; C306 (10 µF) beside it "
+        "damps the supply loop through the breadboard's wires (our estimate).",
+        "R308: damps the wire to DIP pin 21 and is the only current limit between U301 "
+        "and the pin, which has no series resistor. Through 50–150 mm of cable (our "
+        "earlier model) U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA pin "
+        "with 47 Ω, at the Cmod's 3.75 V absolute maximum, and about 3.3 V with 150 Ω "
+        "(4–5 ns edge, nothing against the 163 ns cell). A shorter wire rings less, but "
+        "150 Ω stays recommended (our estimate, not decided). Our own design, planned, "
+        "not tested."])
     s.h = y + 16
     s.save()
 
 
 if __name__ == "__main__":
-    for f in (optical_board, coax_board, optical_io, coax_out, coax_in):
+    for f in (optical_board, optical_io, coax_out, coax_in):
         f()
     svgkit.finish()

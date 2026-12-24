@@ -89,7 +89,7 @@ to D9/D10 for the breadboard. GPIO18 and GPIO20 are not strapping pins either
   pad is a regulator output that must not meet the Cmod's 3.3 V. Its 3V3 pad stays
   unwired. It runs from the Cmod's VU on its 5V pad, with its own USB-C unplugged
   ([On the Cmod A7](#on-the-cmod-a7)).
-- **Connect and disconnect only with both boards unpowered**, as for the daughter boards.
+- **Connect and disconnect only with both boards unpowered**, as for the optical board.
 
 ## On the Cmod A7
 
@@ -145,12 +145,13 @@ in [cmoda7-board.md](cmoda7-board.md)).
 - **Ground:** DIP pin 25, the only ground on the DIP header (JA-5 and JA-11 are ground
   too). The XIAO's GND wire to it carries only the UART's return currents and the
   XIAO's supply current; pin 25 also feeds the breadboard's GND rail (X501, the coax
-  board: [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501),
-  [section 4](cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22) there).
+  circuit: [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501),
+  [section 4](cmoda7-wiring.md#4-the-coax-circuit-on-the-breadboard) there).
 - **Routing** (our suggestion; the breadboard layout itself is not recorded here): keep
   the UART wires short and away from the S/PDIF lines (the optical board's cable W201
-  on JA, the coax board's wires on DIP pins 21 and 22), and the XIAO's antenna end
-  pointing away from the Cmod and the daughter boards.
+  on JA; the coax output on DIP pin 43, across the Cmod from pins 4–6; the coax input
+  on pin 21), and the XIAO's antenna end pointing away from the Cmod and the S/PDIF
+  parts.
 
 ## Checks and tests
 

@@ -23,7 +23,7 @@ coefficients, crossfaded changes, 1024-word uploads).
 
 Related documents: [docs/cmoda7-board.md](../docs/cmoda7-board.md) (board facts, pin
 plan, clock plan, resources), [docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md) (how the
-external parts are wired: DIP header, Pmod JA, X501, the coax board, the XIAO),
+external parts are wired: DIP header, Pmod JA, X501, the coax circuit, the XIAO),
 [docs/test-rig.md](../docs/test-rig.md) (the test bed PC and its Juli@ for the audio
 checks).
 
@@ -47,8 +47,8 @@ checks).
 | `uart_txd` | J18 | on-board | out | LVCMOS33, 8 mA, slow, IOB | FPGA → PC (Digilent's `uart_rxd_out`) |
 | `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | input 1: the optical board (position 1 of its cable W201) |
 | `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 1: the optical board (position 3 of W201) |
-| `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax board's J301-1 (U301's output); on JA-7 until 2026-12-12 |
-| `spdif_out2` | N2 | DIP 22 (`pio22`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax board's J301-3 (R301); on JA-9 until 2026-12-12 |
+| `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax input (U301 through R308), not connected yet; on JA-7 until 2026-12-12 |
+| `spdif_out2` | W6 | DIP 43 (`pio43`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax output (R301); on DIP 22 (N2) until 2026-12-23, on JA-9 until 2026-12-12 |
 | `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
 | `ctl_rxd` | C15 | DIP 5 (`pio5`) | in | LVCMOS33, pull-up | from the XIAO's D9 (R401 at the XIAO); on DIP 27 (T3) until 2026-12-14 |
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input ([below](#leds-and-button)) |
@@ -59,15 +59,15 @@ checks).
 | `vauxp12`, `vauxn12` | H2, J2 | DIP 16 (AIN16) | analog | LVCMOS33 | XADC VAUX12, the same divider; open |
 
 JA's signal pins have 200 Ω series resistors on the board; the DIP pins have none.
-Through JA's resistors the coax board's output would be too low (about 0.3 Vpp; see
-[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)), so since 2026-12-12
-the coax board connects to DIP pins 21 and 22 and keeps its parts as built
-([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-board-on-dip-pins-21-and-22)).
+Through JA's resistors the coax output would be too low (about 0.3 Vpp; see
+[docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)), so the coax circuit
+uses DIP pins; since 2026-12-23 it sits on the Cmod's breadboard, its output on pin 43
+([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-circuit-on-the-breadboard)).
 Only the optical board uses JA (its upper row); JA-2, -4 and JA's lower row (JA-7 to
 JA-10) are not in the design and stay undriven (the bitstream's default weak
-pull-down). JA-12 is the 3.3 V tap for X501 and the coax board. What the resistors
-change for each daughter board: [docs/cmoda7-board.md](../docs/cmoda7-board.md) and the
-boards' own documents ([optical](../docs/optical-board.md),
+pull-down). JA-12 is the 3.3 V tap for X501 and the coax input. What the resistors
+change for each interface: [docs/cmoda7-board.md](../docs/cmoda7-board.md) and the
+interfaces' own documents ([optical](../docs/optical-board.md),
 [coax](../docs/coax-board.md)).
 
 ## LEDs and button
@@ -136,7 +136,7 @@ is negative. Products in `cmoda7/build/` (git-ignored): `cmoda7_top.bit`,
 
 `program.sh --flash` lets Vivado load its own SPI-programming design, writes and
 verifies the flash, then reboots the FPGA from it (up to 4–5 minutes, mostly the erase).
-**Write this project's image to the flash before connecting any daughter board**: the
+**Write this project's image to the flash before connecting anything to the pins**: the
 flash image is what drives the pins at power-up.
 
 Test host: `uv run python host/selftest.py ...`
@@ -262,5 +262,19 @@ FPGA (not confirmed).
 1 kΩ): `esp32/host/check_api.py --host eq.local` passed over the real UART link (a
 whole 1,024-word bank committed), and a `host/selftest.py --sensors` run on USB in the
 same session passed, the status record counting frames per port (USB 1, XIAO 43)
-([docs/control-board.md](../docs/control-board.md#checks-and-tests)). The coax board is
-disconnected since the same day, so the audio checks can't run (`--no-audio`).
+([docs/control-board.md](../docs/control-board.md#checks-and-tests)). The coax board was
+disconnected the same day (until 2026-12-23).
+
+2026-12-23, **the coax output on DIP pin 43** (W6, bank 34), the coax circuit now on the
+same breadboard as the Cmod, wired straight to the pin
+([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-circuit-on-the-breadboard)).
+The build met timing: setup +2.485 ns, hold +0.020 ns, 4,681 LUTs. As a control, with the
+old image still loaded (output on pin 22, nothing connected there) the Juli@ got no signal.
+With the new one in SRAM, `--sensors` passes (the rail 3.282 V, X501 50.000103 MHz, 41.1 °C)
+and the full self-test with audio (`--rates off,32k,44.1k,48k,88.2k,96k`, DIP pin 43 →
+T301 → J304 → Juli@ coax in) passes: tones at 0.000 ppm from the exact value, THD+N −107.5
+to −108.1 dB, no link errors, glitch concealment, non-audio mute, the EQ upload,
+crossfade, bypass and edit, and the generator's waveforms. Then written to the flash (`program.sh --flash macronix`) and booted
+from it: `--sensors` (the rail 3.284 V) and the tone, glitch and mute checks at 44.1 and
+48 kHz pass again. Not done: the level at
+J304 on a scope, a soak on the new pin, input 2 (DIP pin 21, not connected).

@@ -1,7 +1,7 @@
 -- Cmod A7-35T (xc7a35tcpg236-1) top level: clocks (cmoda7_clock) + eq_board_core +
 -- output serializers and registers (docs/cmoda7-board.md): S/PDIF in from the optical
--- board (Pmod JA-1), the coax board (DIP pin 21) or the internal test generator ->
--- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on JA-3 and DIP pin 22, plus two UART
+-- board (Pmod JA-1), the coax input (DIP pin 21) or the internal test generator ->
+-- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on JA-3 and DIP pin 43, plus two UART
 -- command ports (USB and the XIAO ESP32C6 control port) that both receive the status
 -- records.
 --
@@ -17,9 +17,10 @@
 --   btn        A18  BTN0, high when pressed: cycles the input 1 -> 2 -> 3 -> 1
 --   spdif_in1  G17  JA-1 (row 1, position 1) through the board's 200 ohm; pull-up
 --   spdif_out1 N18  JA-3 (row 1, position 3) through 200 ohm; OSERDESE2 in the IOB
---   spdif_in2  N1   DIP pio21 (coax board, J301-1), no series resistor; pull-up
---   spdif_out2 N2   DIP pio22 (coax board, J301-3), no series resistor; OSERDESE2 in
---                   the IOB (on JA-7/JA-9 until 2026-12-12)
+--   spdif_in2  N1   DIP pio21 (coax input, from R308; not connected yet), no series
+--                   resistor; pull-up
+--   spdif_out2 W6   DIP pio43 (coax output, into R301), no series resistor; OSERDESE2
+--                   in the IOB (on pio22, N2, until 2026-12-23)
 --   led1, led2 A17, C16  LD1, LD2, on when high
 --   led_r/g/b  C17, B16, B17  RGB LED LD0, on when low (common anode on 3.3 V)
 --   vauxp4/n4  G3/G2  DIP pin 15 (AIN15) through the board's divider: XADC VAUX4
@@ -74,7 +75,7 @@ entity cmoda7_top is
     spdif_in1  : in  std_logic;         -- JA-1
     spdif_in2  : in  std_logic;         -- DIP pio21
     spdif_out1 : out std_logic;         -- JA-3
-    spdif_out2 : out std_logic;         -- DIP pio22
+    spdif_out2 : out std_logic;         -- DIP pio43
     led1       : out std_logic;
     led2       : out std_logic;
     led_r      : out std_logic;         -- low = on

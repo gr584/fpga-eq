@@ -934,7 +934,7 @@ Results go into [cmoda7/README.md](../cmoda7/README.md).
 
 ### 9.5 Latency on the bench
 
-- **Rig:** Juli@ coax out → J305 → coax board input → DIP pin 21 (input 2, not tested yet) → FPGA → Juli@ coax in.
+- **Rig:** Juli@ coax out → J305 → coax input circuit (T302, U301) → DIP pin 21 (input 2, not tested yet) → FPGA → Juli@ coax in.
   - `juli.py` gains a play-and-record function (aplay and arecord in one SSH session).
   - The Juli@ must be on `IEC958 In` to record, so it plays at the FPGA's 48 kHz.
   - A direct cable loop for the card's own offset is impossible in that mode: the card would clock from its own output. So the card's play-to-record offset stays in every result.
@@ -1008,10 +1008,10 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | 6 | Split of the 32 IIR stages; limits on calibration cuts | **≤ 12 calibration (f0 ≥ 20 Hz, Q ≤ 20, cuts only), ≥ 20 user** |
 | 7 | Default house curve | **+4 dB low shelf below ~100 Hz**, editable |
 | 8 | TV (answered 2026-12-13: **LG OLED C1**), AVR and speaker models; port tuning; is there a subwoofer with bass management? | needed for F4/F5: decides the L+R rule, the subsonic corner and the AVR settings |
-| 9 | Does the AVR have a coax or optical input for the box, and which one? | **coax (J304)**: the coax board is built and verified |
+| 9 | Does the AVR have a coax or optical input for the box, and which one? | **coax (J304)**: the coax output is built and verified |
 | 10 | Optical input: build the optical board, or a TOSLINK-to-coax converter first | **build the optical board**; converter only as a stopgap |
 | 11 | Control link in the living room | a laptop on a long USB cable first; the XIAO when its power question is closed and the wiring is requested |
-| 12 | Wire the Juli@ coax out to the coax board input (input 2) | **yes (F1)** |
+| 12 | Wire the Juli@ coax out to the coax input (input 2) | **yes (F1)** |
 | 13 | AirPlay or HomePod speakers in use? | if none, Wireless Audio Sync is irrelevant and its test is skipped |
 | 14 | UMIK orientation and file | **90°, pointing up**; 0° per speaker for the optional speaker data |
 | 15 | Seats: main seat only, or the whole sofa? | **main seat ±30 cm** (9 positions); add other seats as extra positions at weight 1 if wanted |

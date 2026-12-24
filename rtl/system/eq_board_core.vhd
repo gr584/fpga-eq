@@ -1,12 +1,12 @@
 -- The board design that the board top (cmoda7/rtl/cmoda7_top.vhd) wraps: everything
 -- except the clock tile, the reset and the output serializers. The pin names below are
 -- the Cmod A7's (cmoda7/cmoda7.xdc): input 1 = Pmod JA-1 (the optical board), input 2 =
--- DIP pin 21 (the coax board), the button = BTN0.
+-- DIP pin 21 (the coax input), the button = BTN0.
 -- Usage, commands and formats: docs/uart-link.md; host parser host/selftest_proto.py.
 --
 --   spdif_in1 (JA-1)   --2FF--+                       +--> activity bits (status)
 --   spdif_in2 (DIP 21) --2FF--+--> input selector ----+--> eq_rx_asrc --> spdif_out (48 kHz,
---   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 22)
+--   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 43)
 --     (NCO + spdif_tx + testgen)                             | EQ commands A D X Y
 --                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
@@ -101,7 +101,7 @@ entity eq_board_core is
     txd       : out std_logic;        -- status records; the top drives both TX pins from it
     btn_n     : in  std_logic;        -- user button, low = pressed (asynchronous)
     spdif_in1 : in  std_logic;        -- JA-1 (optical board), asynchronous
-    spdif_in2 : in  std_logic;        -- DIP pin 21 (coax board), asynchronous
+    spdif_in2 : in  std_logic;        -- DIP pin 21 (coax input), asynchronous
     spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output, one bit per clock
     spdif_out4 : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits per
                                       -- clock, bit 0 first: cmoda7_top drives both output

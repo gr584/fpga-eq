@@ -26,7 +26,7 @@ version 3 has none: the audio is checked on a recording of the S/PDIF output
 Hosts -> FPGA commands (either port): 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 +
 d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checksum
 errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_p2).
-    'I' d = input: 1 Pmod JA-1 (the optical board), 2 DIP pin 21 (the coax board), 3 the
+    'I' d = input: 1 Pmod JA-1 (the optical board), 2 DIP pin 21 (the coax input), 3 the
         internal generator (test mode); every switch holds the receiver's line low for
         2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires
     'R' d0 = internal source rate code (0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz);
@@ -90,7 +90,7 @@ RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
 CS_FS = {32000: 0b0011, 44100: 0b0000, 48000: 0b0010, 88200: 0b1000, 96000: 0b1010}
 SINE_AMP = 7476354          # rtl/testgen/testgen_tables_pkg.vhd TG_SINE_AMP (-1 dBFS)
 PHASE_POINTS = 4096
-INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax board, generator
+INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax input, generator
 INPUT_NAME = {1: "JA-1", 2: "DIP 21", 3: "gen"}
 WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE = range(6)
 WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence"}

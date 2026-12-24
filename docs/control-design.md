@@ -270,7 +270,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | Method, path | Body / answer |
 |---|---|
 | `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
-| `PUT /api/input` | `{"input": 1}`: 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (the coax board, `spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
+| `PUT /api/input` | `{"input": 1}`: 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
 | `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
@@ -428,7 +428,7 @@ page, read 2026-12-07). The web page imports that file:
 |---|---|---|
 | Filter design and quantization | pytest: Python model against golden vectors; the ESP32's C code built on the PC against the same vectors | nothing |
 | FPGA control port | VUnit: two UART ports and the arbiter (done: `tb_selftest` `ports`), shadow / commit, CRC reject, crossfade, the status record's EQ fields (done: `tb_eq_block`, `tb_selftest` `eq`); NVC as for every test | nothing |
-| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record and the levels on the Juli@ (done 2026-12-12: `uv run python host/selftest.py`, whose EQ checks are on by default: upload, crossfade, bypass and edit, [cmoda7/README.md](../cmoda7/README.md#on-the-board)) | Cmod A7 on USB; the coax board's output wired to the Juli@ ([test-rig.md](test-rig.md)) |
+| FPGA on the board | the existing USB UART: Python sends the new commands, checks the status record and the levels on the Juli@ (done 2026-12-12: `uv run python host/selftest.py`, whose EQ checks are on by default: upload, crossfade, bypass and edit, [cmoda7/README.md](../cmoda7/README.md#on-the-board)) | Cmod A7 on USB; the coax output (DIP pin 43, J304) wired to the Juli@ ([test-rig.md](test-rig.md)) |
 | Firmware + web page | mock-FPGA build, or the real link; Claude runs HTTP requests (curl or Python: `esp32/host/check_api.py`) and a headless browser against the page | XIAO on Wi-Fi (on USB-C only while it is off the Cmod's VU); a network path from the PC running the tests |
 | End to end | set an EQ through the web API; the test generator plays pink noise or a sweep (input 3); the test bed's Juli@ records the output (`host/juli.py`); compare the measured response to the model's | everything wired |
 
@@ -437,7 +437,7 @@ runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridg
 Wi-Fi and LAN (most home routers do; guest networks and "AP isolation" do not). The
 Windows development PC is on the same Wi-Fi as the XIAO (since 2026-12-07; it ran
 `check_api.py` against the XIAO from there). The test bed PC
-`phenom` (192.168.137.196, over SSH) could also run the HTTP tests if the XIAO's network
+`phenom` (192.168.137.14, over SSH) could also run the HTTP tests if the XIAO's network
 reaches it. `eq.local` (mDNS) resolves on this Windows PC (2026-12-07); on Debian it
 needs Avahi (**unverified** there); otherwise use the XIAO's DHCP address (its USB
 console prints it, but on the Cmod's VU the XIAO has no USB: then the router's lease
