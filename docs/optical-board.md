@@ -87,22 +87,24 @@ cable edge at the bottom (our layout).
 - **Drilling:** the modules' pins fall on the 0.1-inch grid; no drilled hole does (the
   offsets are from this layout, "row" and "column" are the board's):
 
-  | Holes | Position on the grid | Drill |
-  |---|---|---|
-  | 2 corner M3 | centred between four holes | 3.2 mm |
-  | Middle M3 | midway between two neighbouring holes of a row | 3.2 mm |
-  | 2 front pegs | in the middle pin's column, almost midway between two holes (1.36 and 1.18 mm) | 2.0 mm |
-  | **4 rear pegs** | **0.65 mm off an existing hole**: 0.48 mm towards the module's centre line, 0.44 mm towards its pins | 2.0 mm, or 3.5 mm (below) |
+  | Holes | Position on the grid | Drill | Imperial bit |
+  |---|---|---|---|
+  | 2 corner M3 | centred between four holes | 3.2 mm | 1/8" (3.18 mm) |
+  | Middle M3 | midway between two neighbouring holes of a row | 3.2 mm | 1/8" (3.18 mm) |
+  | 2 front pegs | in the middle pin's column, almost midway between two holes (1.36 and 1.18 mm) | 2.0 mm | 5/64" (1.98 mm); #46 (2.06 mm) if the peg is tight |
+  | **4 rear pegs** | **0.65 mm off an existing hole**: 0.48 mm towards the module's centre line, 0.44 mm towards its pins | 3.5 mm on the existing hole, or 2.0 mm (below) | 9/64" (3.57 mm) on the existing hole, or 5/64" |
 
   At a rear peg a 2.0 mm bit slips into the existing hole, which is two columns to the
   side of the module's middle pin and one row behind it (away from the port). Either
-  drill that hole itself out to **3.5 mm** (recommended): it covers the peg's real
-  position, the rear pegs then sit loose, and the front peg and the soldered pins hold the
-  module. About 0.8 mm is left to the nearest wire: check that no copper from the cut
+  drill that hole itself out to **3.5 mm or 9/64"** (recommended; 1/8" is just too
+  small): it covers the peg's real position, the rear pegs then sit loose, and the front peg and the soldered pins hold the
+  module. About 0.75 mm is left to the nearest wire: check that no copper from the cut
   pads touches it. Or, for a snug fit, fill the hole with epoxy, mark the position from
   the module and drill 2.0 mm.
 
-  Start every hole with a small bit, try one module on a scrap corner first, and trust
+  Start the front pegs and the M3 holes with a small bit (1/16" or less). Clamp the board
+  on scrap wood, and step up to 9/64" through 1/8" at low speed: a large bit grabs in an
+  existing hole. Try one module on a scrap corner first, and trust
   the real part over these numbers (the pegs have tolerances of a few tenths of a
   millimetre). Drill before cutting the board to size: the front pegs are 2.45 mm from
   its edge.
