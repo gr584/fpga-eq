@@ -305,7 +305,10 @@ class Soak:
         self.api_last = a
         self.value("vu", x["rail_5v_v"])
         self.value("v33", x["rail_3v3_v"])
-        if k["age_ms"] is None or k["age_ms"] > MAX_AGE_MS:
+        if k["age_ms"] is not None and k["age_ms"] <= MAX_AGE_MS:
+            self.outside.discard("age")
+        elif "age" not in self.outside:
+            self.outside.add("age")
             self.log.problem("xiao uart", f"its newest FPGA record is {k['age_ms']} ms old")
         self.r["rssi"].add(a["wifi"]["rssi_dbm"])
         if p is None:
@@ -376,6 +379,7 @@ class Soak:
             self.seen, self.seen_t = n, now
         if self.rec.eof or now - self.seen_t > 3.0:
             self.log.problem("recording", "stopped: " + (self.rec.stderr() or "no more audio"))
+            self.tail()
             self.rec.close()
             self.rec.eof = True
             return False
@@ -405,9 +409,7 @@ class Soak:
         return good
 
     def tail(self) -> None:
-        """After a reset: whether the audio was still right up to the moment it stopped."""
-        if self.rec is None or self.rec.eof:
-            return
+        """After a reset or the recorder's end: whether the audio was still right up to the moment it stopped."""
         a, b = self.rec.get(self.pos, self.rec.frames())
         ga, gb = (t.good_until(x) for t, x in zip(self.tone, (a, b)))
         rest = juli.max_zero_run(a[min(ga, gb):], b[min(ga, gb):])
