@@ -217,17 +217,17 @@ there (2026-12-12).
 
 ### Checking it: the board sensors
 
-The design reads the board's sensors on request: command `V` answers with a sensor
-packet (format in [uart-link.md](uart-link.md#record-format)), and
+Every status record carries the board's sensors (format in
+[uart-link.md](uart-link.md#record-format)), and
 
     uv run python host/selftest.py --sensors
 
-prints and checks it. `cmoda7/rtl/cmoda7_sensors.vhd` reads the FPGA's XADC (die
+prints and checks them. `cmoda7/rtl/cmoda7_sensors.vhd` reads the FPGA's XADC (die
 temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16), counts the board's 12 MHz
 over 2^26 cycles of the X501-derived system clock (0.74 s; since clock
 plan D on 2026-12-12), from which the host works out X501's frequency, and reports the
 PLL's lock, its lock losses and the watchdog's resets. The first run below, 2026-12-11,
-was on the earlier bring-up build (sensor format 1), which ran on the 12 MHz and counted
+was on the earlier bring-up build, which ran on the 12 MHz and counted
 X501's cycles instead; the PLL on X501 was first tried there on 2026-12-12, as a trial
 with plan D's settings (×29, VCO 1450 MHz):
 

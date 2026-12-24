@@ -212,7 +212,11 @@ R501 can stay.
 
 - Whether to do it at all: JA-12 covers today's loads
   ([section 2](#2-is-vu-high-enough) and [3](#3-power-up-order) are the price).
-- VU has not been measured yet, idle or during Wi-Fi traffic.
+- VU: **4.756 V** on 2026-12-24 (twice the multimeter's reading at the XIAO's divider, so
+  ±1 %), about 0.15 V above the 4.6 V needed and better than the estimate in
+  [section 2](#2-is-vu-high-enough). The XIAO now shows it all the time
+  ([control-board.md](control-board.md#measuring-the-rails)), but not the short Wi-Fi dips,
+  which still need a scope.
 - The module in hand: its printed pin order against the listing's photo, and the chip's
   marking (the figures here are Advanced Monolithic Systems'; other makers' 1117s may
   differ).

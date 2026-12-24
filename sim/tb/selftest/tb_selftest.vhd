@@ -6,7 +6,7 @@
 -- The core's UART output is received here with ideal bit timing (1 Mbaud, sampled in
 -- the middle of each bit, stop bit checked) and written to uart.txt, one byte per line
 -- (decimal). The 48 kHz output is read inside the core (VHDL-2008 external names: the
--- UART carries no audio since status format 3) and written to audio.txt, one output
+-- UART carries no audio) and written to audio.txt, one output
 -- per line: "A B flags", flags b0 muted, b1 rx locked, b2 tracker locked, b3 internal
 -- source on, b4 the generator started a sweep since the previous output, b6..5 the
 -- selected input. The VUnit post_check (vunit_cfg.py) parses uart.txt with the host's
@@ -26,8 +26,8 @@
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
 --              eight commands that must be rejected and change nothing: 'Q' 0 (unknown
 --              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4 and
---              'R' 6 (rejected by the core), 'M' 1 (the stream mode of format 2, gone),
---              'V' 0 (no sensors: G_SENSORS false)
+--              'R' 6 (rejected by the core), 'M' 1 and 'V' 0 (commands of older
+--              formats, gone)
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
 --   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
@@ -46,9 +46,10 @@
 --              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
 --              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets
 --              the EQ's size
---   sensors    G_SENSORS (the core's `sens` port carries SENS_TB, a byte pattern): 'I' 3;
---              'V' at G_SN_T1_US; 'T' and 'V' back to back at G_SN_T2_US (the status
---              record goes first)
+--   records    'I' 3; 'T' twice back to back at G_RQ_T1_US, while a periodic record is
+--              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
+--              with the line idle
+-- In every test the core's `sens` port carries SENS_TB, a byte pattern.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -101,16 +102,15 @@ entity tb_selftest is
     G_P_T2_US   : natural := 5000;
     G_P_T3_US   : natural := 6000;
     G_P_T4_US   : natural := 9100;
-    G_P_T5_US   : natural := 11500;
+    G_P_T5_US   : natural := 12300;
     -- EQ commands ('eq')
     G_EQ_FILE   : string := "eq_upload.txt";
     G_EQ_STAGE_LOG2 : positive := 5;
     G_EQ_T1_US  : natural := 3000;
     G_EQ_T2_US  : natural := 30000;
-    -- board sensors ('sensors')
-    G_SENSORS   : boolean := false;
-    G_SN_T1_US  : natural := 3000;
-    G_SN_T2_US  : natural := 6000;
+    -- requested records ('records')
+    G_RQ_T1_US  : natural := 2800;
+    G_RQ_T2_US  : natural := 7000;
     -- the Cmod A7's clock plan D: 90.624 MHz (1888 * 48 kHz), 1888 clocks per output,
     -- four output bits per clock (the status record's clock tells the host the divider)
     G_PLAN_D    : boolean := false
@@ -143,12 +143,13 @@ architecture tb of tb_selftest is
   signal n_bytes   : natural := 0;
   signal n_ferr    : natural := 0;
 
-  -- sensor bytes: byte i = (37 i + 11) mod 256 (vunit_cfg.py checks the same)
+  -- sensor bytes: byte i = (37 i + 139) mod 256 (vunit_cfg.py checks the same); byte 0
+  -- b7 is 1: sensors present
   function sens_pattern return std_logic_vector is
     variable s : std_logic_vector(8 * LEN_SENS - 1 downto 0);
   begin
     for i in 0 to LEN_SENS - 1 loop
-      s(8 * i + 7 downto 8 * i) := std_logic_vector(to_unsigned((37 * i + 11) mod 256, 8));
+      s(8 * i + 7 downto 8 * i) := std_logic_vector(to_unsigned((37 * i + 139) mod 256, 8));
     end loop;
     return s;
   end function;
@@ -170,7 +171,7 @@ begin
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
-      G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_SENSORS => G_SENSORS,
+      G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2,
       G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
@@ -499,12 +500,12 @@ begin
         wait_until_us(G_EQ_T2_US);
         send_cmd('Y', 1);
         wait_until_us(G_RUN_US);
-      elsif run("sensors") then
-        wait_until_us(G_SN_T1_US);
-        send_cmd('V', 0);
-        wait_until_us(G_SN_T2_US);
+      elsif run("records") then
+        wait_until_us(G_RQ_T1_US);
         send_cmd('T', 0);
-        send_cmd('V', 0);
+        send_cmd('T', 0);
+        wait_until_us(G_RQ_T2_US);
+        send_cmd('T', 0);
         wait_until_us(G_RUN_US);
       elsif run("ports") then
         ports_on <= true;

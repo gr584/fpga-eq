@@ -11,17 +11,15 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-    'T' (0x54) status, len 63, format version 5 (see Status.parse); sent every 4096
-               outputs (85 ms) and after each 'T' command (then flagged `requested`).
-               Version 1 (len 42), 2 and 3 (len 57) and 4 (len 62) records are parsed
-               too, so the host can report the version mismatch.
+The only type is the status record 'T' (0x54), format 6, len 100 (Status, Sensors; the
+layout is RECORD below), sent every 4096 outputs (85 ms) and after each 'T' command (then
+flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
+a record is being sent is answered by the next one, right behind it; several such 'T's
+share one answer, so count records, not answers.
 
-    'V' (0x56) board sensors, len 28 (see Sensors), only in answer to a 'V' command;
-               its own sequence counter. Format versions 1 and 2 (len 24) are parsed too.
-
-Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
-version 3 has none: the audio is checked on a recording of the S/PDIF output
-(juli.py). Their bytes are skipped like any other unknown data.
+Payload byte 0 is the format version. A record of another length or version is not
+decoded: the parser counts it (`wrong_format`), so a host can say that the FPGA and the
+host don't match. `seq` counts the records sent: a gap means records lost on the way.
 
 Hosts -> FPGA commands (either port): 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 +
 d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checksum
@@ -33,7 +31,6 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
     'T' send a status record now (flagged `requested`; to both ports)
-    'V' send a board sensor packet now (to both ports)
     'C' clear the error counters
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
@@ -73,16 +70,29 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-LEN_STATUS = 63
-LEN_STATUS_V4 = 62      # format version 4 (no EQ kind byte)
-LEN_STATUS_V3 = 57      # format versions 2 and 3
-LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
-T_SENS = 0x56
-LEN_SENS = 28           # sensor packet, format 3
-LEN_SENS_V2 = 24        # formats 1 and 2 (no build identifier)
-LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1),
-          T_SENS: (LEN_SENS, LEN_SENS_V2)}
-ST_VERSION = 5
+ST_VERSION = 6
+# The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
+# "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
+# cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
+RECORD = struct.Struct("<"
+                       "4B"     # 0  version, flags, rates, input
+                       "3I"     # 4  clk_hz, out_count, period
+                       "4H"     # 16 parity_err, frame_err, rx_unlocks, track_unlocks
+                       "4B"     # 24 frames_p1, frames_p2, cmd_ok, cmd_bad
+                       "5s"     # 28 channel status bits 0..39
+                       "3B"     # 33 generator: wave and routing, attenuation, sweep count
+                       "2I"     # 36 ui_inc, f_inc
+                       "4H"     # 44 k_a, k_b, sweep lo, hi
+                       "3s"     # 52 sweep step
+                       "B"      # 55 EQ size and kind
+                       "I"      # 56 EQ CRC-32
+                       "2B"     # 60 EQ commits, EQ state
+                       "2B"     # 62 sensors: flags, gate (log2)
+                       "6H"     # 64 XADC results
+                       "6I")    # 76 12 MHz count, build, uptime, since reset, losses, wd
+LEN_STATUS = RECORD.size
+assert LEN_STATUS == 100
+LEN_MAX = 200           # longer 'T' packets are taken for garbage, not for another format
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
@@ -179,7 +189,7 @@ class Status:
     src_rate: int
     period: int            # tracker input period, clocks * 2^16
     parity_err: int
-    frame_err: int
+    frame_err: int         # coding errors
     rx_unlocks: int
     track_unlocks: int
     frames_p1: int         # command frames taken from port 1 (USB), mod 256
@@ -191,8 +201,6 @@ class Status:
     out_count: int
     cmd_ok: int
     cmd_bad: int
-    status_drops: int
-    fifo_ovf: int
     version: int
     clk_hz: int
     input_sel: int         # 1 = JA-1 (optical), 2 = DIP 21 (coax), 3 = generator
@@ -207,56 +215,47 @@ class Status:
     sw_lo: int             # sweep edges, Q5.11
     sw_hi: int
     sw_count: int          # sweeps started, mod 256
-    eq_bypass: bool        # EQ bypass (format 4)
+    eq_bypass: bool        # EQ bypass
     eq_bank: int           # EQ active coefficient bank
     eq_open: bool          # an EQ upload is open
     eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
     eq_commits: int        # EQ commits accepted, mod 256
-    eq_stage_log2: int     # log2 of the EQ's biquads per channel (format 5; 4 before)
-    eq_kind: int           # EQ_KIND_A7 (0 before format 5, and from the retired MAX1000)
+    eq_stage_log2: int     # log2 of the EQ's biquads per channel
+    eq_kind: int           # EQ_KIND_A7, the only one
     eq_change: bool        # a crossfaded change is pending or running
+
+    sensors: "Sensors | None"   # None: the board has none
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse a status payload. Older records are parsed with the version 5 layout
-        (missing bytes read as 0): version 1 (42 bytes: bytes 0..41 as in version 5),
-        version 2 (byte 0 b5..4 the stream mode, bytes 14..15 audio drops), version 3
-        (57 bytes, no EQ fields) and version 4 (62 bytes, no byte 62: read as
-        stage_log2 4 and kind 0, the retired MAX1000's EQ); `version` tells the caller."""
-        f, r = p[0], p[1]
-        e = p[62] if len(p) > 62 else 4            # before version 5: kind 0, 16 biquads
-        if len(p) < LEN_STATUS:
-            p = bytes(p) + bytes(LEN_STATUS - len(p))
+        """Parse the payload of a format 6 record."""
+        (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
+         ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
+         eq_size, eq_crc_, commits, eq, sflags, gate_log2, *sens) = RECORD.unpack(p)
+        sensors = None
+        if sflags & 0x80:
+            count, build, up, since, losses, wd = sens[6:]
+            sensors = Sensors(
+                xadc_ok=bool(sflags & 1), osc_ok=bool(sflags & 2), pll_locked=bool(sflags & 4),
+                gate=1 << gate_log2, raw=tuple(sens[:6]), osc_count=count, build_id=build,
+                uptime_s=up, since_reset_s=since, pll_losses=losses, wd_resets=wd)
         return cls(
-            seq=seq,
-            rx_locked=bool(f & 1), track_locked=bool(f & 2), muted=bool(f & 4),
-            src_on=bool(f & 8), requested=bool(f & 0x10),
-            rx_rate=r & 7, src_rate=(r >> 4) & 7,
-            period=struct.unpack_from("<I", p, 2)[0],
-            parity_err=struct.unpack_from("<H", p, 6)[0],
-            frame_err=struct.unpack_from("<H", p, 8)[0],
-            rx_unlocks=struct.unpack_from("<H", p, 10)[0],
-            track_unlocks=struct.unpack_from("<H", p, 12)[0],
-            frames_p1=p[14], frames_p2=p[15],
-            cs=int.from_bytes(p[16:21], "little"),
-            ui_inc=struct.unpack_from("<I", p, 21)[0],
-            k_a=struct.unpack_from("<H", p, 25)[0],
-            k_b=struct.unpack_from("<H", p, 27)[0],
-            out_count=struct.unpack_from("<I", p, 29)[0],
-            cmd_ok=p[33], cmd_bad=p[34], status_drops=p[35], fifo_ovf=p[36], version=p[37],
-            clk_hz=struct.unpack_from("<I", p, 38)[0],
-            input_sel=p[42] & 3, act1=bool(p[42] & 0x10), act2=bool(p[42] & 0x20),
-            wave=p[43] & 7, route_a=bool(p[43] & 0x10), route_b=bool(p[43] & 0x20),
-            atten=p[44],
-            f_inc=struct.unpack_from("<I", p, 45)[0],
-            sw_step=int.from_bytes(p[49:52], "little"),
-            sw_lo=struct.unpack_from("<H", p, 52)[0],
-            sw_hi=struct.unpack_from("<H", p, 54)[0],
-            sw_count=p[56],
-            eq_bypass=bool(f & 0x20), eq_bank=(f >> 6) & 1, eq_open=bool(f & 0x80),
-            eq_crc=struct.unpack_from("<I", p, 57)[0],
-            eq_commits=p[61],
-            eq_stage_log2=e & 7, eq_kind=(e >> 3) & 1, eq_change=bool(e & 0x10),
+            seq=seq, version=version,
+            rx_locked=bool(flags & 1), track_locked=bool(flags & 2), muted=bool(flags & 4),
+            src_on=bool(flags & 8), requested=bool(flags & 0x10),
+            rx_rate=rates & 7, src_rate=(rates >> 4) & 7,
+            input_sel=inp & 3, act1=bool(inp & 0x10), act2=bool(inp & 0x20),
+            clk_hz=clk_hz, out_count=out_count, period=period,
+            parity_err=par, frame_err=frm, rx_unlocks=rxu, track_unlocks=tru,
+            frames_p1=fr1, frames_p2=fr2, cmd_ok=ok, cmd_bad=bad,
+            cs=int.from_bytes(cs, "little"),
+            wave=gen & 7, route_a=bool(gen & 0x10), route_b=bool(gen & 0x20),
+            atten=atten, sw_count=sw_count, ui_inc=ui_inc, f_inc=f_inc, k_a=k_a, k_b=k_b,
+            sw_lo=sw_lo, sw_hi=sw_hi, sw_step=int.from_bytes(step, "little"),
+            eq_stage_log2=eq_size & 7, eq_kind=(eq_size >> 3) & 1,
+            eq_crc=eq_crc_, eq_commits=commits,
+            eq_bypass=bool(eq & 1), eq_bank=(eq >> 1) & 1, eq_open=bool(eq & 4),
+            eq_change=bool(eq & 8), sensors=sensors,
         )
 
     @property
@@ -306,7 +305,6 @@ class Status:
                 f"period {per:9.3f} clk ({ppm:+7.2f} ppm vs NCO) "
                 f"cs {self.cs:010x} par {self.parity_err} frm {self.frame_err} "
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "
-                f"drop {self.status_drops} ovf {self.fifo_ovf} "
                 f"cmd {self.cmd_ok}/{self.cmd_bad} frames {self.frames_p1}/{self.frames_p2} "
                 f"out {self.out_count} eq {'A7' if self.eq_kind == EQ_KIND_A7 else '?'}/"
                 f"{1 << self.eq_stage_log2} {'BYPASS' if self.eq_bypass else 'on'} "
@@ -321,7 +319,7 @@ DIP_AIN_DIVIDER = 3.32
 
 
 # Clock plan D on the Cmod A7: the system clock is the 50 MHz oscillator X501 through a
-# PLL; the sensor packet (format 2 on) counts the board's 12 MHz against it.
+# PLL; the board sensors count the board's 12 MHz against it.
 OSC_NOMINAL_HZ = 50_000_000
 REF_NOMINAL_HZ = 12_000_000
 
@@ -339,59 +337,33 @@ def build_name(build_id: int) -> str | None:
 
 @dataclass
 class Sensors:
-    """A board sensor packet ('V'; cmoda7/rtl/cmoda7_sensors.vhd). Little-endian:
+    """The board sensors in a status record (bytes 62..99; cmoda7/rtl/cmoda7_sensors.vhd).
 
-        0      b0 XADC results valid, b1 count valid, b2 the PLL is locked
-        1      format version (3; 2 = without bytes 24..27; 1 = the Cmod A7's 12 MHz
-               build, below)
-        2..13  XADC result registers (12-bit result in bits 15..4): temperature,
-               VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16)
-        14..17 the board's 12 MHz cycles in the last gate (version 1: the oscillator X501's)
-        18..21 the gate, in system clock cycles
-        22     PLL lock losses since configuration (mod 256; version 1: the trial PLL's,
-               since reset)
-        23     watchdog resets of the PLL since configuration (mod 256; version 1: 0)
-        24..27 build identifier (build_name(); 0 before version 3)
-
-    Versions 2 and 3 run on X501 (clock plan D), so the count compares the 12 MHz with X501:
-    X501 = 12 MHz * gate / count * 50 MHz / clk_hz, with the 12 MHz as the reference.
-    Version 1 ran on the 12 MHz and counted X501: X501 = count * clk_hz / gate.
+    The count compares the board's 12 MHz with the system clock, which comes from X501
+    (clock plan D): X501 = 12 MHz * gate / count * 50 MHz / clk_hz, with the 12 MHz as the
+    reference.
 
     Conversions (AMD UG480, the 7-series XADC): temperature = code * 503.975 / 4096 -
     273.15 degC; supplies = code / 4096 * 3 V; auxiliary inputs = code / 4096 * 1 V
     (unipolar), times DIP_AIN_DIVIDER at the DIP pin. A pin voltage of 3.32 V or more
     reads as full scale (code 4095)."""
-    seq: int
-    xadc_ok: bool
+    xadc_ok: bool               # the XADC results are valid
     osc_ok: bool                # the count is valid (a gate completed)
-    version: int
-    raw: tuple                  # the six result registers, as read
-    osc_count: int              # the count field (version 2 on: 12 MHz cycles)
-    gate: int
     pll_locked: bool
-    pll_losses: int
-    payload: bytes              # the packet's payload as received
-    wd_resets: int = 0
-    build_id: int = 0
-
-    @classmethod
-    def parse(cls, seq: int, p: bytes) -> "Sensors":
-        return cls(seq=seq, xadc_ok=bool(p[0] & 1), osc_ok=bool(p[0] & 2), version=p[1],
-                   raw=struct.unpack_from("<6H", p, 2),
-                   osc_count=struct.unpack_from("<I", p, 14)[0],
-                   gate=struct.unpack_from("<I", p, 18)[0],
-                   pll_locked=bool(p[0] & 4), pll_losses=p[22], wd_resets=p[23],
-                   build_id=struct.unpack_from("<I", p, 24)[0] if len(p) >= LEN_SENS else 0,
-                   payload=bytes(p))
+    gate: int                   # system clock cycles
+    raw: tuple                  # XADC result registers (12-bit result in bits 15..4):
+                                # temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15, DIP 16
+    osc_count: int              # 12 MHz cycles in the last gate
+    build_id: int               # build_name()
+    uptime_s: int               # since configuration
+    since_reset_s: int          # since the design's last reset: the last lock loss, or
+                                # configuration if there was none
+    pll_losses: int             # PLL lock losses since configuration
+    wd_resets: int              # watchdog resets of the PLL since configuration
 
     @property
     def build(self) -> str | None:
         return build_name(self.build_id)
-
-    @property
-    def counts_ref(self) -> bool:
-        """The count is the 12 MHz's (version 2 on), not X501's (version 1)."""
-        return self.version >= 2
 
     def code(self, i: int) -> int:
         return self.raw[i] >> 4
@@ -420,18 +392,14 @@ class Sensors:
         return self.code(4 if pin == 15 else 5) >= 4095
 
     def osc_hz(self, clk_hz: float) -> float:
-        """X501's frequency: version 1 counted it against the system clock (clk_hz,
-        from the 12 MHz); version 2 counts the 12 MHz against the system clock (from
-        X501), with the 12 MHz as the reference."""
-        if not self.gate or not self.osc_count:
-            return float("nan") if self.counts_ref or not self.gate else 0.0
-        if self.counts_ref:
-            return REF_NOMINAL_HZ * self.gate / self.osc_count * OSC_NOMINAL_HZ / clk_hz
-        return self.osc_count * clk_hz / self.gate
+        """X501's frequency, with the board's 12 MHz as the reference."""
+        if not self.osc_count:
+            return float("nan")
+        return REF_NOMINAL_HZ * self.gate / self.osc_count * OSC_NOMINAL_HZ / clk_hz
 
     def ref_hz(self, clk_hz: float) -> float:
-        """Version 2: the 12 MHz measured against the nominal system clock."""
-        return self.osc_count * clk_hz / self.gate if self.gate else float("nan")
+        """The 12 MHz measured against the nominal system clock."""
+        return self.osc_count * clk_hz / self.gate
 
     def line(self, clk_hz: float) -> str:
         def pin(n):
@@ -442,32 +410,26 @@ class Sensors:
              f"DIP 16 {pin(16)}") if self.xadc_ok else "XADC not read yet"
         if not self.osc_ok:
             o = "not counted yet"
-        elif self.counts_ref:
+        else:
             o = (f"12 MHz {self.ref_hz(clk_hz) / 1e6:.6f} MHz by the X501 clock "
                  f"({self.osc_count} cycles in {self.gate} clocks) -> oscillator "
                  f"{self.osc_hz(clk_hz) / 1e6:.6f} MHz")
-        else:
-            o = (f"oscillator {self.osc_hz(clk_hz) / 1e6:.6f} MHz ({self.osc_count} cycles "
-                 f"in {self.gate} clocks)")
-        if self.counts_ref:
-            pll = (f"PLL {'locked' if self.pll_locked else 'NOT locked'}, "
-                   f"{self.pll_losses} lock losses, {self.wd_resets} watchdog resets")
-        else:
-            pll = (f"PLL on it {'locked' if self.pll_locked else 'NOT locked'}, "
-                   f"{self.pll_losses} lock losses")
-        return f"#{self.seq:3d} sensors: {x}; {o}; {pll}; build {self.build or 'unknown'}"
+        return (f"sensors: {x}; {o}; PLL {'locked' if self.pll_locked else 'NOT locked'}, "
+                f"{self.pll_losses} lock losses, {self.wd_resets} watchdog resets; build "
+                f"{self.build or 'unknown'}; uptime {self.uptime_s} s, {self.since_reset_s} s "
+                "since the last reset")
 
 
 @dataclass
 class Parser:
     """Incremental packet parser with resynchronisation. feed() returns the status
-    records; sensor packets ('V') go to `sensors` instead (oldest first)."""
+    records."""
     buf: bytearray = field(default_factory=bytearray)
-    sensors: list = field(default_factory=list)
     n_bytes: int = 0
     n_packets: int = 0
     crc_errors: int = 0
     skipped: int = 0            # bytes discarded while searching for a valid packet
+    wrong_format: int = 0       # records with a good CRC, but another length or version
     synced: bool = False        # a valid packet has been seen
 
     def feed(self, data: bytes) -> list:
@@ -489,7 +451,7 @@ class Parser:
             if len(b) - i < 5:
                 break
             kind, seq, ln = b[i + 2], b[i + 3], b[i + 4]
-            if ln not in LEN_OK.get(kind, ()):
+            if kind != T_STATUS or not 1 <= ln <= LEN_MAX:
                 i += 1
                 self.skipped += 1
                 continue
@@ -504,11 +466,10 @@ class Parser:
                 i += 1
                 self.skipped += 1
                 continue
-            if kind == T_SENS:
-                self.sensors.append(Sensors.parse(seq, body[3:]))
-                del self.sensors[:-64]
-            else:
+            if ln == LEN_STATUS and body[3] == ST_VERSION:
                 out.append(Status.parse(seq, body[3:]))
+            else:
+                self.wrong_format += 1
             self.synced = True
             self.n_packets += 1
             i = end

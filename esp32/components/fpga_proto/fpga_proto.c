@@ -1,6 +1,7 @@
 /* The FPGA's UART protocol; see fpga_proto.h. Mirrors host/selftest_proto.py. */
 #include "fpga_proto.h"
 
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -83,151 +84,133 @@ bool fpga_cmd_decode(const uint8_t in[FPGA_CMD_LEN], char *cmd, uint32_t *value)
     return true;
 }
 
-void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t *payload, size_t len)
+void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t p[FPGA_STATUS_LEN])
 {
-    uint8_t p[FPGA_STATUS_LEN] = {0};
-    memcpy(p, payload, len < sizeof p ? len : sizeof p);
-    const uint8_t f = p[0], r = p[1];
-    const uint8_t e = len > 62 ? p[62] : 4; /* before version 5: kind 0, as selftest_proto */
-
     memset(st, 0, sizeof *st);
     st->seq = seq;
-    st->rx_locked = f & 1;
-    st->track_locked = f & 2;
-    st->muted = f & 4;
-    st->src_on = f & 8;
-    st->requested = f & 0x10;
-    st->eq_bypass = f & 0x20;
-    st->eq_bank = (f >> 6) & 1;
-    st->eq_open = f & 0x80;
-    st->rx_rate = r & 7;
-    st->src_rate = (r >> 4) & 7;
-    st->period = get32(&p[2]);
-    st->parity_err = get16(&p[6]);
-    st->frame_err = get16(&p[8]);
-    st->rx_unlocks = get16(&p[10]);
-    st->track_unlocks = get16(&p[12]);
-    st->frames_p1 = p[14];
-    st->frames_p2 = p[15];
-    st->cs = get32(&p[16]) | (uint64_t)p[20] << 32;
-    st->ui_inc = get32(&p[21]);
-    st->k_a = get16(&p[25]);
-    st->k_b = get16(&p[27]);
-    st->out_count = get32(&p[29]);
-    st->cmd_ok = p[33];
-    st->cmd_bad = p[34];
-    st->status_drops = p[35];
-    st->fifo_ovf = p[36];
-    st->version = p[37];
-    st->clk_hz = get32(&p[38]);
-    st->input_sel = p[42] & 3;
-    st->act1 = p[42] & 0x10;
-    st->act2 = p[42] & 0x20;
-    st->wave = p[43] & 7;
-    st->route_a = p[43] & 0x10;
-    st->route_b = p[43] & 0x20;
-    st->atten = p[44];
-    st->f_inc = get32(&p[45]);
-    st->sw_step = get24(&p[49]);
-    st->sw_lo = get16(&p[52]);
-    st->sw_hi = get16(&p[54]);
-    st->sw_count = p[56];
-    st->eq_crc = get32(&p[57]);
-    st->eq_commits = p[61];
-    st->eq_stage_log2 = e & 7;
-    st->eq_kind = (e >> 3) & 1;
-    st->eq_change = e & 0x10;
+    st->rx_locked = p[1] & 1;
+    st->track_locked = p[1] & 2;
+    st->muted = p[1] & 4;
+    st->src_on = p[1] & 8;
+    st->requested = p[1] & 0x10;
+    st->rx_rate = p[2] & 7;
+    st->src_rate = (p[2] >> 4) & 7;
+    st->input_sel = p[3] & 3;
+    st->act1 = p[3] & 0x10;
+    st->act2 = p[3] & 0x20;
+    st->clk_hz = get32(&p[4]);
+    st->out_count = get32(&p[8]);
+    st->period = get32(&p[12]);
+    st->parity_err = get16(&p[16]);
+    st->frame_err = get16(&p[18]);
+    st->rx_unlocks = get16(&p[20]);
+    st->track_unlocks = get16(&p[22]);
+    st->frames_p1 = p[24];
+    st->frames_p2 = p[25];
+    st->cmd_ok = p[26];
+    st->cmd_bad = p[27];
+    st->cs = get32(&p[28]) | (uint64_t)p[32] << 32;
+    st->wave = p[33] & 7;
+    st->route_a = p[33] & 0x10;
+    st->route_b = p[33] & 0x20;
+    st->atten = p[34];
+    st->sw_count = p[35];
+    st->ui_inc = get32(&p[36]);
+    st->f_inc = get32(&p[40]);
+    st->k_a = get16(&p[44]);
+    st->k_b = get16(&p[46]);
+    st->sw_lo = get16(&p[48]);
+    st->sw_hi = get16(&p[50]);
+    st->sw_step = get24(&p[52]);
+    st->eq_stage_log2 = p[55] & 7;
+    st->eq_kind = (p[55] >> 3) & 1;
+    st->eq_crc = get32(&p[56]);
+    st->eq_commits = p[60];
+    st->eq_bypass = p[61] & 1;
+    st->eq_bank = (p[61] >> 1) & 1;
+    st->eq_open = p[61] & 4;
+    st->eq_change = p[61] & 8;
+
+    fpga_sensors_t *s = &st->sensors;
+    s->present = p[62] & 0x80;
+    if (!s->present) {
+        return;
+    }
+    s->xadc_ok = p[62] & 1;
+    s->count_ok = p[62] & 2;
+    s->pll_locked = p[62] & 4;
+    s->gate_log2 = p[63];
+    for (int i = 0; i < 6; i++) {
+        s->raw[i] = get16(&p[64 + 2 * i]);
+    }
+    s->count = get32(&p[76]);
+    s->build_id = get32(&p[80]);
+    s->uptime_s = get32(&p[84]);
+    s->since_reset_s = get32(&p[88]);
+    s->pll_losses = get32(&p[92]);
+    s->wd_resets = get32(&p[96]);
 }
 
-void fpga_status_packet(uint8_t out[FPGA_PACKET_MAX], const fpga_status_t *st)
+void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
 {
     uint8_t *p = &out[5];
-    memset(out, 0, FPGA_PACKET_MAX);
+    memset(out, 0, FPGA_PACKET_LEN);
     out[0] = 0xA5;
     out[1] = 0x5A;
     out[2] = FPGA_T_STATUS;
     out[3] = st->seq;
     out[4] = FPGA_STATUS_LEN;
-    p[0] = (uint8_t)(st->rx_locked | st->track_locked << 1 | st->muted << 2 | st->src_on << 3 |
-                     st->requested << 4 | st->eq_bypass << 5 | (st->eq_bank & 1) << 6 |
-                     st->eq_open << 7);
-    p[1] = (uint8_t)((st->rx_rate & 7) | (st->src_rate & 7) << 4);
-    put32(&p[2], st->period);
-    put16(&p[6], st->parity_err);
-    put16(&p[8], st->frame_err);
-    put16(&p[10], st->rx_unlocks);
-    put16(&p[12], st->track_unlocks);
-    p[14] = st->frames_p1;
-    p[15] = st->frames_p2;
-    put32(&p[16], (uint32_t)st->cs);
-    p[20] = (uint8_t)(st->cs >> 32);
-    put32(&p[21], st->ui_inc);
-    put16(&p[25], st->k_a);
-    put16(&p[27], st->k_b);
-    put32(&p[29], st->out_count);
-    p[33] = st->cmd_ok;
-    p[34] = st->cmd_bad;
-    p[35] = st->status_drops;
-    p[36] = st->fifo_ovf;
-    p[37] = st->version;
-    put32(&p[38], st->clk_hz);
-    p[42] = (uint8_t)((st->input_sel & 3) | st->act1 << 4 | st->act2 << 5);
-    p[43] = (uint8_t)((st->wave & 7) | st->route_a << 4 | st->route_b << 5);
-    p[44] = st->atten;
-    put32(&p[45], st->f_inc);
-    put24(&p[49], st->sw_step);
-    put16(&p[52], st->sw_lo);
-    put16(&p[54], st->sw_hi);
-    p[56] = st->sw_count;
-    put32(&p[57], st->eq_crc);
-    p[61] = st->eq_commits;
-    p[62] = (uint8_t)((st->eq_stage_log2 & 7) | (st->eq_kind & 1) << 3 | st->eq_change << 4);
+    p[0] = FPGA_STATUS_VERSION;
+    p[1] = (uint8_t)(st->rx_locked | st->track_locked << 1 | st->muted << 2 | st->src_on << 3 |
+                     st->requested << 4);
+    p[2] = (uint8_t)((st->rx_rate & 7) | (st->src_rate & 7) << 4);
+    p[3] = (uint8_t)((st->input_sel & 3) | st->act1 << 4 | st->act2 << 5);
+    put32(&p[4], st->clk_hz);
+    put32(&p[8], st->out_count);
+    put32(&p[12], st->period);
+    put16(&p[16], st->parity_err);
+    put16(&p[18], st->frame_err);
+    put16(&p[20], st->rx_unlocks);
+    put16(&p[22], st->track_unlocks);
+    p[24] = st->frames_p1;
+    p[25] = st->frames_p2;
+    p[26] = st->cmd_ok;
+    p[27] = st->cmd_bad;
+    put32(&p[28], (uint32_t)st->cs);
+    p[32] = (uint8_t)(st->cs >> 32);
+    p[33] = (uint8_t)((st->wave & 7) | st->route_a << 4 | st->route_b << 5);
+    p[34] = st->atten;
+    p[35] = st->sw_count;
+    put32(&p[36], st->ui_inc);
+    put32(&p[40], st->f_inc);
+    put16(&p[44], st->k_a);
+    put16(&p[46], st->k_b);
+    put16(&p[48], st->sw_lo);
+    put16(&p[50], st->sw_hi);
+    put24(&p[52], st->sw_step);
+    p[55] = (uint8_t)((st->eq_stage_log2 & 7) | (st->eq_kind & 1) << 3);
+    put32(&p[56], st->eq_crc);
+    p[60] = st->eq_commits;
+    p[61] = (uint8_t)(st->eq_bypass | (st->eq_bank & 1) << 1 | st->eq_open << 2 |
+                      st->eq_change << 3);
+
+    const fpga_sensors_t *s = &st->sensors;
+    if (s->present) {
+        p[62] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | s->pll_locked << 2 | 0x80);
+        p[63] = s->gate_log2;
+        for (int i = 0; i < 6; i++) {
+            put16(&p[64 + 2 * i], s->raw[i]);
+        }
+        put32(&p[76], s->count);
+        put32(&p[80], s->build_id);
+        put32(&p[84], s->uptime_s);
+        put32(&p[88], s->since_reset_s);
+        put32(&p[92], s->pll_losses);
+        put32(&p[96], s->wd_resets);
+    }
     const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_STATUS_LEN, 0xFFFF);
     out[5 + FPGA_STATUS_LEN] = (uint8_t)(crc >> 8);
     out[6 + FPGA_STATUS_LEN] = (uint8_t)crc;
-}
-
-void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *payload, size_t len)
-{
-    uint8_t p[FPGA_SENSORS_LEN] = {0};
-    memcpy(p, payload, len < sizeof p ? len : sizeof p);
-    memset(s, 0, sizeof *s);
-    s->seq = seq;
-    s->xadc_ok = p[0] & 1;
-    s->count_ok = p[0] & 2;
-    s->pll_locked = p[0] & 4;
-    s->version = p[1];
-    for (int i = 0; i < 6; i++) {
-        s->raw[i] = get16(&p[2 + 2 * i]);
-    }
-    s->count = get32(&p[14]);
-    s->gate = get32(&p[18]);
-    s->pll_losses = p[22];
-    s->wd_resets = p[23];
-    s->build_id = get32(&p[24]);
-}
-
-void fpga_sensors_packet(uint8_t out[FPGA_SENSORS_PACKET], const fpga_sensors_t *s)
-{
-    uint8_t *p = &out[5];
-    out[0] = 0xA5;
-    out[1] = 0x5A;
-    out[2] = FPGA_T_SENSORS;
-    out[3] = s->seq;
-    out[4] = FPGA_SENSORS_LEN;
-    p[0] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | s->pll_locked << 2);
-    p[1] = s->version;
-    for (int i = 0; i < 6; i++) {
-        put16(&p[2 + 2 * i], s->raw[i]);
-    }
-    put32(&p[14], s->count);
-    put32(&p[18], s->gate);
-    p[22] = s->pll_losses;
-    p[23] = s->wd_resets;
-    put32(&p[24], s->build_id);
-    const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_SENSORS_LEN, 0xFFFF);
-    out[5 + FPGA_SENSORS_LEN] = (uint8_t)(crc >> 8);
-    out[6 + FPGA_SENSORS_LEN] = (uint8_t)crc;
 }
 
 bool fpga_build_name(char out[FPGA_BUILD_NAME_MAX], uint32_t build_id)
@@ -270,18 +253,15 @@ bool fpga_sens_full_scale(const fpga_sensors_t *s, int pin)
 
 double fpga_sens_osc_hz(const fpga_sensors_t *s, uint32_t clk_hz)
 {
-    if (!s->gate || !s->count || !clk_hz) {
+    if (!s->count || !clk_hz) {
         return 0;
     }
-    if (s->version >= 2) {
-        return FPGA_REF_NOMINAL_HZ * s->gate / s->count * FPGA_OSC_NOMINAL_HZ / clk_hz;
-    }
-    return (double)s->count * clk_hz / s->gate;
+    return ldexp(FPGA_REF_NOMINAL_HZ, s->gate_log2) / s->count * FPGA_OSC_NOMINAL_HZ / clk_hz;
 }
 
 double fpga_sens_ref_hz(const fpga_sensors_t *s, uint32_t clk_hz)
 {
-    return s->version >= 2 && s->gate ? (double)s->count * clk_hz / s->gate : 0;
+    return ldexp((double)s->count * clk_hz, -s->gate_log2);
 }
 
 void fpga_parser_init(fpga_parser_t *p)
@@ -289,15 +269,7 @@ void fpga_parser_init(fpga_parser_t *p)
     memset(p, 0, sizeof *p);
 }
 
-/* Payload lengths accepted (status: format 5 and older, so a host can report the
- * version mismatch; sensors: format 3 and older), as selftest_proto.LEN_OK. */
-static bool len_ok(uint8_t type, uint8_t len)
-{
-    return (type == FPGA_T_STATUS && (len == 63 || len == 62 || len == 57 || len == 42)) ||
-           (type == FPGA_T_SENSORS && (len == FPGA_SENSORS_LEN || len == FPGA_SENSORS_LEN_V2));
-}
-
-static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void *ctx)
+static void scan(fpga_parser_t *p, fpga_status_cb cb, void *ctx)
 {
     uint8_t *b = p->buf;
     const size_t n = p->n;
@@ -319,7 +291,7 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void 
             break;
         }
         const uint8_t type = b[i + 2], seq = b[i + 3], len = b[i + 4];
-        if (!len_ok(type, len)) {
+        if (type != FPGA_T_STATUS || len < 1 || len > FPGA_STATUS_LEN_MAX) {
             i++;
             p->skipped++;
             continue;
@@ -339,18 +311,14 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void 
         }
         p->synced = true;
         p->packets++;
-        if (type == FPGA_T_SENSORS) {
-            fpga_sensors_t s;
-            fpga_sensors_decode(&s, seq, &b[i + 5], len);
-            if (scb) {
-                scb(&s, &b[i], end - i, ctx);
+        if (len == FPGA_STATUS_LEN && b[i + 5] == FPGA_STATUS_VERSION) {
+            fpga_status_t st;
+            fpga_status_decode(&st, seq, &b[i + 5]);
+            if (cb) {
+                cb(&st, &b[i], ctx);
             }
         } else {
-            fpga_status_t st;
-            fpga_status_decode(&st, seq, &b[i + 5], len);
-            if (cb) {
-                cb(&st, &b[i], end - i, ctx);
-            }
+            p->wrong_format++;
         }
         i = end;
     }
@@ -359,7 +327,7 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void 
 }
 
 void fpga_parser_feed(fpga_parser_t *p, const uint8_t *data, size_t len, fpga_status_cb cb,
-                      fpga_sensors_cb scb, void *ctx)
+                      void *ctx)
 {
     while (len) {
         const size_t room = sizeof p->buf - p->n;
@@ -369,6 +337,6 @@ void fpga_parser_feed(fpga_parser_t *p, const uint8_t *data, size_t len, fpga_st
         p->bytes += (uint32_t)k;
         data += k;
         len -= k;
-        scan(p, cb, scb, ctx);
+        scan(p, cb, ctx);
     }
 }

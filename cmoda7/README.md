@@ -15,7 +15,7 @@ Board: Digilent Cmod A7-35T, AMD Artix-7 **xc7a35tcpg236-1**, Vivado 2026.2 (fre
 see CLAUDE.md). One bitstream: the board core
 [`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (input selector,
 internal source and test generator, `eq_rx_asrc` with the IIR EQ, two UART command
-ports, status records, the board sensor packet) inside this directory's top level.
+ports, status records with the board sensors) inside this directory's top level.
 Commands, record formats, the test generator and the self-test host are documented in
 [docs/uart-link.md](../docs/uart-link.md). The IIR EQ: [`rtl/eq/`](../rtl/eq/),
 [docs/eq-iir-design.md](../docs/eq-iir-design.md) (32 biquads per channel, 48-bit
@@ -31,9 +31,9 @@ checks).
 
 | File | What |
 |---|---|
-| [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: `cmoda7_clock`, `eq_board_core` (with `G_SENSORS`, `G_OUT_DIV` 1888, `G_LANES` 4), one OSERDESE2 per S/PDIF output, the UART output registers (in the IOB), LED mapping (LD2 = the PLL's LOCKED), the 12 MHz's BUFG |
+| [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: `cmoda7_clock`, `eq_board_core` (with `G_OUT_DIV` 1888, `G_LANES` 4), one OSERDESE2 per S/PDIF output, the UART output registers (in the IOB), LED mapping (LD2 = the PLL's LOCKED), the 12 MHz's BUFG |
 | [`rtl/cmoda7_clock.vhd`](rtl/cmoda7_clock.vhd) | Clock plan D: the PLL on X501 (90.625 and 362.5 MHz), the reset from its lock, lock losses since configuration, and a watchdog on CFGMCLK (STARTUPE2) that resets the PLL while it stays unlocked |
-| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the `V` command: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters, the build identifier from USR_ACCESS (sensor format 3) |
+| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the status record: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters, the build identifier from USR_ACCESS, and the uptime ([`uptime.vhd`](../rtl/common/uptime.vhd): seconds since configuration and since the last reset) |
 | [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 50 MHz, 12 MHz and CFGMCLK clocks, the clock crossings (12 MHz count, watchdog count, LOCKED), false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
 | [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (both done on the board) |
@@ -114,8 +114,8 @@ be tested here), so without X501 nothing runs: no UART, no status; LD2 (LOCKED, 
 register) is then dark. A watchdog on CFGMCLK, the FPGA's configuration oscillator
 (65 MHz ± 50 %, through STARTUPE2), resets the PLL whenever it has stayed unlocked for
 2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts or comes
-back. The sensor packet (`V`) reports the lock losses and watchdog resets since
-configuration, and X501's frequency from a count of the 12 MHz (with the 12 MHz as the
+back. The status record reports the lock losses and watchdog resets since
+configuration, the uptime and the time since the last reset, and X501's frequency from a count of the 12 MHz (with the 12 MHz as the
 reference; `host/selftest.py --sensors`).
 
 Until 2026-12-12 (clock step 1): an MMCM made 98.3077 MHz from the 12 MHz (12 × 53.25 /
@@ -295,3 +295,10 @@ clean build of commit 7f94441 (same slacks) was written to the flash, after the 
 firmware from the same commit: `--sensors`, `esp32/host/check_api.py` and the XIAO's page
 all show the build `7f94441`, and the full `host/selftest.py` with audio passes at every
 rate.
+
+2026-12-24, **status format 6** (one 100-byte record with the board sensors, the uptime and
+32-bit lock counters; no FIFO, no `V`), a build with uncommitted changes on commit 68b7ba3:
+setup +2.344 ns, hold +0.009 ns, 4,851 LUTs, 9 block RAM tiles, 16 DSPs. Written to the flash
+after the XIAO's firmware from the same sources and booted from it: `--sensors`, the full
+`host/selftest.py` with audio at every rate (no record lost) and `esp32/host/check_api.py`
+pass.

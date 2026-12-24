@@ -151,7 +151,7 @@ def dip_header():
         "Wired 2026-12-11 (ringed): X501 beside the left pins, its output in pin 18's "
         "breadboard row (clk50m), its VDD in pin 15's row, which carries 3.3 V from JA-12 "
         "(the DIP header has no 3.3 V); its GND rail fed from pin 25. Pin 15's divider (2.32 kΩ / 1 kΩ, about 1 mA) lets the XADC read that "
-        "rail: 'V' command, selftest.py --sensors.",
+        "rail: selftest.py --sensors, the XIAO's page.",
         "Coax output (2026-12-23; ringed blue): on pin 43, the sixth pin from the top on "
         "the right, straight into R301 on the same breadboard; its GND is the "
         "breadboard's GND rail (pin 25). It was on pin 22 before. The coax input (dashed) "

@@ -32,8 +32,8 @@ status record that arrives during a capture is checked for mute and lock. With
 known state (dual sine 'W' 0, 0 dB 'L' 0, both channels 'K' 3). Per rate: wait for
 receiver + tracker lock (and --settle seconds for the tracker's narrow gears), clear the
 FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
-  * the link: no CRC errors, no dropped status records, no FIFO overflow; the recording
-    complete (no arecord overruns, the expected number of samples);
+  * the link: no CRC errors, no gap in the status records' sequence numbers; the
+    recording complete (no arecord overruns, the expected number of samples);
   * the receiver: locked at the source's rate, channel status = the source's fs code, no
     parity / coding errors, no unlock of the receiver or the tracker, never muted;
   * the tracker: input period within --period-tol ppm of the NCO's exact period;
@@ -188,7 +188,7 @@ class Capture:
     seconds: float
     st: pr.Status                # requested right after the capture
     crc: int                     # CRC errors during the capture
-    stats: list = field(default_factory=list)   # status records during the capture
+    stats: list = field(default_factory=list)   # every record from the capture's start to st
 
     def muted_records(self) -> int:
         """Status records during the capture that show a mute or an unlock."""
@@ -208,8 +208,10 @@ def capture(link: Link, rec: juli.JuliRec | None, seconds: float, clear: bool = 
     f0 = rec.frames() if rec else 0
     link.pump(seconds)
     f1 = rec.frames() if rec else 0
-    link.status_sink = None
+    # keep collecting until the requested record: one that arrives before it is not lost
     st = link.request() or link.status
+    link.status_sink = None
+    stats = stats[:next((i for i, s in enumerate(stats) if s is st), None)]
     if rec:
         a, b = rec.get(f0, f1)
     else:
@@ -221,9 +223,11 @@ def link_ok(check, cap: Capture, rec: juli.JuliRec | None) -> None:
     st = cap.st
     n_rec = len(cap.a)
     rec_ok = rec is None or (n_rec >= 0.95 * cap.seconds * FS_OUT and not rec.problems())
-    check(cap.crc == 0 and st.status_drops == 0 and st.fifo_ovf == 0 and rec_ok,
-          f"link: {len(cap.stats)} status records, CRC errors {cap.crc}, FPGA drops "
-          f"{st.status_drops}, FIFO overflows {st.fifo_ovf}"
+    # the records' own counter: a gap means records lost on the way (USB, the driver)
+    seqs = [s.seq for s in cap.stats + [st]]
+    lost = sum((b - a - 1) % 256 for a, b in zip(seqs, seqs[1:]))
+    check(cap.crc == 0 and lost == 0 and rec_ok,
+          f"link: {len(cap.stats)} status records, CRC errors {cap.crc}, records lost {lost}"
           + ("" if rec is None else
              f"; Juli@ {n_rec} samples in {cap.seconds:g} s"
              + (f", arecord: {'; '.join(rec.problems())}" if rec.problems() else "")))
@@ -840,7 +844,7 @@ def select_only(link: Link, args) -> int:
     return 0 if ok else 1
 
 
-# Board sensors ('V', the Cmod A7): limits from AMD DS181 Table 2 (recommended operating
+# Board sensors (in every status record): limits from AMD DS181 Table 2 (recommended operating
 # conditions, speed grade -1) and the board's 3.3 V rail (VCCO of the HR banks, 3.465 V
 # at most; the regulator's tolerance is not known, so +/-5 %).
 SENS_LIMITS = {"VCCINT": (0.95, 1.05), "VCCAUX": (1.71, 1.89), "VCCBRAM": (0.95, 1.05),
@@ -849,27 +853,19 @@ OSC_NOMINAL_HZ = 50e6
 
 
 def sensors_check(link: Link, args) -> int:
-    """'V': read the board's sensors and check them (XADC supplies and temperature, the
+    """Check the board's sensors in the status record (XADC supplies and temperature, the
     3.3 V rail on DIP pin 15, the 50 MHz oscillator on DIP pin 18)."""
-    clk_hz = link.status.clk_hz
-    sn = None
-    end = time.monotonic() + 4.0
-    while time.monotonic() < end:          # the oscillator needs two gates after reset
-        n0 = len(link.parser.sensors)
-        link.send("V")
-        t1 = time.monotonic() + 0.5
-        while time.monotonic() < t1 and len(link.parser.sensors) == n0:
-            link.pump(0.02)
-        if len(link.parser.sensors) == n0:
-            print("FAIL: no sensor packet ('V'): the bitstream is older than 2026-12-11 "
-                  f"(load {BITSTREAM})")
-            return 1
-        sn = link.parser.sensors[-1]
-        if sn.xadc_ok and sn.osc_ok:
-            break
-        link.pump(0.5)
+    # the oscillator needs two gates (1.5 s) after a reset
+    st = link.wait_status(lambda s: s.sensors is None or (s.sensors.xadc_ok
+                                                          and s.sensors.osc_ok), 4.0)
+    clk_hz, sn = link.status.clk_hz, (st or link.status).sensors
+    if sn is None:
+        print("FAIL: the status records carry no board sensors")
+        return 1
     print("  " + sn.line(clk_hz))
     print(f"       FPGA build: {sn.build or 'unknown (no identifier in the bitstream)'}")
+    print(f"       FPGA uptime: {sn.uptime_s} s since configuration, {sn.since_reset_s} s "
+          "since the last reset (lock loss)")
     ok = True
 
     def chk(name, good, text):
@@ -897,35 +893,24 @@ def sensors_check(link: Link, args) -> int:
         print(f"       DIP 16: {sn.dip_v(16):.3f} V (information only)")
     if not sn.osc_ok:
         chk("oscillator (DIP 18)", False, "not measured (no gate completed)")
-    elif sn.counts_ref and sn.osc_count == 0:
-        chk("oscillator (DIP 18)", False, "the board's 12 MHz (the reference) is not counted")
     elif sn.osc_count == 0:
-        chk("oscillator (DIP 18)", False, "no clock on DIP pin 18")
+        chk("oscillator (DIP 18)", False, "the board's 12 MHz (the reference) is not counted")
     else:
         f = sn.osc_hz(clk_hz)
         ppm = (f / OSC_NOMINAL_HZ - 1) * 1e6
-        how = ("the board's 12 MHz counted by the system clock, which X501 drives"
-               if sn.counts_ref else "measured against the system clock from the board's 12 MHz")
         chk("oscillator (DIP 18)", abs(ppm) <= args.osc_tol,
-            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, {how} (limit +/-{args.osc_tol:g} "
-            "ppm: both crystals' errors add)")
-    if sn.counts_ref:
-        # The core runs only while the PLL is locked: a packet at all means it is.
-        chk("PLL on the oscillator", sn.pll_locked,
-            f"{'locked' if sn.pll_locked else 'not locked'} (the design's clock: 50 MHz x 29 "
-            f"= 1450 MHz VCO, / 16 = 90.625 MHz), {sn.pll_losses} lock losses and "
-            f"{sn.wd_resets} watchdog resets since configuration")
-        if sn.pll_losses or sn.wd_resets:
-            print("       note: the PLL lost its lock since configuration (each loss resets "
-                  "the design): the oscillator stopped, glitched or started late")
-    else:
-        chk("PLL on the oscillator", sn.pll_locked,
-            f"{'locked' if sn.pll_locked else 'not locked'} (clock plan D's settings, 50 MHz x "
-            f"29 = 1450 MHz VCO; not the design's clock in this build), {sn.pll_losses} lock "
-            "losses since reset")
-        if sn.pll_losses:
-            print("       note: the PLL lost its lock since the last reset: the oscillator "
-                  "stopped or glitched")
+            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, the board's 12 MHz counted by the "
+            f"system clock, which X501 drives (limit +/-{args.osc_tol:g} ppm: both crystals' "
+            "errors add)")
+    # The core runs only while the PLL is locked: a record at all means it is.
+    chk("PLL on the oscillator", sn.pll_locked,
+        f"{'locked' if sn.pll_locked else 'not locked'} (the design's clock: 50 MHz x 29 "
+        f"= 1450 MHz VCO, / 16 = 90.625 MHz), {sn.pll_losses} lock losses and "
+        f"{sn.wd_resets} watchdog resets since configuration")
+    if sn.pll_losses or sn.wd_resets:
+        print("       note: the PLL lost its lock since configuration (each loss resets the "
+              f"design), last {sn.since_reset_s} s ago: the oscillator stopped, glitched or "
+              "started late")
     print(f"== summary: sensors {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
 
@@ -976,7 +961,7 @@ def main() -> int:
     ap.add_argument("--monitor", type=float, default=None,
                     help="only print status for N seconds (after --select, if given)")
     ap.add_argument("--sensors", action="store_true",
-                    help="only read and check the board sensors ('V': supplies, "
+                    help="only read and check the board sensors (supplies, "
                          "temperature, the 3.3 V rail on DIP pin 15, the oscillator on DIP "
                          "pin 18 and the lock of the PLL it drives)")
     ap.add_argument("--osc-tol", type=float, default=100.0,
@@ -989,14 +974,14 @@ def main() -> int:
     print(f"port {port} at {args.baud} baud")
     link = Link(port, args.baud, verbose=not args.quiet)
     if link.wait_status(lambda s: True, 2.0) is None:
+        if link.parser.wrong_format:
+            print(f"FAIL: {link.parser.wrong_format} status records of another format than "
+                  f"{pr.ST_VERSION}: the FPGA and this host don't match (load {BITSTREAM})")
+            return 2
         print(f"FAIL: no status record within 2 s ({link.parser.n_bytes} bytes received, "
               f"{link.parser.skipped} skipped, {link.parser.crc_errors} CRC errors)")
         return 2
     print("  " + link.status.line())
-    if link.status.version != pr.ST_VERSION:
-        print(f"FAIL: status format version {link.status.version}, expected {pr.ST_VERSION} "
-              f"(an old bitstream? load {BITSTREAM})")
-        return 2
     if args.select is not None:
         return select_only(link, args)
     if any(v is not None for v in (args.wave, args.level, args.route)):

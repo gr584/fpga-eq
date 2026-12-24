@@ -2,13 +2,12 @@
  * embedded in the firmware (esp32/web/), so the page and the firmware always match and
  * an OTA update carries both. mDNS announces <hostname>.local.
  *
- *   GET  /api/status           firmware, the XIAO's uptime and temperature, Wi-Fi, link,
- *                              the FPGA's latest record and sensor packet (asks the
- *                              Cmod A7 for a fresh one with 'V' if it is older than 0.5 s)
+ *   GET  /api/status           firmware, the XIAO's uptime, temperature and rails, Wi-Fi, link,
+ *                              the FPGA's latest record (every 85 ms) with its sensors
  *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
  *   PUT  /api/bypass           {"bypass": true|false}
- *   GET  /api/debug/record     the latest record and sensor packet as received (hex) and
- *                              decoded, and the last command frames sent (EQ_DEBUG_API)
+ *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
+ *                              the last command frames sent (EQ_DEBUG_API)
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
  *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
@@ -49,9 +48,6 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
 #endif
 
 #define CMD_TIMEOUT_MS 300   /* a 'T' answer takes about 1 ms; periodic records 85 ms */
-#define SENS_MAX_AGE_MS 500  /* GET /api/status asks for sensors older than this (the
-                                page polls every second) */
-#define SENS_TIMEOUT_MS 50   /* a 'V' answer takes about 1 ms */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
 #define OTA_CHUNK      4096
@@ -135,7 +131,6 @@ static cJSON *fpga_json(const fpga_status_t *st)
     char crc[9];
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "seq", st->seq);
-    cJSON_AddNumberToObject(o, "format", st->version);
     cJSON_AddNumberToObject(o, "clock_hz", st->clk_hz);
     cJSON_AddNumberToObject(o, "input", st->input_sel);
     cJSON *act = cJSON_AddArrayToObject(o, "activity");
@@ -157,8 +152,6 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddNumberToObject(err, "coding", st->frame_err);
     cJSON_AddNumberToObject(err, "rx_unlocks", st->rx_unlocks);
     cJSON_AddNumberToObject(err, "tracker_unlocks", st->track_unlocks);
-    cJSON_AddNumberToObject(err, "records_dropped", st->status_drops);
-    cJSON_AddNumberToObject(err, "fifo_overflows", st->fifo_ovf);
 
     cJSON *cmd = cJSON_AddObjectToObject(o, "commands");
     cJSON_AddNumberToObject(cmd, "accepted", st->cmd_ok);
@@ -191,20 +184,23 @@ static void add_number_or_null(cJSON *o, const char *name, bool valid, double v)
     }
 }
 
-/* The sensor packet in units; clk_hz: the system clock from the latest status record
- * (0 if none), needed for the oscillator's frequency. */
-static cJSON *sensors_json(const fpga_sensors_t *s, uint32_t clk_hz)
+/* A record's board sensors in units; null if the board has none. */
+static cJSON *sensors_json(const fpga_status_t *st)
 {
+    const fpga_sensors_t *s = &st->sensors;
+    if (!s->present) {
+        return cJSON_CreateNull();
+    }
     cJSON *o = cJSON_CreateObject();
     const bool x = s->xadc_ok;
-    cJSON_AddNumberToObject(o, "seq", s->seq);
-    cJSON_AddNumberToObject(o, "format", s->version);
     char build[FPGA_BUILD_NAME_MAX];
     if (fpga_build_name(build, s->build_id)) {
         cJSON_AddStringToObject(o, "build", build);
     } else {
         cJSON_AddNullToObject(o, "build");
     }
+    cJSON_AddNumberToObject(o, "uptime_s", s->uptime_s);
+    cJSON_AddNumberToObject(o, "since_reset_s", s->since_reset_s);
     cJSON_AddBoolToObject(o, "xadc_valid", x);
     add_number_or_null(o, "temperature_c", x, fpga_sens_temp_c(s));
     add_number_or_null(o, "vccint_v", x, fpga_sens_supply_v(s, FPGA_SENS_VCCINT));
@@ -215,8 +211,8 @@ static cJSON *sensors_json(const fpga_sensors_t *s, uint32_t clk_hz)
     add_number_or_null(o, "dip16_v", x, fpga_sens_dip_v(s, 16));
     cJSON_AddBoolToObject(o, "dip16_full_scale", x && fpga_sens_full_scale(s, 16));
 
-    const double osc = s->count_ok ? fpga_sens_osc_hz(s, clk_hz) : 0;
-    const double ref = s->count_ok ? fpga_sens_ref_hz(s, clk_hz) : 0;
+    const double osc = s->count_ok ? fpga_sens_osc_hz(s, st->clk_hz) : 0;
+    const double ref = s->count_ok ? fpga_sens_ref_hz(s, st->clk_hz) : 0;
     cJSON_AddBoolToObject(o, "count_valid", s->count_ok);
     add_number_or_null(o, "oscillator_hz", osc > 0, osc);
     add_number_or_null(o, "oscillator_ppm", osc > 0, (osc / FPGA_OSC_NOMINAL_HZ - 1) * 1e6);
@@ -248,10 +244,16 @@ static cJSON *status_json(void)
     cJSON_AddBoolToObject(a, "on_trial", ota_on_trial());
     cJSON_AddItemToObject(o, "app", a);
 
-    float temp = 0;
+    float temp = 0, v5 = 0, v3 = 0;
     cJSON *x = cJSON_AddObjectToObject(o, "xiao");
     cJSON_AddNumberToObject(x, "uptime_s", (double)(esp_timer_get_time() / 1000000));
-    add_number_or_null(x, "temperature_c", board_temperature(&temp), temp);
+    /* read first: C does not order the evaluation of a call's arguments */
+    const bool temp_ok = board_temperature(&temp);
+    const bool v5_ok = board_rail(BOARD_RAIL_5V, &v5);
+    const bool v3_ok = board_rail(BOARD_RAIL_3V3, &v3);
+    add_number_or_null(x, "temperature_c", temp_ok, temp);
+    add_number_or_null(x, "rail_5v_v", v5_ok, v5);
+    add_number_or_null(x, "rail_3v3_v", v3_ok, v3);
 
     char ip[16];
     int rssi;
@@ -270,23 +272,14 @@ static cJSON *status_json(void)
     cJSON_AddNumberToObject(l, "records", ls.records);
     cJSON_AddNumberToObject(l, "crc_errors", ls.crc_errors);
     cJSON_AddNumberToObject(l, "bytes_skipped", ls.skipped);
-    cJSON_AddNumberToObject(l, "wrong_format", ls.wrong_version);
-    cJSON_AddNumberToObject(l, "sensor_packets", ls.sensor_packets);
+    cJSON_AddNumberToObject(l, "wrong_format", ls.wrong_format);
     if (have) {
         cJSON_AddNumberToObject(l, "age_ms", age_ms);
         cJSON_AddItemToObject(o, "fpga", fpga_json(&st));
+        cJSON_AddItemToObject(o, "fpga_sensors", sensors_json(&st));
     } else {
         cJSON_AddNullToObject(l, "age_ms");
         cJSON_AddNullToObject(o, "fpga");
-    }
-
-    fpga_sensors_t sens;
-    uint32_t sens_age_ms;
-    if (fpga_link_sensors(&sens, &sens_age_ms)) {
-        cJSON *so = sensors_json(&sens, have ? st.clk_hz : 0);
-        cJSON_AddNumberToObject(so, "age_ms", sens_age_ms);
-        cJSON_AddItemToObject(o, "fpga_sensors", so);
-    } else {
         cJSON_AddNullToObject(o, "fpga_sensors");
     }
     return o;
@@ -294,7 +287,6 @@ static cJSON *status_json(void)
 
 static esp_err_t get_status(httpd_req_t *req)
 {
-    fpga_link_refresh_sensors(SENS_MAX_AGE_MS, SENS_TIMEOUT_MS);
     return send_json(req, "200 OK", status_json());
 }
 
@@ -370,29 +362,18 @@ static esp_err_t put_bypass(httpd_req_t *req)
 #if CONFIG_EQ_DEBUG_API
 static esp_err_t get_debug_record(httpd_req_t *req)
 {
-    uint8_t pkt[FPGA_PACKET_MAX];
+    uint8_t pkt[FPGA_PACKET_LEN];
     fpga_status_t st;
-    const size_t len = fpga_link_last_packet(pkt, &st);
     cJSON *o = cJSON_CreateObject();
-    if (len) {
-        char text[2 * FPGA_PACKET_MAX + 1];
-        hex(text, pkt, len);
+    if (fpga_link_last_packet(pkt, &st)) {
+        char text[2 * FPGA_PACKET_LEN + 1];
+        hex(text, pkt, sizeof pkt);
         cJSON_AddStringToObject(o, "packet", text);
         cJSON_AddItemToObject(o, "decoded", fpga_json(&st));
+        cJSON_AddItemToObject(o, "sensors", sensors_json(&st));
     } else {
         cJSON_AddNullToObject(o, "packet");
         cJSON_AddNullToObject(o, "decoded");
-    }
-    uint8_t spkt[FPGA_SENSORS_PACKET];
-    fpga_sensors_t sens;
-    const size_t slen = fpga_link_last_sensor_packet(spkt, &sens);
-    if (slen) {
-        char text[2 * FPGA_SENSORS_PACKET + 1];
-        hex(text, spkt, slen);
-        cJSON *so = cJSON_AddObjectToObject(o, "sensors");
-        cJSON_AddStringToObject(so, "packet", text);
-        cJSON_AddItemToObject(so, "decoded", sensors_json(&sens, len ? st.clk_hz : 0));
-    } else {
         cJSON_AddNullToObject(o, "sensors");
     }
     uint8_t frames[8][FPGA_CMD_LEN];

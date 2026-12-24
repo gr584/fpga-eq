@@ -31,18 +31,16 @@ package selftest_pkg is
   function crc16_upd(c : std_logic_vector(15 downto 0); d : std_logic_vector(7 downto 0))
     return std_logic_vector;
 
-  -- Packets to the hosts: A5 5A type seq len payload(len) crc_hi crc_lo. Only status
-  -- records since format version 3 (the audio packets 'S' / 'A' / 'B' are gone).
+  -- Packets to the hosts: A5 5A type seq len payload(len) crc_hi crc_lo. The only type is
+  -- the status record; its layout is at eq_board_core's st_arr process. Byte 0 is the
+  -- format version in every format from 6 on.
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 63;                         -- record = 5 + 63 + 2 = 70 bytes
-  constant ST_VERSION : natural := 5;
-  -- Board sensors (eq_board_core G_SENSORS, on in cmoda7_top): the answer to 'V', its
-  -- own packet type and sequence counter; the payload comes from the board top as is
-  -- (cmoda7/rtl/cmoda7_sensors.vhd; layout in host/selftest_proto.py, Sensors)
-  constant PK_SENS   : std_logic_vector(7 downto 0) := x"56";  -- 'V'
-  constant LEN_SENS  : natural := 28;                          -- packet = 5 + 28 + 2 = 35 bytes
+  constant LEN_STATUS : natural := 100;                        -- packet = 5 + 100 + 2 = 107 bytes
+  constant ST_VERSION : natural := 6;
+  -- The record's last bytes: the board sensors, from the board top (cmoda7_sensors.vhd)
+  constant LEN_SENS  : natural := 38;
 
   -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";
@@ -53,7 +51,6 @@ package selftest_pkg is
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line
   constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 JA-1, 2 DIP 21, 3 generator
-  constant CMD_SENS  : std_logic_vector(7 downto 0) := x"56";  -- 'V' send a sensor packet (G_SENSORS only)
   -- EQ (rtl/eq/eq_ctl.vhd): an upload is A, then one D per word of the whole bank in
   -- address order (2^(G_EQ_STAGE_LOG2 + 5) words: 1024 with 32 biquads per channel),
   -- then X with the CRC-32 of the words

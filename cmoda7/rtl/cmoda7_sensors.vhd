@@ -1,7 +1,7 @@
--- Cmod A7 board sensors for eq_board_core's 'V' packet (G_SENSORS): the FPGA's XADC
+-- Cmod A7 board sensors for eq_board_core's status record (bytes 62..99): the FPGA's XADC
 -- (die temperature, VCCINT, VCCAUX, VCCBRAM, and the two DIP analog inputs), a
--- frequency count of the board's 12 MHz, the PLL's lock counters (cmoda7_clock) and the
--- build identifier.
+-- frequency count of the board's 12 MHz, the PLL's lock counters (cmoda7_clock), the
+-- build identifier and the uptime.
 --
 -- XADC: continuous sequencer over the calibration, temperature, VCCINT, VCCAUX,
 -- VCCBRAM, VAUX4 (DIP pin 15) and VAUX12 (DIP pin 16), each the average of 16 samples;
@@ -30,19 +30,24 @@
 -- first 7 hex digits, bits 31..28 = x"C" a clean build, x"D" built with uncommitted
 -- changes; any other value of bits 31..28 (0 when the property was not set) = unknown.
 --
--- sens (byte i = sens(8i+7 downto 8i), little-endian fields):
+-- Uptime (rtl/common/uptime.vhd): seconds since configuration, which a lock loss does not
+-- clear, and seconds since the design's last reset. rst comes only from the PLL's lock,
+-- so the second is the time since the last lock loss (or since configuration).
+--
+-- sens (byte i = sens(8i+7 downto 8i), little-endian fields; status record byte 62 + i):
 --   0      b0 XADC results read (at least one sequence), b1 a 12 MHz gate done,
---          b2 the PLL is locked (synchronised; always 1 while the core runs)
---   1      sensor format version (3; 2 had no bytes 24..27; 1 was the 12 MHz build:
---          X501 counted in 14..17, the trial PLL's lock losses since reset in 22)
+--          b2 the PLL is locked (synchronised; always 1 while the core runs),
+--          b7 always 1: the board has these sensors
+--   1      the gate: 2^n clk cycles
 --   2..3   temperature   4..5 VCCINT   6..7 VCCAUX   8..9 VCCBRAM
 --   10..11 VAUX4 (DIP pin 15)   12..13 VAUX12 (DIP pin 16)
 --          (XADC result registers: the 12-bit result in bits 15..4)
 --   14..17 12 MHz cycles in the last gate
---   18..21 the gate, in clk cycles
---   22     PLL lock losses since configuration (mod 256)
---   23     watchdog resets of the PLL since configuration (mod 256)
---   24..27 build identifier (USR_ACCESS, above)
+--   18..21 build identifier (USR_ACCESS, above)
+--   22..25 seconds since configuration
+--   26..29 seconds since the last reset (lock loss)
+--   30..33 PLL lock losses since configuration
+--   34..37 watchdog resets of the PLL since configuration
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -54,14 +59,15 @@ use work.selftest_pkg.all;
 
 entity cmoda7_sensors is
   generic (
+    G_CLK_HZ    : positive;              -- clk, Hz: the uptime's second
     G_GATE_LOG2 : natural := 26          -- 12 MHz gate: 2^n clk cycles
   );
   port (
     clk, rst : in  std_logic;
     clk_ref  : in  std_logic;            -- the board's 12 MHz, after its BUFG
     pll_lock : in  std_logic;            -- cmoda7_clock: LOCKED (asynchronous)
-    n_loss   : in  unsigned(7 downto 0); -- cmoda7_clock: lock losses (clk domain)
-    n_wd     : in  unsigned(7 downto 0); -- cmoda7_clock: watchdog resets (clk domain)
+    n_loss   : in  unsigned(31 downto 0); -- cmoda7_clock: lock losses (clk domain)
+    n_wd     : in  unsigned(31 downto 0); -- cmoda7_clock: watchdog resets (clk domain)
     vauxp4, vauxn4   : in std_logic;     -- DIP pin 15 (G3 / G2)
     vauxp12, vauxn12 : in std_logic;     -- DIP pin 16 (H2 / J2)
     sens     : out std_logic_vector(8 * LEN_SENS - 1 downto 0)
@@ -109,6 +115,7 @@ architecture rtl of cmoda7_sensors is
 
   signal ua_data  : std_logic_vector(31 downto 0);
   signal build_id : std_logic_vector(31 downto 0) := (others => '0');
+  signal up_s, run_s : unsigned(31 downto 0);
 begin
 
   vauxp <= (4 => vauxp4, 12 => vauxp12, others => '0');
@@ -188,6 +195,10 @@ begin
     end if;
   end process;
 
+  u_uptime : entity work.uptime
+    generic map (G_CLK_HZ => G_CLK_HZ)
+    port map (clk => clk, rst => rst, up_s => up_s, run_s => run_s);
+
   -- 12 MHz: binary counter and its Gray code, in its own domain.
   p_cref : process (clk_ref)
   begin
@@ -230,19 +241,18 @@ begin
   end process;
 
   p_out : process (all)
-    constant GATE_U : unsigned(31 downto 0) := shift_left(to_unsigned(1, 32), G_GATE_LOG2);
   begin
-    sens <= (others => '0');
-    sens(2 downto 0)  <= lk_s(1) & ref_ok & x_ok;
-    sens(15 downto 8) <= x"03";
+    sens(7 downto 0)  <= "10000" & lk_s(1) & ref_ok & x_ok;
+    sens(15 downto 8) <= std_logic_vector(to_unsigned(G_GATE_LOG2, 8));
     for i in 0 to 5 loop
       sens(16 * i + 31 downto 16 * i + 16) <= res(i);
     end loop;
     sens(143 downto 112) <= std_logic_vector(ref_cnt);
-    sens(175 downto 144) <= std_logic_vector(GATE_U);
-    sens(183 downto 176) <= std_logic_vector(n_loss);
-    sens(191 downto 184) <= std_logic_vector(n_wd);
-    sens(223 downto 192) <= build_id;
+    sens(175 downto 144) <= build_id;
+    sens(207 downto 176) <= std_logic_vector(up_s);
+    sens(239 downto 208) <= std_logic_vector(run_s);
+    sens(271 downto 240) <= std_logic_vector(n_loss);
+    sens(303 downto 272) <= std_logic_vector(n_wd);
   end process;
 
 end architecture;

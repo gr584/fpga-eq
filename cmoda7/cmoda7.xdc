@@ -53,7 +53,7 @@ create_clock -name clk50m -period 20.000 [get_ports clk50m]
 create_clock -name cfgmclk -period 10.000 [get_pins u_clk/u_startup/CFGMCLK]
 set_max_delay -datapath_only -from [get_cells u_clk/wd_gray_reg[*]] -to [get_cells u_clk/wd_s1_reg[*]] 10.000
 ## The PLL's LOCKED is asynchronous to every clock: the first flip-flop of each of its
-## three synchronisers (core reset, watchdog, sensor packet).
+## three synchronisers (core reset, watchdog, board sensors).
 set_false_path -to [get_cells {u_clk/lock_sync_reg[0] u_clk/wl_s_reg[0] u_sens/lk_s_reg[0]}]
 
 ## XADC auxiliary inputs on DIP pins 15 (VAUX4) and 16 (VAUX12), through the board's

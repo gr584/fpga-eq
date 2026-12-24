@@ -8,7 +8,8 @@ parser (host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, o
 per output sample, written by the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    no record drops or FIFO overflows, at least two records, format version 5;
+    consecutive sequence numbers, at least two records, format version 6, and the board
+    sensor bytes of every record = the core's `sens` port (the testbench's pattern);
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
     received channel-status fs code = the source's, no parity/coding errors, tracker
     period within 100 ppm of the NCO's exact period, command and per-port frame
@@ -18,10 +19,8 @@ per output sample, written by the testbench from inside the core), and checks:
   * `inputs`: status records per input window, activity bits, unlocks, each input's tone;
   * `generator`: commanded sine (frequency, level), routing, silence, sweep-start flags
     and the sweep counter, white noise level, final generator settings;
-  * `sensors` (G_SENSORS, the board sensors of the Cmod A7): two 'V' packets, each the
-    `sens` port's bytes (the testbench's pattern) with a good CRC and its own sequence
-    number (0, 1); the second 'V' right after a 'T' comes after that record; the commands
-    counted; without G_SENSORS ('commands') 'V' is rejected;
+  * `records`: two 'T's that arrive while a periodic record is being sent are answered by
+    one flagged record right after it, taken after both; a 'T' on an idle line at once;
   * `ports`: commands from both ports (simultaneous, interleaved, a bad checksum on
     port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
     after the command, and no other record flagged).
@@ -50,6 +49,7 @@ FS_OUT = 48000.0
 CLK_HZ = 98_304_000
 SETTLE = 32            # outputs skipped at the start of a run
 RESID_MAX = 2.0 ** 23 * 10 ** (-80 / 20)
+STATUS_OUTS = 2 ** 7  # outputs per periodic status record (tb_selftest's G_STATUS_LOG2)
 DELAY_US = 2500       # 'generator': window start after a command
 WHITE_DBFS = -10.79   # white noise RMS at 0 dB attenuation
 RATE_FS = {1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
@@ -110,11 +110,25 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
     print(f"{len(data)} bytes, {len(st)} status records, crc errors {p.crc_errors}, "
           f"bytes skipped {p.skipped}, left over {len(p.buf)}")
     ok = (p.crc_errors == 0 and p.skipped == 0 and len(p.buf) < pr.LEN_STATUS + 7 and len(st) >= 2
-          and all(s.version == pr.ST_VERSION and s.clk_hz == clk_hz for s in st))
+          and p.wrong_format == 0 and all(s.clk_hz == clk_hz for s in st)
+          and [s.seq for s in st] == [i % 256 for i in range(len(st))])
+    sens = bytes((37 * i + 139) % 256 for i in range(38))      # tb_selftest's SENS_TB
+    want = pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(pr.LEN_STATUS - 39) + sens).sensors
+    if want is None or any(s.sensors != want for s in st):
+        print("  FAILED: the records' sensor bytes are not the sens port's")
+        ok = False
     for s in st:
         print("  " + s.line())
     out = Out(Path(output_path) / "audio.txt")
     print(out.summary())
+    # a record is due every STATUS_OUTS outputs, and at most one record in progress delays
+    # it; checked for those that had time to arrive before the run ended
+    rec_outs = int((pr.LEN_STATUS + 7) * 10e-6 * FS_OUT) + 3
+    due = range(STATUS_OUTS, len(out.a) - 2 * rec_outs, STATUS_OUTS)
+    late = [n for n in due if not any(n <= s.out_count <= n + rec_outs for s in st)]
+    if late or not due:
+        print(f"  FAILED: no status record for the ones due at outputs {late}")
+        ok = False
     return pr, st, out, ok
 
 
@@ -145,10 +159,6 @@ def _report(checks: dict) -> bool:
     return ok
 
 
-def _no_drops(s) -> bool:
-    return s.status_drops == 0 and s.fifo_ovf == 0
-
-
 def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int,
            clk_hz: int = CLK_HZ):
     """'default' and 'commands': the final status and the dual sine."""
@@ -165,7 +175,6 @@ def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int,
             "source rate": s.src_rate == code, "rx rate": s.rx_rate == code,
             "cs fs code": s.cs_fs_code == pr.CS_FS[fs],
             "no parity/coding errors": s.parity_err == 0 and s.frame_err == 0,
-            "no drops/overflow": _no_drops(s),
             "period within 100 ppm": abs(per_ppm) <= 100,
             f"commands {n_cmd_ok} ok / {n_cmd_bad} bad": s.cmd_ok == n_cmd_ok and s.cmd_bad == n_cmd_bad,
             f"frames {n_frames} on port 1, 0 on port 2": s.frames_p1 == n_frames and s.frames_p2 == 0,
@@ -241,7 +250,7 @@ def _check_inputs(root: Path, g: dict):
             "activity on inputs 1 and 2": s.act1 and s.act2,
             "rx unlocks >= 2": s.rx_unlocks >= 2,
             "commands 2 ok / 0 bad": s.cmd_ok == 2 and s.cmd_bad == 0,
-            "no parity errors, no drops": s.parity_err == 0 and _no_drops(s),
+            "no parity errors": s.parity_err == 0,
         })
         gen = [x for x in st if x.input_sel == 3 and x.rx_locked][-1:]
         for n, cyc_a, cyc_b in (
@@ -324,38 +333,28 @@ def _check_generator(root: Path, g: dict):
     return post
 
 
-def _check_sensors(root: Path, g: dict):
-    """'sensors': the 'V' packets carry the testbench's pattern, in order, after the
-    status record the 'T' asked for."""
+def _check_records(root: Path, g: dict):
+    """'records': 'T' during a record and on an idle line."""
     def post(output_path: str) -> bool:
-        pr = _proto(root)
-        data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
-        pr_, st, out, ok = _load(root, output_path)
-        p = pr.Parser()
-        events = []                      # ('T', status) / ('V', sensors) in arrival order
-        for i in range(len(data)):
-            n0 = len(p.sensors)
-            for s in p.feed(data[i:i + 1]):
-                events.append(("T", s))
-            if len(p.sensors) > n0:
-                events.append(("V", p.sensors[-1]))
-        sens = [e[1] for e in events if e[0] == "V"]
-        want = bytes((37 * i + 11) % 256 for i in range(pr.LEN_SENS))
-        raw = [s.payload for s in sens]
-        idx_v2 = next((i for i, e in enumerate(events) if e[0] == "V" and e[1].seq == 1), None)
-        before = events[idx_v2 - 1][1] if idx_v2 else None
+        pr, st, out, ok = _load(root, output_path)
+        ms = lambda x: x.out_count / FS_OUT * 1e3   # noqa: E731
+        req = [x for x in st if x.requested]
         s = st[-1]
-        for e in events:
-            if e[0] == "V":
-                print(f"  sensor packet #{e[1].seq}: {raw[sens.index(e[1])].hex()}")
+        t1, t2 = g["G_RQ_T1_US"] / 1e3, g["G_RQ_T2_US"] / 1e3
+        # the periodic record in progress at t1: taken at 128 outputs (2.667 ms), then
+        # LEN_STATUS + 7 bytes of 10 bits at 1 Mbaud
+        t_end = 128 / FS_OUT * 1e3 + (pr.LEN_STATUS + 7) * 0.01
+        print("requested records at " + ", ".join(f"{ms(x):.3f} ms" for x in req)
+              + f"; the first record ends at about {t_end:.3f} ms")
         ok &= _report({
-            "two sensor packets": len(sens) == 2,
-            "payload = the sens port's bytes": all(r == want for r in raw),
-            "sequence numbers 0, 1": [x.seq for x in sens] == [0, 1],
-            "the second after the record answering 'T'": before is not None
-            and getattr(before, "requested", False),
-            "commands 4 ok (I, V, T, V) / 0 bad": s.cmd_ok == 4 and s.cmd_bad == 0,
-            "no drops/overflow": _no_drops(s),
+            "'T's sent during the first record": t1 + 0.14 < t_end,
+            "two records flagged as requested": len(req) == 2,
+            "the first: right after the record in progress, after both 'T's": len(req) == 2
+            and t_end - 0.05 <= ms(req[0]) <= t_end + 0.05 and req[0].cmd_ok == 3
+            and st.index(req[0]) == 1,
+            "the second: within 0.03 ms of its 'T'": len(req) == 2
+            and t2 + 0.04 <= ms(req[1]) <= t2 + 0.10 and req[1].cmd_ok == 4,
+            "commands 4 ok / 0 bad": s.cmd_ok == 4 and s.cmd_bad == 0,
         })
         return bool(ok)
     return post
@@ -379,7 +378,6 @@ def _check_ports(root: Path, g: dict):
             and s.atten == 6 and s.route_a and not s.route_b and s.f_inc == g["G_F_INC"],
             "final: input 3, locked, unmuted, not non-audio": s.input_sel == 3
             and s.rx_locked and s.track_locked and not s.muted and not (s.cs >> 1) & 1,
-            "no drops/overflow": _no_drops(s),
             "two records flagged as requested": len(req) == 2,
             # the frame ends 0.07 ms after its start; out_count is whole outputs (0.02 ms)
             "each within 0.2 ms of its 'T' frame's end": len(req) == 2
@@ -494,7 +492,6 @@ def _check_eq(root: Path, g: dict):
                 s.cmd_ok == n_ok % 256 and s.cmd_bad == n_bad,
             f"frames {nw + 9} ({(nw + 9) % 256} mod 256) on port 1":
                 s.frames_p1 == (nw + 9) % 256 and s.frames_p2 == 0,
-            "no drops/overflow": _no_drops(s),
             "final: input 3, locked, unmuted": s.input_sel == 3 and s.rx_locked
             and s.track_locked and not s.muted,
         })
@@ -559,12 +556,11 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
-    g_sn = dict(G_FS_CODE=2, G_PPM=150, G_SENSORS=True, G_SN_T1_US=3000, G_SN_T2_US=6000,
-                G_RUN_US=9000)
-    tb.test("sensors").add_config(
-        name="44100Hz_two_packets", generics=g_sn, post_check=_check_sensors(root, g_sn))
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7000, G_RUN_US=9500)
+    tb.test("records").add_config(
+        name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
-               G_P_T4_US=9100, G_P_T5_US=11500, G_RUN_US=14000, G_F_INC=194783098)
+               G_P_T4_US=9100, G_P_T5_US=12300, G_RUN_US=15700, G_F_INC=194783098)
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))

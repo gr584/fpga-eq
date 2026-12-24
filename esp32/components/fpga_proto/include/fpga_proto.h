@@ -4,8 +4,8 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload: status records (type 'T', len 63, format version 5) and, in answer
- * to a 'V' command, board sensor packets (type 'V', len 28; 24 before format 3).
+ * over type..payload. The only type is the status record (type 'T', len 100, format 6;
+ * payload byte 0 is the format version).
  */
 #pragma once
 
@@ -16,19 +16,33 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     63      /* format version 5 */
-#define FPGA_STATUS_VERSION 5
-#define FPGA_PACKET_MAX     (5 + FPGA_STATUS_LEN + 2)
-#define FPGA_T_SENSORS      0x56
-#define FPGA_SENSORS_LEN    28      /* format version 3 */
-#define FPGA_SENSORS_LEN_V2 24      /* format versions 1 and 2 (no build identifier) */
-#define FPGA_SENSORS_VERSION 3
-#define FPGA_SENSORS_PACKET (5 + FPGA_SENSORS_LEN + 2)
+#define FPGA_STATUS_LEN     100
+#define FPGA_STATUS_VERSION 6
+#define FPGA_STATUS_LEN_MAX 200     /* longer 'T' packets are garbage, not another format */
+#define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
-/* Status byte 62 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
+/* Status byte 55 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
 enum { FPGA_EQ_KIND_A7 = 1 };
 /* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
 enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
+
+/* The board sensors in a status record (cmoda7/rtl/cmoda7_sensors.vhd); the fields of
+ * selftest_proto.Sensors. */
+typedef struct {
+    bool present;               /* false: the board has none, the rest is 0 */
+    bool xadc_ok;               /* XADC results have been read */
+    bool count_ok;              /* a counting gate has completed */
+    bool pll_locked;
+    uint8_t gate_log2;          /* the gate: 2^n system clock cycles */
+    uint16_t raw[6];            /* XADC result registers (12-bit code in bits 15..4):
+                                   temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15, DIP 16 */
+    uint32_t count;             /* cycles of the board's 12 MHz in the gate */
+    uint32_t build_id;          /* build identifier, see fpga_build_name() */
+    uint32_t uptime_s;          /* since configuration */
+    uint32_t since_reset_s;     /* since the design's last reset (a lock loss) */
+    uint32_t pll_losses;        /* PLL lock losses since configuration */
+    uint32_t wd_resets;         /* watchdog resets of the PLL since configuration */
+} fpga_sensors_t;
 
 /* One status record; the fields of selftest_proto.Status. */
 typedef struct {
@@ -43,7 +57,7 @@ typedef struct {
     uint32_t ui_inc;
     uint16_t k_a, k_b;
     uint32_t out_count;
-    uint8_t cmd_ok, cmd_bad, status_drops, fifo_ovf, version;
+    uint8_t cmd_ok, cmd_bad;
     uint32_t clk_hz;
     uint8_t input_sel;          /* FPGA_INPUT_* */
     bool act1, act2;            /* activity on input 1 (optical, JA-1) / 2 (coax, DIP 21) */
@@ -61,26 +75,8 @@ typedef struct {
     uint8_t eq_stage_log2;      /* log2 of the biquads per channel */
     uint8_t eq_kind;            /* FPGA_EQ_KIND_* */
     bool eq_change;             /* a crossfaded change is pending or running */
+    fpga_sensors_t sensors;
 } fpga_status_t;
-
-/* One board sensor packet (cmoda7/rtl/cmoda7_sensors.vhd); the fields of
- * selftest_proto.Sensors. Formats 2 (clock plan D) and 3 (with the build identifier) run
- * on the oscillator X501 and count the board's 12 MHz; format 1 ran on the 12 MHz and
- * counted X501. */
-typedef struct {
-    uint8_t seq;                /* the sensor packets' own counter */
-    bool xadc_ok;               /* XADC results have been read */
-    bool count_ok;              /* a counting gate has completed */
-    bool pll_locked;
-    uint8_t version;
-    uint16_t raw[6];            /* XADC result registers (12-bit code in bits 15..4):
-                                   temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15, DIP 16 */
-    uint32_t count;             /* cycles counted in the gate (format 2 on: the 12 MHz's) */
-    uint32_t gate;              /* the gate, in system clock cycles */
-    uint8_t pll_losses;         /* PLL lock losses since configuration, mod 256 */
-    uint8_t wd_resets;          /* watchdog resets of the PLL since configuration, mod 256 */
-    uint32_t build_id;          /* build identifier, see fpga_build_name(); 0 before format 3 */
-} fpga_sensors_t;
 
 enum { FPGA_SENS_TEMP, FPGA_SENS_VCCINT, FPGA_SENS_VCCAUX, FPGA_SENS_VCCBRAM,
        FPGA_SENS_DIP15, FPGA_SENS_DIP16 };
@@ -98,10 +94,10 @@ double fpga_sens_supply_v(const fpga_sensors_t *s, int which);
  * 3.32 V reads as full scale (fpga_sens_full_scale). */
 double fpga_sens_dip_v(const fpga_sensors_t *s, int pin);
 bool fpga_sens_full_scale(const fpga_sensors_t *s, int pin);
-/* X501's frequency, given the status record's nominal system clock clk_hz; 0 if not
- * measured. Format 2 on takes the 12 MHz as the reference. */
+/* X501's frequency, given the status record's nominal system clock clk_hz, with the
+ * 12 MHz as the reference; 0 if not measured. */
 double fpga_sens_osc_hz(const fpga_sensors_t *s, uint32_t clk_hz);
-/* Format 2 on: the 12 MHz measured against the nominal system clock; 0 if not measured. */
+/* The 12 MHz measured against the nominal system clock; 0 if not measured. */
 double fpga_sens_ref_hz(const fpga_sensors_t *s, uint32_t clk_hz);
 
 /* The git commit in a build identifier (cmoda7/build.sh writes it into the bitstream):
@@ -133,37 +129,25 @@ void fpga_cmd_frame(uint8_t out[FPGA_CMD_LEN], char cmd, uint32_t value);
 /* Check a command frame (sync and checksum) and decode it; false if it is bad. */
 bool fpga_cmd_decode(const uint8_t in[FPGA_CMD_LEN], char *cmd, uint32_t *value);
 
-/* Decode a status payload. Shorter, older payloads (62, 57, 42 bytes) decode as in
- * selftest_proto: missing bytes read as 0; without byte 62 the EQ kind is 0 (not one this
- * firmware knows, so no upload) with log2 biquads 4, as selftest_proto.Status.decode
- * gives. The caller checks st->version. */
-void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t *payload, size_t len);
+/* Decode a status payload of format FPGA_STATUS_VERSION, FPGA_STATUS_LEN bytes. */
+void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t payload[FPGA_STATUS_LEN]);
 
-/* Encode a status record (format 5) as a whole packet: FPGA_PACKET_MAX bytes. */
-void fpga_status_packet(uint8_t out[FPGA_PACKET_MAX], const fpga_status_t *st);
-
-/* Decode a sensor payload; the older length (FPGA_SENSORS_LEN_V2) reads as build_id 0. */
-void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *payload, size_t len);
-
-/* Encode a sensor packet (format 3) as a whole packet: FPGA_SENSORS_PACKET bytes. */
-void fpga_sensors_packet(uint8_t out[FPGA_SENSORS_PACKET], const fpga_sensors_t *s);
+/* Encode a status record as a whole packet. */
+void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st);
 
 /* Incremental packet parser with resynchronisation (selftest_proto.Parser). */
 typedef struct {
-    uint8_t buf[2 * FPGA_PACKET_MAX];
+    uint8_t buf[2 * (5 + FPGA_STATUS_LEN_MAX + 2)];
     size_t n;
     uint32_t bytes, packets, crc_errors, skipped;
+    uint32_t wrong_format;      /* records with a good CRC, but another length or version */
     bool synced;                /* a valid packet has been seen */
 } fpga_parser_t;
 
 /* Called for each valid status record; `packet` is the whole packet (sync to CRC). */
-typedef void (*fpga_status_cb)(const fpga_status_t *st, const uint8_t *packet, size_t len,
+typedef void (*fpga_status_cb)(const fpga_status_t *st, const uint8_t packet[FPGA_PACKET_LEN],
                                void *ctx);
-/* Called for each valid sensor packet. */
-typedef void (*fpga_sensors_cb)(const fpga_sensors_t *s, const uint8_t *packet, size_t len,
-                                void *ctx);
 
 void fpga_parser_init(fpga_parser_t *p);
-/* Either callback may be NULL. */
 void fpga_parser_feed(fpga_parser_t *p, const uint8_t *data, size_t len, fpga_status_cb cb,
-                      fpga_sensors_cb scb, void *ctx);
+                      void *ctx);

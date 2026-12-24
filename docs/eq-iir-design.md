@@ -15,7 +15,7 @@ Filter design is the RBJ "Audio EQ Cookbook" in double precision: peak, low and 
 shelf, low and high pass, notch, all-pass (`design(kind, f, q, gain_db)` in
 [model/biquad.py](../model/biquad.py)), the set of the control API
 ([control-design.md section 6](control-design.md#6-http-api)). The model quantizes a
-design to coefficient words, which the hardware uses as they are. Status byte 62 names
+design to coefficient words, which the hardware uses as they are. Status byte 55 names
 this EQ to a host (kind 1, [4](#4-commands)).
 
 ## Contents
@@ -179,7 +179,7 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
   frames.
 - **Why a whole bank:** the shadow bank never has to be a copy of the active one, so no
   copy engine is needed, and the CRC of the last accepted upload identifies the whole
-  active bank. It is in status bytes 57..60 and tells a host (the XIAO after a restart)
+  active bank. It is in status bytes 56..59 and tells a host (the XIAO after a restart)
   whether the FPGA holds the settings it expects.
 - **CRC-32** as zlib's (reflected polynomial 0xEDB88320, init and final xor
   0xFFFFFFFF), over the words as little-endian bytes, computed one bit per clock (32
@@ -194,10 +194,10 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
 - **"A change runs"** (`st_change`) is the engine's `sw_busy` or a request on its way to
   it. A host sends a command, then `T`, and waits for a record without the flag before
   the next change; the XIAO does that anyway after every commit.
-- **Status** (format 5, [uart-link.md](uart-link.md#record-format)): byte 0 has bypass,
+- **Status** (format 6, [uart-link.md](uart-link.md#record-format)): byte 61 has bypass,
   the active bank and "upload open" (the active side: during a change still the old
-  one); byte 62: b2..0 = log2 of the biquads per channel (5), b3 = the EQ's kind,
-  always 1 (this EQ), b4 = a change is pending or running. Bytes 57..61: the CRC of the
+  one), and b3 = a change is pending or running; byte 55: b2..0 = log2 of the biquads
+  per channel (5), b3 = the EQ's kind, always 1 (this EQ). Bytes 56..60: the CRC of the
   last accepted upload and the commit counter. Rejected commands count with the others
   (the record's command counters).
 

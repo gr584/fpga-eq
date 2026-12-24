@@ -18,7 +18,7 @@
 -- well under 1 ms (it did in the trial build on the board, 2026-12-12), so the watchdog
 -- does nothing while X501 runs.
 --
--- Counters (8 bits, mod 256, in the clk domain; neither is cleared by rst, only by
+-- Counters (32 bits, in the clk domain; neither is cleared by rst, only by
 -- configuration, so a lock loss does not erase its own count):
 --   n_loss: relocks after the first lock = lock losses survived
 --   n_wd:   watchdog resets of the PLL (Gray-coded across from CFGMCLK)
@@ -36,8 +36,8 @@ entity cmoda7_clock is
     clk_ser : out std_logic;              -- 362.5 MHz
     rst     : out std_logic;              -- synchronous to clk
     locked  : out std_logic;              -- the PLL's LOCKED, unregistered
-    n_loss  : out unsigned(7 downto 0);   -- clk domain
-    n_wd    : out unsigned(7 downto 0)    -- clk domain
+    n_loss  : out unsigned(31 downto 0);  -- clk domain
+    n_wd    : out unsigned(31 downto 0)   -- clk domain
   );
 end entity;
 
@@ -54,17 +54,17 @@ architecture rtl of cmoda7_clock is
   attribute max_fanout of rst_i : signal is 128;
   signal lk_prev   : std_logic := '0';
   signal lk_ever   : std_logic := '0';
-  signal loss_cnt  : unsigned(7 downto 0) := (others => '0');
-  signal wd_s1, wd_s2 : std_logic_vector(7 downto 0) := (others => '0');
-  signal wd_bin    : unsigned(7 downto 0) := (others => '0');
+  signal loss_cnt  : unsigned(31 downto 0) := (others => '0');
+  signal wd_s1, wd_s2 : std_logic_vector(31 downto 0) := (others => '0');
+  signal wd_bin    : unsigned(31 downto 0) := (others => '0');
 
   -- CFGMCLK domain
   signal cfgmclk_u, cfgmclk : std_logic;
   signal wl_s      : std_logic_vector(1 downto 0) := (others => '0');
   signal wl_wait   : unsigned(19 downto 0) := (others => '0');
   signal wl_pulse  : unsigned(4 downto 0) := (others => '0');
-  signal wd_cnt    : unsigned(7 downto 0) := (others => '0');
-  signal wd_gray   : std_logic_vector(7 downto 0) := (others => '0');
+  signal wd_cnt    : unsigned(31 downto 0) := (others => '0');
+  signal wd_gray   : std_logic_vector(31 downto 0) := (others => '0');
 
   attribute ASYNC_REG : string;
   attribute ASYNC_REG of lock_sync, wd_s1, wd_s2, wl_s : signal is "TRUE";
@@ -107,7 +107,7 @@ begin
   -- Lock losses, counted at the relock (while unlocked the clock may not run), and the
   -- watchdog's count from CFGMCLK. No reset: both start from configuration.
   p_cnt : process (clk_i)
-    variable b : std_logic_vector(7 downto 0);
+    variable b : std_logic_vector(31 downto 0);
   begin
     if rising_edge(clk_i) then
       lk_prev <= lock_sync(1);
@@ -119,8 +119,8 @@ begin
       end if;
       wd_s1 <= wd_gray;
       wd_s2 <= wd_s1;
-      b(7) := wd_s2(7);
-      for i in 6 downto 0 loop
+      b(31) := wd_s2(31);
+      for i in 30 downto 0 loop
         b(i) := b(i + 1) xor wd_s2(i);
       end loop;
       wd_bin <= unsigned(b);
@@ -146,7 +146,7 @@ begin
   pll_rst <= '1' when wl_pulse /= 0 else '0';
 
   p_wd : process (cfgmclk)
-    variable n : unsigned(7 downto 0);
+    variable n : unsigned(31 downto 0);
   begin
     if rising_edge(cfgmclk) then
       wl_s <= wl_s(0) & pll_lock;

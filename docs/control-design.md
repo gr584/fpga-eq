@@ -87,9 +87,9 @@ Pins (Seeed's pin map; where they sit on the board:
 
 | Pad | GPIO | Seeed's label | Use here |
 |---|---|---|---|
-| D0 | GPIO0 | ADC | free (later: W5500 reset, if wired Ethernet) |
-| D1 | GPIO1 | ADC | free (later: W5500 interrupt) |
-| D2 | GPIO2 | ADC | free (later: W5500 chip select) |
+| D0 | GPIO0 | ADC | tied to GND on the breadboard (user, 2026-12-24), not used: never drive it (later: W5500 interrupt, if wired Ethernet) |
+| D1 | GPIO1 | ADC | the 5 V rail (VU) through a 1:1 divider (since 2026-12-24: [control-board.md](control-board.md#measuring-the-rails)) |
+| D2 | GPIO2 | ADC | the 3.3 V rail through a 1:1 divider (since 2026-12-24) |
 | D3 | GPIO21 | – | free |
 | D4 | GPIO22 | SDA | free (the UART to the FPGA until 2026-12-14) |
 | D5 | GPIO23 | SCL | free (the same) |
@@ -115,13 +115,15 @@ should show up as a COM port with no driver, for flashing and the console; the S
 page does not say); Wi-Fi transmit peaks of a few hundred mA.
 
 **Wired LAN:** the ESP32-C6 has no Ethernet MAC. If Wi-Fi is not good enough in the
-final place, add a WIZnet W5500 module on SPI (D8 and two of D3–D5, since D9/D10 now
-carry the FPGA's UART; plus D0–D2), which ESP-IDF supports. Not planned for now.
+final place, add a WIZnet W5500 module on SPI, which ESP-IDF supports: clock on D8, data and
+chip select on D3–D5, interrupt on D0. D9/D10 carry the FPGA's UART and D1/D2 the rail
+dividers, so no pad is left for its reset, which is optional in ESP-IDF
+(`reset_gpio_num = -1`). Not planned for now.
 
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 70 bytes every 85 ms (about 820 B/s), a full biquad bank for both channels
+  record is 107 bytes every 85 ms (about 1.3 kB/s), a full biquad bank for both channels
   4 KB as data (1026 frames: 72 ms), a 4096-tap stereo FIR about 24 KB as data, about
   42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
@@ -131,12 +133,12 @@ carry the FPGA's UART; plus D0–D2), which ESP-IDF supports. Not planned for no
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 5; since format 3 the audio stream is gone from the UART),
+  status records only (format 6),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 85 ms anyway (so the XIAO sees
   changes made over USB or with the button), and one right away for a `T` command,
-  flagged as requested (byte 0 b4). After a command the XIAO sends `T` and waits for the
+  flagged as requested (byte 1 b4). After a command the XIAO sends `T` and waits for the
   next flagged record: about 1 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
@@ -162,7 +164,7 @@ its example of a rejected letter, so `Q` stays unused.
   port until the decoder is free (no frame being decoded, no command waiting for the
   generator), port 1 first. A port's next frame is at least 20 µs away, so nothing is
   lost when both send at once. Checksum errors count in the rejected counter; good
-  frames count per port (status bytes 14, 15), so the PC can see the XIAO's traffic.
+  frames count per port (status bytes 24, 25), so the PC can see the XIAO's traffic.
 - To save logic, all UART parts share one 16 × baud tick, and **one transmitter feeds
   both TX pins** (each through its own output register): both hosts get every status
   record.
@@ -175,7 +177,7 @@ its example of a rejected letter, so `Q` stays unused.
 **Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
 **shadow** (commands write it), in the Cmod A7's EQ
 ([eq-iir-design.md](eq-iir-design.md#4-commands): 32 biquads, 48-bit coefficients,
-crossfaded changes). Status byte 62 gives the EQ's kind and size: kind 1 is this EQ and
+crossfaded changes). Status byte 55 gives the EQ's kind and size: kind 1 is this EQ and
 the only one the XIAO's protocol code (`fpga_eq_bank_words()`, twin of
 `selftest_proto.eq_bank_words()`) gives a bank size; for any other kind it gives 0
 words, and no upload may go to such a board (0 was the retired MAX1000's smaller EQ and
@@ -203,13 +205,13 @@ no longer occurs). The frame formats are in
   crossfades too. The XIAO picks the warm-up from the new filters' slowest pole
   (`model.eq_iir.warm_code()`) and a fade of about 20 ms: a preset switch then deviates
   by −104 dBFS from the ideal transition, against −19 dBFS for a switch with clear and
-  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 62 b4):
+  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 61 b3):
   the XIAO waits for it to end.
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format version 5): bypass, active bank, "upload open", the active
-  bank's CRC, a commit counter, the EQ's kind and size and "change running" (byte 62),
+- **Status record** (format 6): bypass, active bank, "upload open", the active
+  bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 55..61),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
   reloads).
@@ -252,9 +254,9 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
 - **Mock FPGA:** a build option that answers the link in software, so the firmware and
   the web page can be developed and tested with the XIAO alone, nothing wired. Built
   2026-12-07 (`esp32/main/fpga_mock.c`): it speaks the byte protocol (command frames in,
-  format-5 records out), so the firmware's parser and link code are the real ones and
+  status records out), so the firmware's parser and link code are the real ones and
   only the transport changes for the UART. It acts as the Cmod A7 (its EQ, 1024-word
-  uploads, crossfaded changes, the `V` sensor packet). Since 2026-12-14 the default
+  uploads, crossfaded changes, the board sensors). Since 2026-12-14 the default
   build uses the real UART (D9 TX, D10 RX); the mock stays a menuconfig option.
 - **Console and logs** on USB-C (USB Serial/JTAG), also used for flashing, but only
   while the XIAO is off the Cmod's VU: on VU (since 2026-12-14) its USB-C stays
@@ -402,7 +404,7 @@ page, read 2026-12-07). The web page imports that file:
   stages (b0 = 1, the rest 0, as REW writes unused filters, **unverified**) are dropped;
   each stage is stable (|a2| < 1 and |a1| < 1 + a2); every coefficient is in the EQ's
   range (±8, enough for single bands up to about +18 dB); the stages fit next to the
-  channel's other bands (32 per channel, from status byte 62). A file that fails one is
+  channel's other bands (32 per channel, from status byte 55). A file that fails one is
   refused whole, with the reason.
 - **What it does not carry:** REW's preamp or overall gain; the page's preamp stays as
   it is, and its clipping warning covers the imported boosts too.

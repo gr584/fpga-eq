@@ -43,10 +43,11 @@
 -- per clock (a UI is 59 of them); an OSERDESE2 (4:1 SDR) per output pin sends them.
 -- Reset: held until the PLL reports lock (synchronised) plus 256 clocks.
 --
--- Board sensors ('V' command, cmoda7_sensors): the XADC's temperature and supplies, DIP
+-- Board sensors (in every status record, cmoda7_sensors): the XADC's temperature and supplies, DIP
 -- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the board's 12 MHz
 -- counted against the core clock (so against X501), the PLL's lock losses and watchdog
--- resets, and the git commit the bitstream was built from (set by cmoda7/build.sh).
+-- resets, the git commit the bitstream was built from (set by cmoda7/build.sh), and the
+-- seconds since configuration and since the last lock loss.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -93,7 +94,7 @@ architecture rtl of cmoda7_top is
   constant OUT_DV  : natural := 1888;        -- 4 x 1888 = 128 UI of 59 serializer bits
 
   signal clk, clk_ser, rst, pll_locked : std_logic;
-  signal n_loss, n_wd : unsigned(7 downto 0);
+  signal n_loss, n_wd : unsigned(31 downto 0);
   signal clk12 : std_logic;
   signal sens  : std_logic_vector(8 * LEN_SENS - 1 downto 0);
 
@@ -121,7 +122,7 @@ begin
   u_core : entity work.eq_board_core
     generic map (
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => G_BAUD,
-      G_INPUT => G_INPUT, G_SENSORS => true, G_OUT_DIV => OUT_DV, G_LANES => 4)
+      G_INPUT => G_INPUT, G_OUT_DIV => OUT_DV, G_LANES => 4)
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd,
       btn_n => not btn,
@@ -131,6 +132,7 @@ begin
   u_bufg12 : BUFG port map (I => clk12m, O => clk12);
 
   u_sens : entity work.cmoda7_sensors
+    generic map (G_CLK_HZ => CLK_HZ)
     port map (
       clk => clk, rst => rst, clk_ref => clk12, pll_lock => pll_locked,
       n_loss => n_loss, n_wd => n_wd,

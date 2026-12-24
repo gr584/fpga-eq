@@ -47,21 +47,19 @@
 -- (docs/eq-iir-design.md), inside eq_rx_asrc.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 63 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 100 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
--- the st_arr process) and after each 'T' command (then flagged). A record is written
--- into a byte FIFO in 70 clocks, so its fields are one snapshot; it is skipped whole
--- (status drop counter +1) if the FIFO lacks room. (Format versions 1 and 2 also
--- carried the 48 kHz output as audio packets; since version 3 the audio is checked on a
--- recording of the S/PDIF output.)
+-- the st_arr process) and after each 'T' command (then flagged). The whole payload is
+-- copied in one clock into a shift register that feeds the transmitter, so all its
+-- fields are from the same instant. A trigger or 'T' that comes while a record is being
+-- sent (1.07 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
+-- no record is ever dropped, and several such requests share the one record. (The audio
+-- is checked on a recording of the S/PDIF output.)
 --
--- Board sensors (G_SENSORS, on in cmoda7_top): 'V' asks for one sensor packet, "A5 5A
--- 56 seq 28 payload crc_hi crc_lo" with its own sequence counter, sent after any pending
--- status record. The payload is the `sens` port's LEN_SENS bytes (byte i = sens(8i+7
--- downto 8i)), taken in one clock as the packet starts; the board top fills them
--- (supply voltages, temperature, oscillator count, PLL lock and the build identifier:
--- cmoda7/rtl/cmoda7_sensors.vhd). Without G_SENSORS 'V' goes to the generator like any
--- unknown letter and is rejected.
+-- Board sensors: the last LEN_SENS bytes of the record are the `sens` port (byte i =
+-- sens(8i+7 downto 8i)), which the board top fills (supply voltages, temperature,
+-- oscillator count, PLL lock, build identifier, uptime, lock losses:
+-- cmoda7/rtl/cmoda7_sensors.vhd). Left open it is all zeros, which means "no sensors".
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -71,7 +69,7 @@ use work.selftest_pkg.all;
 
 entity eq_board_core is
   generic (
-    G_CLK_HZ      : natural := 98_307_692;  -- the clock, Hz (status record bytes 38..41):
+    G_CLK_HZ      : natural := 98_307_692;  -- the clock, Hz (status record bytes 4..7):
                                             -- cmoda7_top sets 90_625_000; the default
                                             -- goes with G_OUT_DIV's default 2048
     G_FS_CODE     : natural := 2;     -- internal source after reset: 0 off, 1..5 = 32 .. 96 kHz
@@ -88,7 +86,6 @@ entity eq_board_core is
     G_LOCK_KP     : natural := 6;
     G_PINK        : boolean := true;  -- false: the generator has no pink noise
     G_EQ_STAGE_LOG2 : positive := 5;  -- the EQ: 2^n biquads per channel
-    G_SENSORS     : boolean := false; -- true: 'V' sends the sens bytes (board sensors)
     G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 1888 at 90.625 MHz
                                           -- (clock plan D, cmoda7_top); default 2048
     G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
@@ -182,7 +179,7 @@ architecture rtl of eq_board_core is
   signal period       : unsigned(31 downto 0);
 
   -- EQ commands A D X Y (the EQ is in eq_rx_asrc)
-  -- status byte 62: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
+  -- status byte 55: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
   -- channel (the upload is 2^(n + 5) words)
   constant EQ_KIND    : natural := 1;
   constant EQ_SL      : natural := G_EQ_STAGE_LOG2;
@@ -212,7 +209,6 @@ architecture rtl of eq_board_core is
   signal cmd_bad   : unsigned(7 downto 0) := (others => '0');
   signal clr       : std_logic := '0';
   signal st_req    : std_logic := '0';     -- strobe: 'T', a status record now
-  signal sn_req    : std_logic := '0';     -- strobe: 'V', a sensor packet now
 
   -- button
   signal btn_sy    : std_logic_vector(1 downto 0) := (others => '1');
@@ -225,54 +221,23 @@ architecture rtl of eq_board_core is
   signal n_frm     : unsigned(15 downto 0) := (others => '0');
   signal n_rxunl   : unsigned(15 downto 0) := (others => '0');
   signal n_trkunl  : unsigned(15 downto 0) := (others => '0');
-  signal n_sdrop   : unsigned(7 downto 0) := (others => '0');
-  signal n_ovf     : unsigned(7 downto 0) := (others => '0');
   signal rxl_q     : std_logic := '0';
   signal trk_q     : std_logic := '0';
   signal cs_q      : std_logic_vector(39 downto 0) := (others => '0');
   signal stat_trig : std_logic := '0';
 
-  -- packetizer
-  type q_t is (Q_IDLE, Q_STAT);
-  signal q_st      : q_t := Q_IDLE;
-  signal v         : unsigned(6 downto 0) := (others => '0');
-  signal stat_pend : std_logic := '0';
-  signal req_pend  : std_logic := '0';     -- a 'T' since the last record started
-  signal st_rq     : std_logic := '0';     -- the record being written answers a 'T'
+  -- status record sender
+  type rec_t is array (0 to LEN_STATUS - 1) of byte_t;
+  signal st_arr    : rec_t;                -- the record's payload as it would be now
+  signal rec       : rec_t := (others => (others => '0'));  -- the record being sent
+  signal rec_on    : std_logic := '0';
+  signal rec_pos   : natural range 0 to LEN_STATUS + 6 := 0;    -- the packet's next byte
+  signal stat_pend : std_logic := '0';     -- a record is due
+  signal req_pend  : std_logic := '0';     -- a 'T' since the last record was taken
   signal st_seq    : unsigned(7 downto 0) := (others => '0');
-  signal per_snap  : unsigned(31 downto 0) := (others => '0');
-  signal sens_pend : std_logic := '0';     -- a 'V' waits for its packet
-  signal sn_pk   : std_logic := '0';     -- the packet being written is a sensor packet
-  signal sn_seq    : unsigned(7 downto 0) := (others => '0');
-  type sn_arr_t is array (0 to LEN_SENS - 1) of byte_t;
-  signal sens_snap : sn_arr_t := (others => (others => '0'));
-  constant SN_PKT_BYTES : natural := LEN_SENS + 7;      -- 35
-  type st_arr_t is array (0 to LEN_STATUS - 1) of byte_t;
-  signal st_arr    : st_arr_t;
-
-  constant K_DATA : unsigned(1 downto 0) := "00";
-  constant K_SYNC : unsigned(1 downto 0) := "01";
-  constant K_CRCH : unsigned(1 downto 0) := "10";
-  constant K_CRCL : unsigned(1 downto 0) := "11";
-  signal s1_we     : std_logic := '0';
-  signal s1_byte   : byte_t := (others => '0');
-  signal s1_kind   : unsigned(1 downto 0) := K_DATA;
   signal crc       : std_logic_vector(15 downto 0) := (others => '1');
-
-  -- byte FIFO (256 x 8: three records) -> UART
-  constant FIFO_BYTES    : natural := 256;
-  constant ST_PKT_BYTES  : natural := LEN_STATUS + 7;   -- 70
-  -- `used` (wp - rp) lags the packetizer by up to 2 bytes (s1_we -> f_we -> wp), so a
-  -- packet starts only if it fits with those 2 bytes counted.
-  constant PIPE_LAG      : natural := 2;
-  type fifo_t is array (0 to FIFO_BYTES - 1) of byte_t;
-  signal fifo      : fifo_t;
-  signal f_we      : std_logic := '0';
-  signal f_din     : byte_t := (others => '0');
-  signal wp, rp    : unsigned(8 downto 0) := (others => '0');
-  signal used      : unsigned(8 downto 0);
-  signal f_q       : byte_t;
-  signal take      : std_logic := '0';
+  signal take      : std_logic := '0';     -- tx_byte goes to the transmitter
+  signal tx_byte   : byte_t := (others => '0');
   signal tx_ready  : std_logic;
 
   -- LEDs
@@ -333,7 +298,6 @@ begin
       clr    <= '0';
       gl_req <= '0';
       st_req <= '0';
-      sn_req <= '0';
       -- the verdicts of the generator (forwarded commands) and the EQ control, and
       -- checksum errors
       n_ok   := b2u(tg_ok) + b2u(e_ok);
@@ -378,9 +342,6 @@ begin
           n_ok   := n_ok + 1;
         elsif c_cmd = CMD_STATUS then
           st_req <= '1';
-          n_ok   := n_ok + 1;
-        elsif G_SENSORS and c_cmd = CMD_SENS then
-          sn_req <= '1';
           n_ok   := n_ok + 1;
         elsif c_cmd = CMD_CLEAR then
           clr    <= '1';
@@ -430,7 +391,6 @@ begin
       if rst = '1' then
         c_go     <= '0';
         st_req   <= '0';
-        sn_req   <= '0';
         cmd_ok   <= (others => '0');
         cmd_bad  <= (others => '0');
         n_fr1    <= (others => '0');
@@ -612,258 +572,152 @@ begin
     end if;
   end process;
 
-  -- Status record v5 (little-endian fields):
-  --   0     flags: b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on,
-  --         b4 this record answers a 'T' command, b5 EQ bypass, b6 EQ active bank,
-  --         b7 an EQ upload is open
-  --   1     b2..0 rx rate code, b6..4 internal source rate code
-  --   2..5  tracker period (clocks per input sample, UQ16.16, sampled at the record start)
-  --   6..7  parity errors     8..9  coding (frame) errors
-  --   10..11 rx unlocks       12..13 tracker unlocks
-  --   14    frames taken from port 1 (USB)   15 from port 2 (XIAO); mod 256, checksum good
-  --   16..20 received channel status bits 0..39 (0 while unlocked)
-  --   21..24 internal source NCO increment (UI rate = inc / 2^32 * clk)
-  --   25..26 generator k_a   27..28 k_b  (dual sine: tone = k * fs / 4096)
-  --   29..32 output sample counter
-  --   33 commands accepted   34 commands rejected
-  --   35 packets dropped for lack of FIFO room (status records; with G_SENSORS also
-  --      sensor packets)   36 FIFO overflows (must stay 0)
-  --   37 format version (5)   38..41 G_CLK_HZ (nominal system clock, Hz)
-  --   42    b1..0 selected input, b4 activity on input 1, b5 activity on input 2
-  --   43    generator: b2..0 waveform, b4 channel A on, b5 channel B on
-  --   44    generator attenuation, dB
-  --   45..48 sine phase increment F   49..51 sweep step   52..53 sweep lo (Q5.11)
-  --   54..55 sweep hi (Q5.11)         56 sweeps started (mod 256)
-  --   57..60 EQ: CRC-32 of the active bank's upload (0: none since reset)
-  --   61    EQ commits accepted (mod 256)
-  --   62    EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
-  --         A7's EQ), b4 a change (crossfade) is pending or running
+  -- Status record, format 6 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (6)
+  --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
+  --          record answers a 'T' command
+  --   2      b2..0 rx rate code, b6..4 internal source rate code
+  --   3      b1..0 selected input, b4 activity on input 1, b5 activity on input 2
+  --   4..7   G_CLK_HZ (nominal system clock, Hz)
+  --   8..11  output sample counter
+  --   12..15 tracker period (clocks per input sample, UQ16.16)
+  --   16..17 parity errors    18..19 coding (frame) errors
+  --   20..21 rx unlocks       22..23 tracker unlocks
+  --   24     frames taken from port 1 (USB)   25 from port 2 (XIAO); mod 256, checksum good
+  --   26     commands accepted   27 commands rejected (mod 256)
+  --   28..32 received channel status bits 0..39 (0 while unlocked)
+  --   33     generator: b2..0 waveform, b4 channel A on, b5 channel B on
+  --   34     generator attenuation, dB   35 sweeps started (mod 256)
+  --   36..39 internal source NCO increment (UI rate = inc / 2^32 * clk)
+  --   40..43 sine phase increment F
+  --   44..45 generator k_a   46..47 k_b  (dual sine: tone = k * fs / 4096)
+  --   48..49 sweep lo   50..51 sweep hi (Q5.11)   52..54 sweep step
+  --   55     EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
+  --          A7's EQ)
+  --   56..59 EQ: CRC-32 of the active bank's upload (0: none since reset)
+  --   60     EQ commits accepted (mod 256)
+  --   61     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
+  --          is pending or running
+  --   62..99 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
-    variable a : st_arr_t;
+    variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
   begin
-    a(0) := eq_open & eq_bank & eq_bypass & st_rq & b2sl(src_code /= 0) & muted & trk_locked
-            & rx_locked;
-    a(1) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
+    a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
+    a(1) := "000" & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
+    a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
+    a(3) := "00" & act2 & act1 & "00" & std_logic_vector(sel);
     for i in 0 to 3 loop
-      a(2 + i)  := std_logic_vector(per_snap(8 * i + 7 downto 8 * i));
-      a(21 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
-      a(29 + i) := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));
-      a(38 + i) := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
-      a(45 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
-      a(57 + i) := eq_crc(8 * i + 7 downto 8 * i);
+      a(4 + i)  := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
+      a(8 + i)  := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));
+      a(12 + i) := std_logic_vector(period(8 * i + 7 downto 8 * i));
+      a(36 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
+      a(40 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
+      a(56 + i) := eq_crc(8 * i + 7 downto 8 * i);
     end loop;
     for i in 0 to 1 loop
-      a(6 + i)  := std_logic_vector(n_par(8 * i + 7 downto 8 * i));
-      a(8 + i)  := std_logic_vector(n_frm(8 * i + 7 downto 8 * i));
-      a(10 + i) := std_logic_vector(n_rxunl(8 * i + 7 downto 8 * i));
-      a(12 + i) := std_logic_vector(n_trkunl(8 * i + 7 downto 8 * i));
-      a(52 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
-      a(54 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
+      a(16 + i) := std_logic_vector(n_par(8 * i + 7 downto 8 * i));
+      a(18 + i) := std_logic_vector(n_frm(8 * i + 7 downto 8 * i));
+      a(20 + i) := std_logic_vector(n_rxunl(8 * i + 7 downto 8 * i));
+      a(22 + i) := std_logic_vector(n_trkunl(8 * i + 7 downto 8 * i));
+      a(48 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
+      a(50 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
     end loop;
-    for i in 0 to 2 loop
-      a(49 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
-    end loop;
+    a(24) := std_logic_vector(n_fr1);
+    a(25) := std_logic_vector(n_fr2);
+    a(26) := std_logic_vector(cmd_ok);
+    a(27) := std_logic_vector(cmd_bad);
     for i in 0 to 4 loop
-      a(16 + i) := cs_q(8 * i + 7 downto 8 * i);
+      a(28 + i) := cs_q(8 * i + 7 downto 8 * i);
     end loop;
-    a(14) := std_logic_vector(n_fr1);
-    a(15) := std_logic_vector(n_fr2);
-    a(25) := std_logic_vector(g_k_a(7 downto 0));
-    a(26) := "0000" & std_logic_vector(g_k_a(11 downto 8));
-    a(27) := std_logic_vector(g_k_b(7 downto 0));
-    a(28) := "0000" & std_logic_vector(g_k_b(11 downto 8));
-    a(33) := std_logic_vector(cmd_ok);
-    a(34) := std_logic_vector(cmd_bad);
-    a(35) := std_logic_vector(n_sdrop);
-    a(36) := std_logic_vector(n_ovf);
-    a(37) := std_logic_vector(to_unsigned(ST_VERSION, 8));
-    a(42) := "00" & act2 & act1 & "00" & std_logic_vector(sel);
-    a(43) := "00" & g_route(1) & g_route(0) & '0' & std_logic_vector(g_wave);
-    a(44) := '0' & std_logic_vector(g_atten);
-    a(56) := std_logic_vector(g_count);
-    a(61) := std_logic_vector(eq_commits);
-    a(62) := "000" & eq_change & std_logic_vector(to_unsigned(EQ_KIND, 1))
+    a(33) := "00" & g_route(1) & g_route(0) & '0' & std_logic_vector(g_wave);
+    a(34) := '0' & std_logic_vector(g_atten);
+    a(35) := std_logic_vector(g_count);
+    a(44) := std_logic_vector(g_k_a(7 downto 0));
+    a(45) := "0000" & std_logic_vector(g_k_a(11 downto 8));
+    a(46) := std_logic_vector(g_k_b(7 downto 0));
+    a(47) := "0000" & std_logic_vector(g_k_b(11 downto 8));
+    for i in 0 to 2 loop
+      a(52 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
+    end loop;
+    a(55) := "0000" & std_logic_vector(to_unsigned(EQ_KIND, 1))
              & std_logic_vector(to_unsigned(EQ_SL, 3));
+    a(60) := std_logic_vector(eq_commits);
+    a(61) := "0000" & eq_change & eq_open & eq_bank & eq_bypass;
+    for i in 0 to LEN_SENS - 1 loop
+      a(LEN_STATUS - LEN_SENS + i) := sens(8 * i + 7 downto 8 * i);
+    end loop;
     st_arr <= a;
   end process;
 
   ---------------------------------------------------------------------------
-  -- Packetizer: byte sequencer (stage 1) -> CRC / FIFO write (stage 2)
+  -- Record sender: snapshot -> shift register -> UART transmitter (one for both TX pins)
   ---------------------------------------------------------------------------
-  used <= wp - rp;
-
-  p_pkt : process (clk)
-    variable bt   : byte_t;
-    variable kd   : unsigned(1 downto 0);
-    variable last : boolean;
-    variable n    : natural range 0 to 127;
-    variable sp   : boolean;              -- the packet being written is a sensor packet
+  p_rec : process (clk)
+    variable b : byte_t;
   begin
     if rising_edge(clk) then
-      s1_we <= '0';
-      case q_st is
-        when Q_IDLE =>
-          if stat_pend = '1' then
-            stat_pend <= '0';
-            per_snap  <= period;
-            st_rq     <= req_pend;
-            req_pend  <= '0';
-            sn_pk   <= '0';
-            if used > FIFO_BYTES - ST_PKT_BYTES - PIPE_LAG then
-              n_sdrop <= n_sdrop + 1;
-            else
-              q_st <= Q_STAT;
-              v    <= (others => '0');
-            end if;
-          elsif G_SENSORS and sens_pend = '1' then
-            sens_pend <= '0';
-            for i in 0 to LEN_SENS - 1 loop
-              sens_snap(i) <= sens(8 * i + 7 downto 8 * i);
-            end loop;
-            sn_pk   <= '1';
-            if used > FIFO_BYTES - SN_PKT_BYTES - PIPE_LAG then
-              n_sdrop <= n_sdrop + 1;
-            else
-              q_st <= Q_STAT;
-              v    <= (others => '0');
-            end if;
-          end if;
+      take <= '0';
+      if rec_on = '0' then
+        if stat_pend = '1' then
+          rec       <= st_arr;
+          rec_on    <= '1';
+          rec_pos   <= 0;
+          stat_pend <= '0';
+          req_pend  <= '0';
+        end if;
+      elsif tx_ready = '1' and take = '0' then
+        -- one byte per slot of the transmitter's holding register
+        case rec_pos is
+          when 0              => b := PK_SYNC0;
+          when 1              => b := PK_SYNC1;
+          when 2              => b := PK_STATUS;
+          when 3              => b := std_logic_vector(st_seq);
+          when 4              => b := std_logic_vector(to_unsigned(LEN_STATUS, 8));
+          when LEN_STATUS + 5 => b := crc(15 downto 8);
+          when LEN_STATUS + 6 => b := crc(7 downto 0);
+          when others         => b := rec(0);
+        end case;
+        if rec_pos < 2 then
+          crc <= (others => '1');
+        elsif rec_pos < LEN_STATUS + 5 then
+          crc <= crc16_upd(crc, b);
+        end if;
+        if rec_pos >= 5 then
+          rec(0 to LEN_STATUS - 2) <= rec(1 to LEN_STATUS - 1);
+        end if;
+        tx_byte <= b;
+        take    <= '1';
+        if rec_pos = LEN_STATUS + 6 then
+          rec_on <= '0';
+          st_seq <= st_seq + 1;
+        else
+          rec_pos <= rec_pos + 1;
+        end if;
+      end if;
 
-        when Q_STAT =>                    -- a status record, or a sensor packet (sn_pk)
-          sp   := G_SENSORS and (sn_pk = '1');
-          kd   := K_DATA;
-          last := false;
-          if sp then n := LEN_SENS; else n := LEN_STATUS; end if;
-          if to_integer(v) = 0 then
-            bt := PK_SYNC0; kd := K_SYNC;
-          elsif to_integer(v) = 1 then
-            bt := PK_SYNC1; kd := K_SYNC;
-          elsif to_integer(v) = 2 then
-            if sp then bt := PK_SENS; else bt := PK_STATUS; end if;
-          elsif to_integer(v) = 3 then
-            if sp then
-              bt := std_logic_vector(sn_seq);
-            else
-              bt := std_logic_vector(st_seq);
-            end if;
-          elsif to_integer(v) = 4 then
-            bt := std_logic_vector(to_unsigned(n, 8));
-          elsif to_integer(v) = 5 + n then
-            bt := (others => '0'); kd := K_CRCH;
-          elsif to_integer(v) = 6 + n then
-            bt := (others => '0'); kd := K_CRCL; last := true;
-          elsif sp then
-            bt := sens_snap(to_integer(v) - 5);
-          else
-            bt := st_arr(to_integer(v) - 5);
-          end if;
-          s1_we   <= '1';
-          s1_byte <= bt;
-          s1_kind <= kd;
-          if last then
-            q_st <= Q_IDLE;
-            if sp then
-              sn_seq <= sn_seq + 1;
-            else
-              st_seq <= st_seq + 1;
-            end if;
-          else
-            v <= v + 1;
-          end if;
-      end case;
-
-      -- events (after the state machine so a same-clock clear can't lose them)
+      -- requests (after the sender, so one on the clock of a snapshot isn't lost: the
+      -- next record answers it)
       if stat_trig = '1' or st_req = '1' then
         stat_pend <= '1';
       end if;
       if st_req = '1' then
         req_pend <= '1';
       end if;
-      if G_SENSORS and sn_req = '1' then
-        sens_pend <= '1';
-      end if;
 
-      if clr = '1' then
-        n_sdrop <= (others => '0');
-      end if;
       if rst = '1' then
-        q_st      <= Q_IDLE;
+        rec_on    <= '0';
+        take      <= '0';
         stat_pend <= '0';
         req_pend  <= '0';
-        st_rq     <= '0';
         st_seq    <= (others => '0');
-        sens_pend <= '0';
-        sn_pk   <= '0';
-        sn_seq    <= (others => '0');
-        n_sdrop   <= (others => '0');
-        s1_we     <= '0';
-      end if;
-    end if;
-  end process;
-
-  -- Stage 2: CRC and FIFO write data (the CRC bytes follow the last data byte, whose
-  -- update has been registered by then).
-  p_crc : process (clk)
-  begin
-    if rising_edge(clk) then
-      f_we <= s1_we;
-      if s1_we = '1' then
-        case s1_kind is
-          when K_SYNC =>
-            f_din <= s1_byte;
-            crc   <= (others => '1');
-          when K_DATA =>
-            f_din <= s1_byte;
-            crc   <= crc16_upd(crc, s1_byte);
-          when K_CRCH =>
-            f_din <= crc(15 downto 8);
-          when others =>
-            f_din <= crc(7 downto 0);
-        end case;
-      end if;
-      if rst = '1' then
-        f_we <= '0';
-      end if;
-    end if;
-  end process;
-
-  ---------------------------------------------------------------------------
-  -- Byte FIFO and UART transmitter (one for both TX pins)
-  ---------------------------------------------------------------------------
-  p_fifo : process (clk)
-  begin
-    if rising_edge(clk) then
-      if f_we = '1' then
-        if used /= FIFO_BYTES then
-          fifo(to_integer(wp(7 downto 0))) <= f_din;
-          wp <= wp + 1;
-        else
-          n_ovf <= n_ovf + 1;
-        end if;
-      end if;
-      f_q <= fifo(to_integer(rp(7 downto 0)));
-      -- take one byte per UART holding-register slot; f_q shows it the next clock
-      take <= '0';
-      if tx_ready = '1' and take = '0' and used /= 0 then
-        rp   <= rp + 1;
-        take <= '1';
-      end if;
-      if clr = '1' then
-        n_ovf <= (others => '0');
-      end if;
-      if rst = '1' then
-        wp    <= (others => '0');
-        rp    <= (others => '0');
-        take  <= '0';
-        n_ovf <= (others => '0');
       end if;
     end if;
   end process;
 
   u_utx : entity work.st_uart_tx
     port map (
-      clk => clk, rst => rst, tick => bd_tick, in_valid => take, in_data => f_q,
+      clk => clk, rst => rst, tick => bd_tick, in_valid => take, in_data => tx_byte,
       in_ready => tx_ready, txd => txd);
 
   ---------------------------------------------------------------------------

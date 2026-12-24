@@ -128,7 +128,7 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
 
       uv run python host/selftest.py --no-audio                # status checks only, no test bed
       uv run python host/selftest.py --rates off,32k,44.1k,48k,88.2k,96k   # input 3, with audio
-      uv run python host/selftest.py --sensors                 # board sensors ('V')
+      uv run python host/selftest.py --sensors                 # board sensors only
       uv run python host/selftest.py --eq                      # input 3 incl. the EQ checks (on by default; --no-eq skips them)
       uv run python host/selftest.py --input 1 --seconds 5     # an external source on JA-1
       uv run python host/selftest.py --input 2 --seconds 5     # an external source on DIP 21
@@ -148,7 +148,7 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
 - **Why the recording can stand in for the FPGA's own output:** on 2026-12-04 a 48 min
   soak with the retired MAX1000 found the Juli@ recording equal to the FPGA's output
   stream bit for bit (138 million stereo samples, no AK4114 error), which is why the
-  UART no longer carries audio (status format 3 onwards).
+  UART no longer carries audio.
 
 ## Input selection and test signals
 

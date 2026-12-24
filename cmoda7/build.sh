@@ -8,7 +8,7 @@
 # and the timing summary. Exits non-zero if the build fails, DRC reports an error,
 # a pin is not where cmoda7.xdc puts it, an output register is not in its IOB, or any
 # setup or hold slack is negative.
-# The git commit goes into the bitstream (USR_ACCESS; read back with 'V', shown on the
+# The git commit goes into the bitstream (USR_ACCESS; in every status record, shown on the
 # XIAO's page): "-dirty" if a tracked file differs from it, as in git describe, or if
 # rtl/ or cmoda7/ has an untracked file (build.tcl reads every .vhd there). Commit first
 # for a clean identifier.

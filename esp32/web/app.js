@@ -30,9 +30,10 @@ function uptime(sec) {
 }
 
 // Limits as selftest.py --sensors: AMD DS181 (speed grade -1), the 3.3 V rail +/-5 %,
-// the oscillator +/-100 ppm.
+// the oscillator +/-100 ppm. VU: 4.5 to 5.5 V, the note on the Cmod A7's schematic.
 const LIMITS = { vccint_v: [0.95, 1.05], vccaux_v: [1.71, 1.89], vccbram_v: [0.95, 1.05],
-                 dip15_v: [3.135, 3.465], temperature_c: [0, 85] };
+                 dip15_v: [3.135, 3.465], temperature_c: [0, 85],
+                 rail_5v_v: [4.5, 5.5], rail_3v3_v: [3.135, 3.465] };
 
 function inLimits(v, key) {
   const [lo, hi] = LIMITS[key];
@@ -45,19 +46,26 @@ function volts(x, key) {
   setText(`sens-${key.replace("_v", "")}`, `${v.toFixed(3)} V`, inLimits(v, key) ? "" : "warn");
 }
 
+// A rail measured by the XIAO's ADC, good to about 0.1 V: two decimals.
+function rail(id, v, key) {
+  if (typeof v !== "number") return setText(id, "not available");
+  setText(id, `${v.toFixed(2)} V`, inLimits(v, key) ? "" : "warn");
+}
+
 function renderSensors(s) {
   const x = s.xiao;
   if (x) {
     setText("xiao-uptime", uptime(x.uptime_s));
     setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
             x.temperature_c > 80 ? "warn" : "");
+    rail("xiao-5v", x.rail_5v_v, "rail_5v_v");
+    rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v");
   }
 
   const n = s.fpga_sensors;
   const none = $("sens-none");
   if (!n) {
-    none.textContent = s.fpga && s.fpga.eq.kind !== "Cmod A7" ? "Unknown board: sensors not asked for."
-                                                              : "No sensor reading yet.";
+    none.textContent = s.fpga ? "This FPGA build reports no sensors." : "No record from the FPGA yet.";
     none.hidden = false;
     $("sens-list").hidden = true;
     return;
@@ -66,6 +74,8 @@ function renderSensors(s) {
   $("sens-list").hidden = false;
 
   setText("fpga-build", n.build || "unknown");
+  // Since configuration: a lock loss resets the design but not this counter.
+  setText("fpga-uptime", uptime(n.uptime_s));
   if (n.xadc_valid) {
     setText("sens-temp", `${n.temperature_c.toFixed(1)} °C`,
             inLimits(n.temperature_c, "temperature_c") ? "" : "warn");
@@ -92,20 +102,17 @@ function renderSensors(s) {
   }
   const trouble = n.pll_lock_losses || n.watchdog_resets;
   setText("sens-pll", `${n.pll_locked ? "locked" : "NOT locked"}, ` +
-          `${n.pll_lock_losses} lock losses, ${n.watchdog_resets} watchdog resets`,
+          `${n.pll_lock_losses} lock losses, ${n.watchdog_resets} watchdog resets` +
+          (n.pll_lock_losses ? `, last loss ${uptime(n.since_reset_s)} ago` : ""),
           !n.pll_locked ? "bad" : trouble ? "warn" : "ok");
-
-  // Readings refresh while this page polls; an old one means the FPGA stopped answering.
-  const stale = n.age_ms > 3000;
-  $("sens-age-dt").hidden = $("sens-age").hidden = !stale;
-  if (stale) setText("sens-age", `${Math.round(n.age_ms / 1000)} s old`, "warn");
 }
 
 function render(s) {
   const badge = $("link-badge");
   const f = s.fpga;
   if (!f) {
-    badge.textContent = `${s.link.transport}: no status from the FPGA`;
+    badge.textContent = s.link.wrong_format ? "FPGA and XIAO don't match: update one of them"
+                                            : `${s.link.transport}: no status from the FPGA`;
     badge.className = "badge bad";
   } else if (s.link.age_ms > 500) {
     badge.textContent = `${s.link.transport}: status ${Math.round(s.link.age_ms / 1000)} s old`;

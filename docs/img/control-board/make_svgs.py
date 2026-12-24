@@ -35,9 +35,9 @@ XIAO_W, XIAO_L = 17.8, 21.0
 XIAO_ROWS = (0.835, 17.0)       # pad centres across the board, from the left edge
 XIAO_FIRST = 2.88               # first pad centre from the USB edge
 # (pad, GPIO (Seeed's label), use, kind), USB end first
-XIAO_LEFT = [("D0", "GPIO0 (A0)", "free: W5500 reset, later", "free"),
-             ("D1", "GPIO1 (A1)", "free: W5500 interrupt, later", "free"),
-             ("D2", "GPIO2 (A2)", "free: W5500 chip select, later", "free"),
+XIAO_LEFT = [("D0", "GPIO0 (A0)", "tied to GND: never drive it", "gnd"),
+             ("D1", "GPIO1 (A1)", "5 V rail: VU, 10k/10k divider", "sig"),
+             ("D2", "GPIO2 (A2)", "3.3 V rail, 10k/10k divider", "sig"),
              ("D3", "GPIO21", "free", "free"),
              ("D4", "GPIO22 (SDA)", "free (the UART until 2026-12-14)", "free"),
              ("D5", "GPIO23 (SCL)", "free (the UART until 2026-12-14)", "free"),
@@ -125,7 +125,7 @@ def xiao_top():
                weight="600" if kind == "sig" else "normal")
     y = by(XIAO_L) + 80
     x = 30
-    for kind, t in (("sig", "UART to the FPGA (wired 2026-12-14)"), ("gnd", "GND"),
+    for kind, t in (("sig", "UART to the FPGA; the rails' dividers"), ("gnd", "GND"),
                     ("pwr", "power: 5V from the Cmod's VU, 3V3 unwired"),
                     ("dnc", "UART0: not used"), ("free", "free")):
         pad(s, x + 9, y, kind, False, r=8)

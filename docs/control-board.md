@@ -34,8 +34,9 @@ Marks: **unverified** (no primary source read, or our own design or calculation)
 1. [Top view](#top-view)
 2. [Parts and hookup](#parts-and-hookup)
 3. [On the Cmod A7](#on-the-cmod-a7)
-4. [Checks and tests](#checks-and-tests)
-5. [Sources](#sources)
+4. [Measuring the rails](#measuring-the-rails)
+5. [Checks and tests](#checks-and-tests)
+6. [Sources](#sources)
 
 ## Top view
 
@@ -57,6 +58,9 @@ antenna are placed roughly from the same drawing.
 | U401 | Seeed Studio XIAO ESP32C6 | web server for the EQ settings, on Wi-Fi; UART to the FPGA |
 | R401 | 1 kΩ (fitted 2026-12-14) | series, XIAO D9 (GPIO20, UART1 TX) → `ctl_rxd` |
 | R402 | 1 kΩ (fitted 2026-12-14) | series, `ctl_txd` → XIAO D10 (GPIO18, UART1 RX) |
+| R403, R404 | 10 kΩ, 1 % (fitted 2026-12-24) | VU's divider: VU → R403 → D1 → R404 → GND ([Measuring the rails](#measuring-the-rails)) |
+| R405, R406 | 10 kΩ, 1 % (fitted 2026-12-24) | the 3.3 V rail's divider: row 15 → R405 → D2 → R406 → GND |
+| C401, C402 | 100 nF ceramic (fit not confirmed) | D1 to GND, D2 to GND, at the XIAO |
 | W401 | breadboard wires, short | the Cmod A7's `ctl_txd`, `ctl_rxd`, GND and VU ↔ U401 ([On the Cmod A7](#on-the-cmod-a7)) |
 
 | Signal | Direction | At U401 |
@@ -153,6 +157,95 @@ in [cmoda7-board.md](cmoda7-board.md)).
   on pin 21), and the XIAO's antenna end pointing away from the Cmod and the S/PDIF
   parts.
 
+## Measuring the rails
+
+**Works since 2026-12-24:** the dividers are fitted (user), the firmware is installed and
+corrected against a multimeter ([results](#rail-results)). The XIAO's own ADC reads the
+5 V rail (VU) on D1 and the breadboard's 3.3 V rail on D2, each through a 1:1 divider
+(user's choice of pins and ratio). The readings are in `GET /api/status` (`xiao.rail_5v_v`, `xiao.rail_3v3_v`) and on
+the page's Status card.
+
+    VU (DIP pin 24) ── R403 10 kΩ ──┬── D1 (GPIO1)        3.3 V (row 15) ── R405 10 kΩ ──┬── D2 (GPIO2)
+                                    ├── R404 10 kΩ ── GND                                ├── R406 10 kΩ ── GND
+                                    └── C401 100 nF ── GND                               └── C402 100 nF ── GND
+
+| | 5 V rail (VU) on D1 | 3.3 V rail on D2 |
+|---|---|---|
+| At the pin | 2.3–2.5 V; 2.75 V at VU's 5.5 V maximum | 1.65 V |
+| ADC channel, attenuation, range | 1, 12 dB, 0–3.3 V | 2, 6 dB, 0–1.9 V (a rail of up to 3.8 V) |
+| ADC error, calibrated | ±40 mV, so ±80 mV at the rail | ±23 mV, so ±46 mV |
+| 1 % resistors, worst case | ±1 % (about ±50 mV) | ±1 % (about ±33 mV) |
+| **Total before correction, worst case** (our estimate) | **about ±0.13 V** | **about ±0.08 V** |
+| Shown as a warning on the page | outside 4.5–5.5 V (the note on the Cmod's schematic) | outside 3.135–3.465 V |
+
+- **Why 10 kΩ:** the two in parallel are a 5 kΩ source, which C401/C402 make low enough
+  for the ADC's sampling. The dividers draw only 0.23 mA (VU) and 0.17 mA (3.3 V). 1 kΩ
+  would draw ten times that for nothing; 100 kΩ would pick up more noise, and any leakage
+  at the pin would count ten times as much. The two resistors of a divider should be of
+  the same type; what matters is that they are equal, not their exact value.
+- **Why 100 nF:** the datasheet's accuracy figures are measured with 100 nF at the pin. It
+  also filters the reading (time constant 0.5 ms), so shorter dips don't show.
+- **Limits:** the datasheet's figures are for 25 °C with the Wi-Fi off, so expect some
+  more noise. The firmware reads both pins in turn all the time and shows the average of
+  each second. That does not show the short dips the Wi-Fi's bursts may cause on VU: that
+  still needs a scope.
+- **At power-up** VU may be there just before the XIAO's own 3.3 V. R403 then limits the
+  current into the pin to under 0.5 mA (our estimate).
+- **Never connect a rail to D1 or D2 without its series resistor:** VU on D1 directly is
+  far above what the pin can take (the ESP32-C6 is a 3.3 V part).
+- **What it adds:** the FPGA's own reading of the 3.3 V rail (DIP pin 15) stops at 3.32 V;
+  this one reads up to about 3.8 V. VU was not measured at all before.
+
+### Rail results
+
+2026-12-24, multimeter at the pins (user), the page's values read over Wi-Fi for 45 s:
+
+| | VU on D1 | 3.3 V on D2 |
+|---|---|---|
+| Multimeter at the pin | 2.378 V | 1.643 V |
+| So the rail (× 2, equal resistors assumed) | **4.756 V** | **3.286 V** (the FPGA's DIP pin 15 reads 3.283 V) |
+| ADC at the pin, before correction | 2.345 V (−1.4 %) | 1.623 V (−1.2 %) |
+| Correction (`divider` in `RAILS`, [board.c](../esp32/main/board.c)) | 2.028 instead of 2 | 2.025 instead of 2 |
+| After correction, mean of 25 s | 4.757 V | 3.286 V |
+| Scatter at the rail (standard deviation) | 2–4 mV | 1–2 mV |
+
+- **What the correction leaves:** the resistors' mismatch, up to ±1 % (about ±0.05 V on VU),
+  and the multimeter's own error. A multimeter on the rails themselves would remove the
+  first; so far only the pins were measured. The correction is for this XIAO: redo it if
+  the XIAO or a resistor is replaced.
+- **Noise:** the first version read 64 samples of D1 and then 64 of D2 and scattered by
+  29 mV on VU and 17 mV on the 3.3 V rail. The FPGA saw only 0.4 mV of scatter on that rail,
+  so this comes from the XIAO's side, not the rail. The two pins' errors were opposite
+  (correlation −0.92), as expected if a slow periodic disturbance is caught at different
+  points of its cycle. Reading the pins in turn and averaging over a second removed it.
+
+- **To watch:** the FPGA's PLL loses its lock now and then, cause not known (2026-12-24).
+  Four losses were counted that day: two during this work, a third with the board just
+  sitting there, and a fourth at 15:21:59, caught by a log that read the status about twice
+  a second: nothing was being installed, both rails read normally just before and after
+  (VU 4.764 V, 3.3 V rail 3.288 V), and the watchdog did nothing. That was the only loss in
+  about 45 minutes of logging. A short dip between two readings would not show. Suspects: a loose
+  contact at X501, whose supply row (DIP 15) also feeds the divider on D2, or the ADC's
+  continuous sampling. Since status format 6 the FPGA reports the time since its last loss.
+
+### D0 on GND
+
+The user tied D0 (GPIO0, ADC channel 0) to GND close to the dividers (2026-12-24), with the
+idea of using it for common-mode rejection. **The firmware does not use it:**
+
+- The ADC measures each pin against the chip's own ground, one pin after the other.
+  Subtracting D0 afterwards could remove only a slow ground shift, not noise.
+- That shift can't be read this way: the XIAO's supply current returns through its GND wire
+  and lifts the chip's ground slightly above the breadboard's, so D0 is at or just below the
+  chip's zero, and the ADC can't read below zero (our reasoning, not measured).
+- There is little to remove: the noise was not common to the two pins (above), and what is
+  left scatters by 1–2 mV at the pins.
+
+What does reduce a ground shift: a short, thick GND wire from the XIAO's GND pad to the
+dividers' GND point. The D0 wire is harmless while GPIO0 is an input, as it is now, but
+**the firmware must never drive GPIO0**: a high output would be shorted to GND. Remove the
+wire before using D0 for anything else.
+
 ## Checks and tests
 
 1. **The XIAO alone** on its USB-C: the mock-FPGA firmware runs and its web page is
@@ -172,8 +265,9 @@ in [cmoda7-board.md](cmoda7-board.md)).
 firmware with the UART link, over Wi-Fi at −66 dBm:
 
 - The XIAO receives the status records with no CRC errors (1,115 records, 0 errors);
-  the only skipped bytes are the `V` sensor packets that a `V` command on USB sends to
-  both ports, which the XIAO's parser ignores by design.
+  the only skipped bytes are the `V` sensor packets (a separate packet until
+  2026-12-24) that a `V` command on USB sent to both ports, which the XIAO's parser then
+  ignored by design.
 - `uv run python esp32/host/check_api.py --host eq.local`: all checks passed against the
   real FPGA (status format 5, EQ "Cmod A7", 32 biquads): the firmware's decoding equals
   `Status` of [host/selftest_proto.py](../host/selftest_proto.py); `I` 3/1/2 and `Y`
@@ -192,8 +286,12 @@ The Cmod A7's whole bring-up is in its
 - Seeed Studio, "Getting Started with Seeed Studio XIAO ESP32C6" (wiki, page dated
   2024-08-05, read 2026-12-03): pin map (D0–D10 to GPIO), RF switch GPIO3/GPIO14, power
   and battery notes, size. <https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/>.
-  The XIAO schematic and the ESP32-C6 datasheet were not read; the items taken from the
-  latter are marked **unverified**.
+  The XIAO schematic was not read, and of the ESP32-C6 datasheet only the ADC section (next
+  entry); other items taken from the datasheet are marked **unverified**.
+- Espressif, *ESP32-C6 Series Datasheet* v1.6, section 5.5 (read 2026-12-24): ADC ranges and
+  total error after calibration (table 5-6), measured with 100 nF at the pin; the pin
+  tables: GPIO1 is ADC1 channel 1, GPIO2 channel 2.
+  <https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_en.pdf>
 - Seeed Studio, XIAO ESP32C6 pinout drawing, front and back (image in
   <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/res/XIAO_ESP32C6_Pinout.xlsx>,
   read 2026-12-03): physical pad order, buttons, LEDs, U.FL, antenna, back pads.

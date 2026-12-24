@@ -88,7 +88,7 @@ Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.6
   holds no vendor primitives; the Cmod's top level wraps it.
 - **The IIR EQ** (`rtl/eq/`, [eq-iir-design.md](eq-iir-design.md)): 32 biquads per
   channel, 48-bit coefficients, +24 dB node headroom, crossfaded changes, 1024-word
-  uploads. The status record's byte 62 reports it (kind 1, the Cmod A7's EQ, and its
+  uploads. The status record's byte 55 reports it (kind 1, the Cmod A7's EQ, and its
   size).
 - **The Python models and tests** (`model/`) and the **VUnit testbenches** (`sim/`).
 - **The command protocol, status records and host tools**
@@ -352,7 +352,7 @@ MMCM for the same frequencies.
     STARTUPE2, 65 MHz ± 50 %): it resets the PLL whenever it has stayed unlocked for
     2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts
     late or comes back.
-  - **The sensor packet** reports the PLL's lock losses and the watchdog's
+  - **The status record** reports the PLL's lock losses and the watchdog's
     resets since configuration (not cleared by the design's reset, which each loss
     causes), and counts the 12 MHz against the X501-derived clock: X501 can't be
     counted against a clock made from itself, so the host turns the 12 MHz count into

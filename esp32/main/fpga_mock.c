@@ -1,15 +1,14 @@
 /* Mock FPGA (docs/control-design.md section 5): answers the link in software, byte for
  * byte, as the Cmod A7 would, so the firmware and the web page work with the XIAO alone.
  * It takes the command frames the board core takes (docs/uart-link.md#commands), keeps
- * the state a status record reports, and sends format-5 records every 85 ms and after
- * each 'T'.
+ * the state a status record reports, and sends records every 85 ms and after each 'T'.
  *
  * Simulated: inputs 1 (optical) and 2 (coax) have nothing connected (no activity,
  * unlocked, muted); input 3, the test generator, locks at its rate. The clock is clock
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
- * FPGA checks them: whole bank, then the CRC-32 in 'X'. 'V' answers with a sensor packet
- * (format 3) of plausible fixed readings.
+ * FPGA checks them: whole bank, then the CRC-32 in 'X'. The board sensors in the records
+ * are plausible fixed readings and an uptime counted from the XIAO's start.
  */
 #include "fpga_transport.h"
 
@@ -22,9 +21,9 @@
 #include "fpga_proto.h"
 
 #define CLK_HZ_A7        90625000u  /* the Cmod A7's (clock plan D) */
-#define GATE_A7          (1u << 26) /* cmoda7_sensors' gate */
+#define GATE_LOG2_A7     26         /* cmoda7_sensors' gate: 2^26 clocks */
 #define RECORD_PERIOD_US 85333      /* every 4096 outputs at 48 kHz */
-#define OUT_FIFO         256        /* the FPGA's status FIFO: three records */
+#define OUT_BUF          (4 * FPGA_PACKET_LEN)
 #define CHANGE_US        100000     /* how long a change runs here */
 
 static const char *TAG = "fpga_mock";
@@ -41,7 +40,6 @@ static struct {
 static int64_t s_change_until;
 static uint8_t s_frame[FPGA_CMD_LEN];
 static size_t s_frame_n;
-static uint8_t s_sens_seq;
 
 /* IEC 60958-3 consumer fs code (channel-status bits 24..27) per rate code */
 static const uint8_t CS_FS[] = {0, 0x3, 0x0, 0x2, 0x8, 0xA};
@@ -76,21 +74,21 @@ static void update_signal(void)
         s_st.period = 0;
     }
     s_st.eq_change = changing();
+    s_st.sensors.uptime_s = s_st.sensors.since_reset_s =
+        (uint32_t)(esp_timer_get_time() / 1000000);
 }
 
-/* Queue a record; one that does not fit is dropped whole, as in the FPGA. */
+/* Queue a record. seq counts it even if the reader is too slow and it does not fit. */
 static void emit(bool requested)
 {
     update_signal();
     s_st.requested = requested;
-    uint8_t pkt[FPGA_PACKET_MAX];
+    uint8_t pkt[FPGA_PACKET_LEN];
     fpga_status_packet(pkt, &s_st);
-    if (xStreamBufferSpacesAvailable(s_out) < sizeof pkt) {
-        s_st.status_drops++;
-        return;
-    }
-    xStreamBufferSend(s_out, pkt, sizeof pkt, 0);
     s_st.seq++;
+    if (xStreamBufferSpacesAvailable(s_out) >= sizeof pkt) {
+        xStreamBufferSend(s_out, pkt, sizeof pkt, 0);
+    }
 }
 
 /* XADC result register for a code (12 bits in bits 15..4) */
@@ -99,30 +97,25 @@ static uint16_t xadc(double code)
     return (uint16_t)((unsigned)(code + 0.5) << 4);
 }
 
-/* The Cmod A7's answer to 'V': 41 degC, nominal supplies, 3.28 V on DIP 15, nothing on
- * DIP 16, X501 at +2.4 ppm, PLL locked since configuration, build 0123abc-dirty. */
-static void emit_sensors(void)
+/* The Cmod A7's board sensors: 41 degC, nominal supplies, 3.28 V on DIP 15, nothing on
+ * DIP 16, X501 at +2.4 ppm, PLL locked since configuration, build 0123abc-dirty,
+ * configured when the XIAO started. */
+static void init_sensors(void)
 {
     const double ppm = 2.4;
-    fpga_sensors_t s = {
-        .seq = s_sens_seq,
+    s_st.sensors = (fpga_sensors_t){
+        .present = true,
         .xadc_ok = true,
         .count_ok = true,
         .pll_locked = true,
-        .version = FPGA_SENSORS_VERSION,
+        .gate_log2 = GATE_LOG2_A7,
         .raw = {xadc((41.0 + 273.15) * 4096 / 503.975), xadc(1.0 / 3 * 4096),
                 xadc(1.8 / 3 * 4096), xadc(1.0 / 3 * 4096),
                 xadc(3.28 / FPGA_DIP_AIN_DIVIDER * 4096), 0},
-        .gate = GATE_A7,
+        .count = (uint32_t)(FPGA_REF_NOMINAL_HZ * (1u << GATE_LOG2_A7) / s_st.clk_hz /
+                            (1 + ppm * 1e-6) + 0.5),
         .build_id = 0xD0123ABC,
-        .count = (uint32_t)(FPGA_REF_NOMINAL_HZ * GATE_A7 / s_st.clk_hz / (1 + ppm * 1e-6) + 0.5),
     };
-    uint8_t pkt[FPGA_SENSORS_PACKET];
-    fpga_sensors_packet(pkt, &s);
-    if (xStreamBufferSpacesAvailable(s_out) >= sizeof pkt) {
-        xStreamBufferSend(s_out, pkt, sizeof pkt, 0);
-        s_sens_seq++;
-    }
 }
 
 static bool exec(char c, uint32_t d)
@@ -139,7 +132,6 @@ static bool exec(char c, uint32_t d)
     case 'U':
         s_st.ui_inc = d;
         return true;
-    case 'V':
     case 'T':
     case 'N':
     case 'G':
@@ -147,7 +139,6 @@ static bool exec(char c, uint32_t d)
     case 'C':
         s_st.parity_err = s_st.frame_err = 0;
         s_st.rx_unlocks = s_st.track_unlocks = 0;
-        s_st.status_drops = s_st.fifo_ovf = 0;
         return true;
     case 'W':
         if (d > 5) return false;
@@ -229,7 +220,6 @@ static void on_frame(const uint8_t *frame)
     if (exec(c, d)) {
         s_st.cmd_ok++;
         if (c == 'T') emit(true);
-        if (c == 'V') emit_sensors();
     } else {
         s_st.cmd_bad++;
     }
@@ -267,14 +257,13 @@ static void on_period(void *arg)
 static esp_err_t mock_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
-    s_out = xStreamBufferCreate(OUT_FIFO, 1);
+    s_out = xStreamBufferCreate(OUT_BUF, 1);
     if (!s_lock || !s_out) {
         return ESP_ERR_NO_MEM;
     }
 
     /* the state after FPGA configuration and reset */
     memset(&s_st, 0, sizeof s_st);
-    s_st.version = FPGA_STATUS_VERSION;
     s_st.clk_hz = CLK_HZ_A7;
     s_st.eq_kind = FPGA_EQ_KIND_A7;
     s_st.eq_stage_log2 = 5;
@@ -282,6 +271,7 @@ static esp_err_t mock_init(void)
     set_rate(3);
     s_st.route_a = s_st.route_b = true;
     s_st.eq_bypass = true;
+    init_sensors();
     s_bank_words = fpga_eq_bank_words(s_st.eq_kind, s_st.eq_stage_log2);
 
     const esp_timer_create_args_t args = {.callback = on_period, .name = "fpga_mock"};
