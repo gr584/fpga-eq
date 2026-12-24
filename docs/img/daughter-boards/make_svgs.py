@@ -856,11 +856,12 @@ def coax_board():
         hole(x, y, 3.2)
 
     # ---- bodies (under the wires) ----------------------------------------------
-    for x0, ref in ((4.45, "T301"), (47.63, "T302")):
-        brect(x0, 22.86, x0 + 8.89, 35.56, rx=3, fill="#eaeef2", stroke=INK, sw=1.4)
-        tx, ty = B(x0 + 4.445, 27.9)
+    for x0, ref in ((4.39, "T301"), (47.57, "T302")):
+        # Murata DA101C: 9.00 x 9.52 mm body, pin rows 10.16 mm apart just outside it
+        brect(x0, 24.45, x0 + 9.0, 33.97, rx=3, fill="#eaeef2", stroke=INK, sw=1.4)
+        tx, ty = B(x0 + 4.5, 27.9)
         s.text(tx, ty, ref, size=12, anchor="middle", weight="600")
-        s.text(tx, ty + 14, "PE-65612NL", size=10.5, anchor="middle", color=MUTED)
+        s.text(tx, ty + 14, "DA101C", size=10.5, anchor="middle", color=MUTED)
     for x0 in (3.79, 46.97):                   # J302, J303 (5.08 mm pitch)
         brect(x0, 40.4, x0 + 10.2, 48.26, rx=2, fill="#d0e8d0", stroke=INK, sw=1.4)
     brect(45.3, 10.1, 56.5, 18.9, rx=2, fill="#ffffff", stroke=INK, sw=1.4)  # U301
@@ -1077,10 +1078,10 @@ def coax_board():
                      "built. The coax board is input 2."])
     parts = [("J301", "1 × 6 Molex KK 254 header (22-23-2061)"),
              ("R301", "220 Ω 1 %"), ("C301", "100 nF X7R"), ("R302", "110 Ω 1 %"),
-             ("T301", "PE-65612NL 1:1 (mandatory)"),
+             ("T301", "Murata DA101C 1:1 (mandatory)"),
              ("J302 / J303", "2-way screw terminal, 5.08 mm"),
              ("J304 / J305", "panel RCA, insulated (off board)"),
-             ("T302", "PE-65612NL 1:1 (mandatory)"), ("R303", "75 Ω 1 %"),
+             ("T302", "Murata DA101C 1:1 (mandatory)"), ("R303", "75 Ω 1 %"),
              ("C302", "100 nF"), ("R304", "10 kΩ"), ("R305, R307", "10 kΩ 1 %"),
              ("R306", "120 Ω 1 %"), ("C303, C304, C305", "100 nF X7R"),
              ("U301", "TLV3501 on SOT-23-6 adapter"),
@@ -1259,7 +1260,7 @@ def coax_out():
     s.dot(370, 300, GND)
     s.wire(j["J301-5"], (430, 300), (430, 275), net=GND)
     s.label(270, 292, "GND", net=GND)
-    pt, pb, st, sb = transformer(s, 430, 235, "T301", "PE-65612NL 1:1",
+    pt, pb, st, sb = transformer(s, 430, 235, "T301", "DA101C 1:1", nums=("1", "3", "6", "4"),
                                  label_x=398, label_y=340)
     # isolated side
     s.rect(460, 96, 282, 282, rx=10, fill="none", stroke=ISO, sw=1.4, dash="6 5")
@@ -1301,9 +1302,9 @@ def coax_out():
         "≈ 240 Ω arm. The line rings at R301's input (a resistor, no rating issue); "
         "C301, R302 and T301's leakage filter it.",
         "R301 right at J301-3 (within about 10 mm), so the cable ends in R301. C301 "
-        "blocks DC (pin current ≈ ±5.8 mA). T301 (mandatory): 2000 Vrms; its 2.5 mH "
-        "on the ≈ 38 Ω node gives a 2.4 kHz corner (0.73 % droop at 48 kHz). Dots: "
-        "pins 1 and 3. No resistor on the secondary; never bond J304's sleeve to the "
+        "blocks DC (pin current ≈ ±5.8 mA). T301 (mandatory): 2000 Vrms; its "
+        "1.00–2.06 mH on the ≈ 38 Ω node gives a 2.9–6.0 kHz corner (at most 1.8 % "
+        "droop at 48 kHz). Dots: pins 1 and 6. No resistor on the secondary; never bond J304's sleeve to the "
         "chassis or the board ground."])
     s.h = y + 16
     s.save()
@@ -1334,7 +1335,7 @@ def coax_in():
     s.text(136, 338, "screw terminal", size=12, anchor="middle", color=MUTED)
     s.wire(t["r"][0], (186, 200))
     s.wire(t["r"][1], (186, 280), net=INK)
-    pt, pb, st, sb = transformer(s, 186, 240, "T302", "1:1, as T301",
+    pt, pb, st, sb = transformer(s, 186, 240, "T302", "1:1, as T301", nums=("1", "3", "6", "4"),
                                  label_x=216, label_y=400, nums_out=True)
     # secondary: R303 across it, lower end to board GND
     s.wire(st, (306, 200))

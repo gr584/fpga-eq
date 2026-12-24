@@ -56,11 +56,11 @@
 <circle cx="444" cy="189" r="3.5" fill="#1f2328"/>
 <circle cx="476" cy="189" r="3.5" fill="#1f2328"/>
 <text x="423" y="199" font-size="12" text-anchor="end" fill="#57606a">1</text>
-<text x="423" y="279" font-size="12" text-anchor="end" fill="#57606a">2</text>
-<text x="497" y="199" font-size="12" text-anchor="start" fill="#57606a">3</text>
+<text x="423" y="279" font-size="12" text-anchor="end" fill="#57606a">3</text>
+<text x="497" y="199" font-size="12" text-anchor="start" fill="#57606a">6</text>
 <text x="497" y="279" font-size="12" text-anchor="start" fill="#57606a">4</text>
 <text x="398" y="340" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">T301</text>
-<text x="398" y="357" font-size="12" text-anchor="middle" fill="#57606a">PE-65612NL 1:1</text>
+<text x="398" y="357" font-size="12" text-anchor="middle" fill="#57606a">DA101C 1:1</text>
 <rect x="460" y="96" width="282" height="282" rx="10" fill="none" stroke="#bc4c00" stroke-width="1.4" stroke-dasharray="6 5"/>
 <text x="734" y="116" font-size="12" text-anchor="end" fill="#bc4c00">isolated: no link to board GND</text>
 <rect x="520" y="148" width="36" height="174" rx="4" fill="#eaeef2" stroke="#1f2328" stroke-width="1.6"/>
@@ -122,6 +122,6 @@
 <text x="40" y="462" font-size="12.5" text-anchor="start" fill="#1f2328">changes nothing here (our estimate): 100 mm of pair B adds about 0.05 µH and 5 pF, a few ohms at 6 MHz against the</text>
 <text x="40" y="481" font-size="12.5" text-anchor="start" fill="#1f2328">≈ 240 Ω arm. The line rings at R301's input (a resistor, no rating issue); C301, R302 and T301's leakage filter it.</text>
 <text x="40" y="506" font-size="12.5" text-anchor="start" fill="#1f2328">R301 right at J301-3 (within about 10 mm), so the cable ends in R301. C301 blocks DC (pin current ≈ ±5.8 mA). T301</text>
-<text x="40" y="525" font-size="12.5" text-anchor="start" fill="#1f2328">(mandatory): 2000 Vrms; its 2.5 mH on the ≈ 38 Ω node gives a 2.4 kHz corner (0.73 % droop at 48 kHz). Dots: pins 1 and</text>
-<text x="40" y="544" font-size="12.5" text-anchor="start" fill="#1f2328">3. No resistor on the secondary; never bond J304's sleeve to the chassis or the board ground.</text>
+<text x="40" y="525" font-size="12.5" text-anchor="start" fill="#1f2328">(mandatory): 2000 Vrms; its 1.00–2.06 mH on the ≈ 38 Ω node gives a 2.9–6.0 kHz corner (at most 1.8 % droop at 48 kHz).</text>
+<text x="40" y="544" font-size="12.5" text-anchor="start" fill="#1f2328">Dots: pins 1 and 6. No resistor on the secondary; never bond J304's sleeve to the chassis or the board ground.</text>
 </svg>

@@ -662,12 +662,12 @@
 <circle cx="114.5" cy="1419.5" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
 <circle cx="785.0" cy="1419.5" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
 <circle cx="449.8" cy="916.6" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<rect x="137.4" y="1023.3" width="106.7" height="152.4" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
+<rect x="136.7" y="1042.4" width="108.0" height="114.2" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
 <text x="190.7" y="1115.2" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600">T301</text>
-<text x="190.7" y="1129.2" font-size="10.5" text-anchor="middle" fill="#57606a">PE-65612NL</text>
-<rect x="655.6" y="1023.3" width="106.6" height="152.4" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
-<text x="708.9" y="1115.2" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600">T302</text>
-<text x="708.9" y="1129.2" font-size="10.5" text-anchor="middle" fill="#57606a">PE-65612NL</text>
+<text x="190.7" y="1129.2" font-size="10.5" text-anchor="middle" fill="#57606a">DA101C</text>
+<rect x="654.8" y="1042.4" width="108.0" height="114.2" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
+<text x="708.8" y="1115.2" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600">T302</text>
+<text x="708.8" y="1129.2" font-size="10.5" text-anchor="middle" fill="#57606a">DA101C</text>
 <rect x="129.5" y="870.9" width="122.4" height="94.3" rx="2" fill="#d0e8d0" stroke="#1f2328" stroke-width="1.4"/>
 <rect x="647.6" y="870.9" width="122.4" height="94.3" rx="2" fill="#d0e8d0" stroke="#1f2328" stroke-width="1.4"/>
 <rect x="627.6" y="1223.2" width="134.4" height="105.6" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
@@ -873,13 +873,13 @@
 <text x="36" y="1917.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">R302</text>
 <text x="158" y="1917.0" font-size="12" text-anchor="start" fill="#57606a">110 Ω 1 %</text>
 <text x="36" y="1936.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">T301</text>
-<text x="158" y="1936.0" font-size="12" text-anchor="start" fill="#57606a">PE-65612NL 1:1 (mandatory)</text>
+<text x="158" y="1936.0" font-size="12" text-anchor="start" fill="#57606a">Murata DA101C 1:1 (mandatory)</text>
 <text x="36" y="1955.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">J302 / J303</text>
 <text x="158" y="1955.0" font-size="12" text-anchor="start" fill="#57606a">2-way screw terminal, 5.08 mm</text>
 <text x="36" y="1974.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">J304 / J305</text>
 <text x="158" y="1974.0" font-size="12" text-anchor="start" fill="#57606a">panel RCA, insulated (off board)</text>
 <text x="36" y="1993.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">T302</text>
-<text x="158" y="1993.0" font-size="12" text-anchor="start" fill="#57606a">PE-65612NL 1:1 (mandatory)</text>
+<text x="158" y="1993.0" font-size="12" text-anchor="start" fill="#57606a">Murata DA101C 1:1 (mandatory)</text>
 <text x="36" y="2012.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">R303</text>
 <text x="158" y="2012.0" font-size="12" text-anchor="start" fill="#57606a">75 Ω 1 %</text>
 <text x="470" y="1860.0" font-size="12" text-anchor="start" fill="#1f2328" font-weight="600">C302</text>

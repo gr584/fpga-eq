@@ -61,10 +61,10 @@ Marks, as in the other wiring docs:
 | Ref | Part / value | Purpose |
 |---|---|---|
 | J301 | 1 × 6 Molex KK 254 header (22-23-2061, same part as J201) | cable; pin n = position n |
-| R301, C301, R302, T301 | 220 Ω, 100 nF, 110 Ω, Pulse PE-65612NL | coax output network and its **mandatory** isolation ([Coax output](#coax-output-isolated)) |
+| R301, C301, R302, T301 | 220 Ω, 100 nF, 110 Ω, Murata DA101C | coax output network and its **mandatory** isolation ([Coax output](#coax-output-isolated)) |
 | J302, J304 | 2-way screw terminal; insulated panel RCA | coax output to the panel ([below](#screw-terminals-panel-rcas-and-isolation)) |
 | J305, J303 | insulated panel RCA; 2-way screw terminal | coax input from the panel |
-| T302, R303, C302, R304–R307, C303–C305, U301, R308 | Pulse PE-65612NL, termination, bias network, TLV3501 comparator, 47 Ω (150 Ω recommended on the Cmod A7, [below](#r308-on-the-cmod-a7)) | coax input front end and its **mandatory** isolation ([Coax input](#coax-input-isolated)) |
+| T302, R303, C302, R304–R307, C303–C305, U301, R308 | Murata DA101C, termination, bias network, TLV3501 comparator, 47 Ω (150 Ω recommended on the Cmod A7, [below](#r308-on-the-cmod-a7)) | coax input front end and its **mandatory** isolation ([Coax input](#coax-input-isolated)) |
 | C306 | 10 µF, 16 V or more, radial aluminium electrolytic (5 mm, 2.0–2.5 mm lead pitch) | bulk bypass at J301 ([below](#power-and-grounds)) |
 
 ## Layout
@@ -81,17 +81,17 @@ edge at the bottom (our layout).
   y 3.3–9.3 mm, the friction-lock wall towards the board edge, in the same orientation
   as J201. The screw terminals sit on the far edge, their wire entries facing out.
 - **Output side (left):** from J301-3, R301, C301 and R302 run up and to the left to
-  T301 (body x 4.45–13.34, y 22.86–35.56 mm), its board-side winding (pins 1–2) at the
-  bottom and its isolated winding (pins 3–4) at the top, then J302 at the far edge
+  T301 (body x 4.39–13.39, y 24.45–33.97 mm), its board-side winding (pins 1–3) at the
+  bottom and its isolated winding (pins 4–6) at the top, then J302 at the far edge
   (x ≈ 3.8–14.0 mm).
-- **Input side (right):** J303 at the far edge, T302 below it (body x 47.6–56.5,
-  y 22.86–35.56 mm) with its line-side winding at the top and its board-side winding,
-  with R303 across it, at the bottom; below that U301 on its SOT-23-6-to-DIP-6 adapter
-  (2 × 3 pins, 2.54 mm, rows 7.62 mm apart; **unverified**; body ≈ x 44.5–56.5,
-  y 10.1–17.8 mm), above the right end of J301. The bias network (C302, R304–R307,
-  C303, C304) sits between J301 and U301 (x ≈ 33–46, y ≈ 10–22 mm), resistors standing
-  to save space. C305 goes straight across U301's V+ and V− at the adapter. R308 sits
-  within 5 mm of U301's OUT, its other end wired to J301-1.
+- **Input side (right):** J303 at the far edge, T302 below it (body x 47.6–56.6, y
+  24.45–33.97 mm) with its line-side winding (pins 1–3) at the top and its board-side
+  winding (pins 4–6), with R303 across it, at the bottom; below that U301 on its
+  SOT-23-6-to-DIP-6 adapter (2 × 3 pins, 2.54 mm, rows 7.62 mm apart; **unverified**;
+  body ≈ x 44.5–56.5, y 10.1–17.8 mm), above the right end of J301. The bias network
+  (C302, R304–R307, C303, C304) sits between J301 and U301 (x ≈ 33–46, y ≈ 10–22 mm),
+  resistors standing to save space. C305 goes straight across U301's V+ and V− at the
+  adapter. R308 sits within 5 mm of U301's OUT, its other end wired to J301-1.
 - **Supply:** C306 just left of J301 (+ at (13.97, 6.35) to J301-6, − at (13.97, 8.89)
   to J301-5 through the rail); a GND rail on the solder side along the row just above
   J301's pins (y 8.89 mm, under the edge of the KK body; the drawing shows the body
@@ -106,7 +106,7 @@ edge at the bottom (our layout).
   edge, where tightening the screws and pulling on the wires pushes.
 - **Drilling:** perfboard holes are about 0.8–1.0 mm. J302's and J303's pins are
   0.9 mm square (about 1.27 mm across the diagonal); Phoenix specifies 1.3 mm holes, so
-  drill their four holes out. T301's and T302's 24 AWG leads fit ordinary holes. The
+  drill their four holes out. T301's and T302's pins (about 0.7 mm) fit ordinary holes. The
   drawing marks holes to drill.
 - Exact hole choices for the small parts may move; J301, T301, T302, J302, J303, the
   U301 zone, C306, the mounting holes and the isolated zones are the fixed items. From
@@ -147,7 +147,7 @@ edge at the bottom (our layout).
   2.54 mm, 1.1 mm holes plus a 1.5 mm locating peg). Avoid Würth 691137710002: its
   pitch is 5.00 mm, not 5.08.
 - **The pairs** J302 → J304 and J305 → J303: twisted pairs of 26–22 AWG, at most 15 cm
-  each (our estimate: the edge after T301 is about 7 ns and the wire about 5 ns/m, so
+  each (our estimate: the edge after T301 is about 5–6 ns and the wire about 5 ns/m, so
   15 cm is a 1.5 ns round trip and its 100–120 Ω impedance does not matter). Use 75 Ω
   coax such as RG-179 (about 2.5 mm across) if a run must be longer than about
   20–30 cm. Its shield is then the isolated side's return and must never touch board
@@ -209,7 +209,7 @@ Built ([Status](#coax-daughter-board)). Driven from J301-3: `spdif_out2` on DIP 
 | R301 | 220 Ω, 1 % | metal film, 0.25 W through-hole | series part of the divider; sets the source impedance |
 | C301 | 100 nF X7R (or C0G, film) | through-hole, 2.54 or 5.08 mm | DC block (also keeps DC out of T301) |
 | R302 | 110 Ω, 1 % | metal film, 0.25 W through-hole | shunt part of the divider and the termination |
-| T301 | Pulse PE-65612NL, 1:1 | through-hole, 12.7 × 8.9 mm | **mandatory** galvanic isolation |
+| T301 | Murata DA101C, 1:1 | through-hole, 6-pin DIL (4 pins fitted), 9.5 × 9.0 mm | **mandatory** galvanic isolation |
 | J302 | Phoenix Contact MKDS 1,5/ 2-5,08 (order no. 1715721), 2-way screw terminal | 5.08 mm pitch, drill holes to 1.3 mm | where the pair to the panel starts |
 | J304 | panel RCA, **insulated from the panel** (Neutrik/Rean NYS367 with washers, or Altronics P0219) | panel, 9.4–10 mm hole | consumer coax S/PDIF output |
 
@@ -221,8 +221,8 @@ and the same holds for a TV or AVR later. Without it, the coax shield would join
 two grounds and any potential difference or hum current would flow in it.
 
 **Topology.** DIP pin 22 → W301 → J301-3 → R301 → C301 → node A; R302 from node A to
-GND; T301's primary (board-side winding, pins 1–2) across R302; the secondary (isolated
-winding, pins 3–4) floats and drives J302, the pair and J304. Nothing is fitted on the
+GND; T301's primary (board-side winding, pins 1–3) across R302; the secondary (isolated
+winding, pins 4–6) floats and drives J302, the pair and J304. Nothing is fitted on the
 secondary. This matches TI's "Transformer-Coupled Unbalanced Output" (DIX4192 datasheet
 SBFS031F, Figure 78(a), p.56; TI puts the capacitor first) and Murata's coax output
 (DA100 datasheet, Figure 2, p.3: buffer → 0.1 µF → 620 Ω → 75 Ω shunt with the
@@ -242,7 +242,7 @@ any series resistor + R301 of about 240 Ω with these values (with 247.5 Ω and
 R302 = 107.6 Ω the source is exactly 75 Ω and the level 0.5 Vpp).
 
 Calculated with that pin, through T301 (our estimate, frequency-domain model at 1 MHz:
-magnetising inductance 2.5 mH, leakage 0.5 µH, 0–50 pF on the secondary):
+magnetising inductance 1.0–2.06 mH, leakage 0.26 µH, 0–50 pF on the secondary):
 
 | Case | VCCO | Pin (mean of high and low) | Source impedance | Into 75 Ω |
 |---|---|---|---|---|
@@ -250,11 +250,11 @@ magnetising inductance 2.5 mH, leakage 0.5 µH, 0–50 pF on the secondary):
 | the Cmod's rail as measured (2026-12-11/12) | 3.28 V | 19 Ω | 75.5 Ω | 0.51 Vpp |
 | slow corner (85 °C) | 3.135 V | 27 Ω | 76.2 Ω | 0.48 Vpp |
 | fast corner (0 °C) | 3.465 V | 14 Ω | 74.9 Ω | 0.55 Vpp |
-| T301 turns ratio ± 5 % | 3.3 V | 19 Ω | 68.2–83.2 Ω | level changes < 0.5 % |
+| T301 turns ratio ± 5 % (assumed; Murata gives no tolerance) | 3.3 V | 19 Ω | 68–83 Ω | level changes < 0.5 % |
 
 All cases are within spec. Open circuit (no load) the output is about 1.0 Vpp. The
-leakage inductance raises the source impedance with frequency: about 75.6 Ω at
-1.5 MHz, 76.1–76.6 Ω at 3.07 MHz, 78–80 Ω at 6.14 MHz and 85–94 Ω at 12.3 MHz (our
+leakage inductance raises the source impedance with frequency: about 75.4 Ω at
+1.5 MHz, 75.5–75.7 Ω at 3.07 MHz, 76–77 Ω at 6.14 MHz and 78–81 Ω at 12.3 MHz (our
 estimate; the ranges are for 0–50 pF on the secondary), fine for 48 kHz (3.07 Mb/s,
 fundamental at 3.07 MHz and below).
 
@@ -265,7 +265,7 @@ at R301's input (a resistor, no rating issue): our earlier model of this cable, 
 from a 29–45 Ω pin with 0.7 ns edges, put it at about 3.5–3.8 V peak at 100 mm; the
 Artix-7 pin's slow-slew edges (about 3 ns rising and 1 ns falling, 20–80 % into 50 Ω, in
 the IBIS model) should ring less (not modelled). C301, R302 and T301's leakage (edge
-≈ 6.5–8 ns) filter it. The pin still sources and sinks only about ±5.8 mA (C301 holds
+≈ 5–6 ns) filter it. The pin still sources and sinks only about ±5.8 mA (C301 holds
 about VCCO/2).
 
 Why these values:
@@ -295,43 +295,51 @@ Why these values:
   the figures above are for that model. A weaker setting has a higher output
   resistance (its model was not read).
 
-T301 (Pulse datasheet T601.G, 10/13, p.1):
+T301 and T302 are both Murata **DA101C** (user, 2026-12-23), so the tests in the
+[status](#coax-daughter-board) ran through a DA101C (Murata datasheet KMP_DA100C_H01,
+p.1, p.5):
 
-- 1:1 ± 5 %, 2.5 mH ± 20 %, leakage ≤ 0.5 µH, rise time ≤ 25 ns, ET ≥ 20 V·µs,
-  isolation 2000 Vrms, 3 dB bandwidth 0.1–55 MHz, return loss ≥ 20 dB (0.1–10 MHz),
-  rated 1–7 Mb/s, 0–70 °C, made for AES3 / IEC 958. 48 kHz S/PDIF is 3.07 Mb/s;
-  96 kHz (6.1 Mb/s) is near the limit and 192 kHz is beyond it (the design mutes it).
-- **Pins:** body 12.70 × 8.89 × 6.35 mm max. Top view: pins 2 and 4 along one long
-  edge, 1 and 3 along the other. **Primary = pins 1–2** (5.08 mm apart), **secondary
-  = pins 3–4**; the windings are 10.16 mm apart across the body. Dots on pins 1 and 3
-  mark the same phase; polarity does not matter for S/PDIF (biphase code). Leads are
-  24 AWG (about 0.51 mm) and fit ordinary perfboard holes.
-- **Wiring:** R301 right at J301-3 (within about 10 mm), so the cable ends in R301.
-  Primary pin 2 and R302 to the coax board's GND (J301-5); secondary pins 3 and 4 only
-  to J302, inside the isolated zone ([Layout](#layout)).
-- **Low-frequency corner:** the 2.5 mH sits across 75.4 Ω ‖ 75 Ω ≈ 37.6 Ω, so
-  f ≈ 2.4 kHz (τ ≈ 66 µs). Droop over the longest constant level, 3 UI: 0.73 % at
-  48 kHz (488 ns; 0.91 % with −20 % inductance), 0.80 % at 44.1 kHz, 1.1 % at
-  32 kHz (our estimate). C301 adds about 1.7 % (corner ≈ 5.6 kHz). Negligible.
+- 1:1, 1.00–2.06 mH, leakage ≤ 0.26 µH, ET ≥ 15 V·µs, isolation 2000 Vrms (flash
+  tested for 1 s), return loss ≥ 46.8 dB (0.1–3 MHz), 0–70 °C, for data rates "to
+  6MHz" (p.2). 48 kHz S/PDIF is 3.07 Mb/s; 96 kHz (6.1 Mb/s) is at the limit and
+  192 kHz is beyond it (the design mutes it).
+- **Pins** (top view, dot at pin 1): 1 and 3 on one side, 6 and 4 opposite them, pins 2
+  and 5 absent. **One winding = pins 1–3** (5.08 mm apart), **the other = pins 4–6**;
+  the two rows are 10.16 mm apart. Dots on pins 1 and 6 mark the same phase; polarity
+  does not matter for S/PDIF (biphase code), and as the ratio is 1:1 either winding may
+  be the isolated one. The body is at most 9.52 mm across the rows × 9.00 mm along them,
+  6.35 mm high, so the pins stand just outside it.
+- **Holes:** the pins are 0.53–0.63 × 0.20–0.30 mm (about 0.70 mm across the diagonal at
+  most) and fit ordinary perfboard holes; Murata's 1.20 mm holes are for a printed
+  circuit board.
+- **Wiring** (T301): R301 right at J301-3 (within about 10 mm), so the cable ends in
+  R301. One of pins 1 and 3 to node A, the other and R302 to the coax board's GND
+  (J301-5); pins 4 and 6 only to J302, inside the isolated zone ([Layout](#layout)). T302
+  is wired the other way round: pins 1 and 3 to J303, pins 4 and 6 to the board side.
+  Which pin of a winding takes the signal does not matter: the schematics show pins 1 and
+  6, but in the layout, seen from above, the signal falls on pins 3 and 4 (T301: node A
+  on 3, J302's tip on 4; T302: J303's tip on 3, R303 and C302 on 4).
+- **Low-frequency corner:** the 1.00–2.06 mH sits across 75.4 Ω ‖ 75 Ω ≈ 37.6 Ω, so
+  f ≈ 2.9–6.0 kHz (τ ≈ 55–27 µs). Droop over the longest constant level, 3 UI, at most
+  (1.00 mH): 1.8 % at 48 kHz (488 ns), 2.0 % at 44.1 kHz, 2.7 % at 32 kHz (our
+  estimate). C301 adds about 1.7 % (corner ≈ 5.6 kHz). Negligible.
 - **Core:** at most about 0.52 V × 732 ns ≈ 0.38 V·µs (open circuit, 32 kHz) against
-  the 20 V·µs rating (our estimate).
-- **Edges:** the leakage inductance sets the output edge: τ ≈ 0.5 µH / (75.4 + 75) Ω
-  ≈ 3.3 ns, about 6.5–8 ns 10–90 % (our estimate); Pulse's limit is 25 ns. Both are
-  well under the 0.4 UI = 65 ns that a third-party summary of IEC 60958-3 quotes (the
-  standard itself was not read).
-- **Common-mode rejection** (Pulse graph): about 74 dB at 0.1 MHz, 70 dB at 1 MHz,
-  60 dB at 3 MHz, 50 dB at 6 MHz, 39 dB at 10 MHz. Inter-winding capacitance is not
-  specified; our estimate is 10–30 pF, which at 50 Hz is over 100 MΩ.
-- **Availability (2026-12-01):** DigiKey 553-1580-5-ND **active**, 3,619 in stock,
-  €5.16 (qty 1); Newark lists stock too. Farnell no longer stocks it. The older
-  non-RoHS **PE-65612 (no NL) is obsolete**: do not order it. The coax board needs two
-  (T301, T302).
-- **Alternative:** Murata **DA102C** (1:1, 2.00–3.90 mH, leakage ≤ 0.65 µH, ET
-  ≥ 20 V·µs, 2 kVrms; DigiKey 811-2662-ND, active, 2026-12-01). **Not pin-compatible:**
-  6-pin DIL footprint 9.52 × 9.00 mm, rows 10.16 mm apart, primary pins 1–3,
-  secondary 4–6, pins 2 and 5 absent, dots on 1 and 6, 1.20 mm holes. The DA101C
-  (1.00–2.06 mH) also works (corner about 6 kHz; our estimate). Use the through-hole
-  C parts; the surface-mount MC versions are "not recommended for new designs".
+  the 15 V·µs rating (our estimate).
+- **Edges:** the leakage inductance alone gives τ ≈ 0.26 µH / (75.4 + 75) Ω ≈ 1.7 ns,
+  about 4 ns 10–90 %; with the pin's own slow-slew edge (about 3 ns rising, 20–80 %)
+  about 5–6 ns (our estimate). That is well under the 0.4 UI = 65 ns that a third-party
+  summary of IEC 60958-3 quotes (the standard itself was not read).
+- **Common-mode rejection:** 52.1 dB typical (100 kHz, 110 Ω). Inter-winding capacitance
+  is not specified; our estimate is 10–30 pF, which at 50 Hz is over 100 MΩ.
+- **Check before soldering:** pins 1–3 and 4–6 each read close to 0 Ω, and the two pairs
+  are open to each other.
+- **Alternatives:** Murata **DA102C** (1:1, 2.00–3.90 mH, leakage ≤ 0.65 µH, ET
+  ≥ 20 V·µs; same package and pins; DigiKey 811-2662-ND, active, 2026-12-01), and Pulse
+  **PE-65612NL**, the part first planned (1:1 ± 5 %, 2.5 mH ± 20 %, leakage ≤ 0.5 µH, ET
+  ≥ 20 V·µs, 2000 Vrms; DigiKey 553-1580-5-ND, active, 2026-12-01). The Pulse part uses
+  the same four holes, but its windings are pins 1–2 and 3–4 and its body is 12.70 ×
+  8.89 mm. Do not order its older non-RoHS version PE-65612 (no NL), which is obsolete,
+  or the DA100 series' surface-mount MC versions ("not recommended for new designs").
 
 ## Coax input: isolated
 
@@ -347,7 +355,7 @@ up to 3.3 V logic.
 |---|---|---|---|
 | J305 | panel RCA, insulated from the panel (as J304) | panel | coax S/PDIF input |
 | J303 | 2-way screw terminal (as J302) | 5.08 mm, holes 1.3 mm | end of the pair from J305 |
-| T302 | Pulse PE-65612NL (same part as T301) | through-hole | **mandatory** input isolation |
+| T302 | Murata DA101C (same part as T301) | through-hole | **mandatory** input isolation |
 | R303 | 75 Ω, 1 % | through-hole | termination across T302's board-side winding (IEC: 75 Ω ± 5 %) |
 | C302 | 100 nF X7R | through-hole | AC coupling to +IN |
 | R304 | 10 kΩ | through-hole | biases +IN to VREF |
@@ -372,7 +380,7 @@ How it works:
 - J305 → twisted pair (≤ 15 cm, as for J304) → J303 → T302's line-side winding. The
   line side, like T301's isolated winding, has no link to board GND. R303 terminates
   the line on the board-side winding; one end of that winding goes to board GND. With
-  75 Ω ‖ 75 Ω the low corner is again about 2.4 kHz (our estimate).
+  75 Ω ‖ 75 Ω the low corner is again about 2.9–6.0 kHz (our estimate).
 - C302 removes any DC level, and R304 centres the signal on VREF.
 - R305/R306/R307 put −IN about 20 mV above VREF (1.640 V and 1.660 V). With no input
   the output therefore sits low instead of chattering. A real signal swings
@@ -490,12 +498,11 @@ Scope points:
 
 ## Sources
 
-- Pulse Electronics T601.G (10/13), PE-65612NL: p.1 specifications, pin layout,
-  CMR graph; p.2 application circuits. DigiKey 553-1580-5-ND stock and lifecycle,
-  read 2026-12-01.
-- Murata, DA100C series datasheet KMP_DA100C_H01: p.1 DA101C/DA102C specifications,
-  p.3 Figure 2 (coax output), p.5 package and pins. DigiKey 811-2662-ND, read
-  2026-12-01.
+- Murata, DA100 series datasheet KMP_DA100C_H01 (read again 2026-12-23): p.1
+  DA101C/DA102C specifications, p.2 data rate, p.3 Figure 2 (coax output), p.5 package,
+  pins and footprint. DigiKey 811-2662-ND (DA102C), read 2026-12-01.
+- Pulse Electronics T601.G (10/13), PE-65612NL (the alternative): p.1 specifications,
+  pin layout. DigiKey 553-1580-5-ND lifecycle, read 2026-12-01.
 - Phoenix Contact, MKDS 1,5/ 2-5,08 (1715721) datasheet: pitch, wire range, pin size,
   1.3 mm hole. Same Sky TB007-508 datasheet (2024-09-12).
 - Neutrik (Rean) NYS367 (insulating washers; retailer data) and Altronics P0219
