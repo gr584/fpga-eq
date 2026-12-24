@@ -199,6 +199,12 @@ static cJSON *sensors_json(const fpga_sensors_t *s, uint32_t clk_hz)
     const bool x = s->xadc_ok;
     cJSON_AddNumberToObject(o, "seq", s->seq);
     cJSON_AddNumberToObject(o, "format", s->version);
+    char build[FPGA_BUILD_NAME_MAX];
+    if (fpga_build_name(build, s->build_id)) {
+        cJSON_AddStringToObject(o, "build", build);
+    } else {
+        cJSON_AddNullToObject(o, "build");
+    }
     cJSON_AddBoolToObject(o, "xadc_valid", x);
     add_number_or_null(o, "temperature_c", x, fpga_sens_temp_c(s));
     add_number_or_null(o, "vccint_v", x, fpga_sens_supply_v(s, FPGA_SENS_VCCINT));
@@ -379,9 +385,10 @@ static esp_err_t get_debug_record(httpd_req_t *req)
     }
     uint8_t spkt[FPGA_SENSORS_PACKET];
     fpga_sensors_t sens;
-    if (fpga_link_last_sensor_packet(spkt, &sens)) {
+    const size_t slen = fpga_link_last_sensor_packet(spkt, &sens);
+    if (slen) {
         char text[2 * FPGA_SENSORS_PACKET + 1];
-        hex(text, spkt, sizeof spkt);
+        hex(text, spkt, slen);
         cJSON *so = cJSON_AddObjectToObject(o, "sensors");
         cJSON_AddStringToObject(so, "packet", text);
         cJSON_AddItemToObject(so, "decoded", sensors_json(&sens, len ? st.clk_hz : 0));

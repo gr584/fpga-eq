@@ -158,11 +158,40 @@ def test_sensors_v2():
     assert abs(sn.osc_hz(clk_hz) / x501 - 1) < 0.2e-6       # count quantisation: 0.11 ppm
     assert abs(sn.ref_hz(clk_hz) / 12e6 - 1 + 10e-6) < 0.2e-6
     assert "watchdog resets" in sn.line(clk_hz)
+    assert sn.build_id == 0 and sn.build is None        # no identifier before format 3
     # format 1 (the 12 MHz build): the oscillator counted against the system clock
     p[1] = 1
     p[14:18] = (34_000_000).to_bytes(4, "little")
     sn = pr.Sensors.parse(9, bytes(p))
     assert not sn.counts_ref and sn.osc_hz(98_307_692) == 34_000_000 * 98_307_692 / gate
+
+
+def test_sensors_v3_build():
+    """Format 3 adds the build identifier; both lengths are accepted on the wire."""
+    def packet(p: bytes, seq: int) -> bytes:
+        body = bytes([pr.T_SENS, seq, len(p)]) + p
+        return pr.SYNC + body + pr.crc16(body).to_bytes(2, "big")
+
+    p = bytearray(range(100, 100 + pr.LEN_SENS))
+    p[0], p[1] = 0b111, 3
+    p[24:28] = (0xD0EC0E0E).to_bytes(4, "little")
+    old = bytearray(p[:pr.LEN_SENS_V2])
+    old[1] = 2
+    parser = pr.Parser()
+    parser.feed(packet(bytes(p), 1) + packet(bytes(old), 2))
+    new, prev = parser.sensors
+    assert parser.crc_errors == parser.skipped == 0
+    assert (new.version, new.build_id, new.build) == (3, 0xD0EC0E0E, "0ec0e0e-dirty")
+    assert new.counts_ref and "build 0ec0e0e-dirty" in new.line(90_625_000)
+    assert (prev.version, prev.build) == (2, None) and "build unknown" in prev.line(90_625_000)
+    assert new.raw == prev.raw and new.wd_resets == prev.wd_resets
+
+
+def test_build_name():
+    assert pr.build_name(0xC0EC0E0E) == "0ec0e0e"
+    assert pr.build_name(0xD0000001) == "0000001-dirty"
+    for unknown in (0, 0xFFFFFFFF, 0x00EC0E0E, 0xB0EC0E0E, 0xE0EC0E0E):
+        assert pr.build_name(unknown) is None
 
 
 def test_eq_upload_frames():

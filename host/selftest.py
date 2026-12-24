@@ -869,6 +869,7 @@ def sensors_check(link: Link, args) -> int:
             break
         link.pump(0.5)
     print("  " + sn.line(clk_hz))
+    print(f"       FPGA build: {sn.build or 'unknown (no identifier in the bitstream)'}")
     ok = True
 
     def chk(name, good, text):

@@ -33,7 +33,7 @@ checks).
 |---|---|
 | [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: `cmoda7_clock`, `eq_board_core` (with `G_SENSORS`, `G_OUT_DIV` 1888, `G_LANES` 4), one OSERDESE2 per S/PDIF output, the UART output registers (in the IOB), LED mapping (LD2 = the PLL's LOCKED), the 12 MHz's BUFG |
 | [`rtl/cmoda7_clock.vhd`](rtl/cmoda7_clock.vhd) | Clock plan D: the PLL on X501 (90.625 and 362.5 MHz), the reset from its lock, lock losses since configuration, and a watchdog on CFGMCLK (STARTUPE2) that resets the PLL while it stays unlocked |
-| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the `V` command: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters (sensor format 2) |
+| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the `V` command: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters, the build identifier from USR_ACCESS (sensor format 3) |
 | [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 50 MHz, 12 MHz and CFGMCLK clocks, the clock crossings (12 MHz count, watchdog count, LOCKED), false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
 | [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (both done on the board) |
@@ -114,7 +114,7 @@ be tested here), so without X501 nothing runs: no UART, no status; LD2 (LOCKED, 
 register) is then dark. A watchdog on CFGMCLK, the FPGA's configuration oscillator
 (65 MHz ± 50 %, through STARTUPE2), resets the PLL whenever it has stayed unlocked for
 2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts or comes
-back. The sensor packet (`V`, format 2) reports the lock losses and watchdog resets since
+back. The sensor packet (`V`) reports the lock losses and watchdog resets since
 configuration, and X501's frequency from a count of the 12 MHz (with the 12 MHz as the
 reference; `host/selftest.py --sensors`).
 
@@ -133,6 +133,14 @@ the timing summary, and fails if Vivado fails, DRC reports an error, a pin is no
 `cmoda7.xdc` puts it, an output register or serializer is not in its IOB, or any setup or hold slack
 is negative. Products in `cmoda7/build/` (git-ignored): `cmoda7_top.bit`,
 `cmoda7_top.mcs` (4 MB, SPI x4) and the reports.
+
+**Build identifier:** `build.sh` writes the git commit into the bitstream, in the FPGA's
+USR_ACCESS register: the hash's first 7 digits, marked dirty if a tracked file differs
+from the commit (as in the XIAO's firmware version) or if `rtl/` or `cmoda7/` has an
+untracked file. The design reads it back (`cmoda7_sensors`), so
+`host/selftest.py --sensors` prints it and the XIAO's page shows it next to its own
+firmware version. It is a bitstream property, not logic: a new commit changes neither the
+netlist nor the timing. For a clean identifier commit first, then build.
 
 `program.sh --flash` lets Vivado load its own SPI-programming design, writes and
 verifies the flash, then reboots the FPGA from it (up to 4–5 minutes, mostly the erase).
@@ -278,3 +286,9 @@ crossfade, bypass and edit, and the generator's waveforms. Then written to the f
 from it: `--sensors` (the rail 3.284 V) and the tone, glitch and mute checks at 44.1 and
 48 kHz pass again. Not done: the level at
 J304 on a scope, a soak on the new pin, input 2 (DIP pin 21, not connected).
+
+2026-12-24, **the build identifier** (sensor format 3), a build with uncommitted changes
+on commit 2c70782: setup +2.889 ns, hold +0.024 ns. Loaded into SRAM, not written to the
+flash: `--sensors` passes and reports the build `2c70782-dirty`, the same value as
+USR_ACCESS over JTAG (0xD2C70782), and `--no-audio` passes at every rate. Not done: the
+XIAO reading it (its firmware has to be updated first).

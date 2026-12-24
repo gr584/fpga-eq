@@ -1,6 +1,7 @@
 -- Cmod A7 board sensors for eq_board_core's 'V' packet (G_SENSORS): the FPGA's XADC
 -- (die temperature, VCCINT, VCCAUX, VCCBRAM, and the two DIP analog inputs), a
--- frequency count of the board's 12 MHz, and the PLL's lock counters (cmoda7_clock).
+-- frequency count of the board's 12 MHz, the PLL's lock counters (cmoda7_clock) and the
+-- build identifier.
 --
 -- XADC: continuous sequencer over the calibration, temperature, VCCINT, VCCAUX,
 -- VCCBRAM, VAUX4 (DIP pin 15) and VAUX12 (DIP pin 16), each the average of 16 samples;
@@ -22,11 +23,18 @@
 -- The host takes the 12 MHz as the reference: X501 = 12 MHz * gate / count * 16 / 29.
 -- Nothing else uses the 12 MHz: without it the count is 0 and the design runs on.
 --
+-- Build identifier: the git commit the bitstream was built from, read from the FPGA's
+-- USR_ACCESS configuration register (USR_ACCESSE2). cmoda7/build.sh sets it as a
+-- bitstream property (BITSTREAM.CONFIG.USR_ACCESS), so it is not part of the logic and a
+-- new commit changes neither synthesis nor placement. Bits 27..0 = the commit hash's
+-- first 7 hex digits, bits 31..28 = x"C" a clean build, x"D" built with uncommitted
+-- changes; any other value of bits 31..28 (0 when the property was not set) = unknown.
+--
 -- sens (byte i = sens(8i+7 downto 8i), little-endian fields):
 --   0      b0 XADC results read (at least one sequence), b1 a 12 MHz gate done,
 --          b2 the PLL is locked (synchronised; always 1 while the core runs)
---   1      sensor format version (2; 1 was the 12 MHz build: X501 counted in 14..17,
---          the trial PLL's lock losses since reset in 22)
+--   1      sensor format version (3; 2 had no bytes 24..27; 1 was the 12 MHz build:
+--          X501 counted in 14..17, the trial PLL's lock losses since reset in 22)
 --   2..3   temperature   4..5 VCCINT   6..7 VCCAUX   8..9 VCCBRAM
 --   10..11 VAUX4 (DIP pin 15)   12..13 VAUX12 (DIP pin 16)
 --          (XADC result registers: the 12-bit result in bits 15..4)
@@ -34,6 +42,7 @@
 --   18..21 the gate, in clk cycles
 --   22     PLL lock losses since configuration (mod 256)
 --   23     watchdog resets of the PLL since configuration (mod 256)
+--   24..27 build identifier (USR_ACCESS, above)
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -97,6 +106,9 @@ architecture rtl of cmoda7_sensors is
 
   signal lk_s     : std_logic_vector(1 downto 0) := (others => '0');
   attribute ASYNC_REG of lk_s : signal is "TRUE";
+
+  signal ua_data  : std_logic_vector(31 downto 0);
+  signal build_id : std_logic_vector(31 downto 0) := (others => '0');
 begin
 
   vauxp <= (4 => vauxp4, 12 => vauxp12, others => '0');
@@ -165,6 +177,17 @@ begin
     end if;
   end process;
 
+  -- Build identifier: constant from the end of configuration, so one register is enough.
+  u_usr : USR_ACCESSE2
+    port map (CFGCLK => open, DATA => ua_data, DATAVALID => open);
+
+  p_build : process (clk)
+  begin
+    if rising_edge(clk) then
+      build_id <= ua_data;
+    end if;
+  end process;
+
   -- 12 MHz: binary counter and its Gray code, in its own domain.
   p_cref : process (clk_ref)
   begin
@@ -211,7 +234,7 @@ begin
   begin
     sens <= (others => '0');
     sens(2 downto 0)  <= lk_s(1) & ref_ok & x_ok;
-    sens(15 downto 8) <= x"02";
+    sens(15 downto 8) <= x"03";
     for i in 0 to 5 loop
       sens(16 * i + 31 downto 16 * i + 16) <= res(i);
     end loop;
@@ -219,6 +242,7 @@ begin
     sens(175 downto 144) <= std_logic_vector(GATE_U);
     sens(183 downto 176) <= std_logic_vector(n_loss);
     sens(191 downto 184) <= std_logic_vector(n_wd);
+    sens(223 downto 192) <= build_id;
   end process;
 
 end architecture;

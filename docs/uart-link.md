@@ -290,27 +290,31 @@ FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selfte
 Status records (type `T` 0x54, 70 bytes): every 4096 outputs (85 ms) and after each `T`
 command; `seq` counts them. A packet that does not fit into the FIFO is skipped whole
 (status byte 35). The build has the board sensors (since 2026-12-11), so each `V`
-command also gets one **sensor packet** (type `V` 0x56, 24-byte payload, 31 bytes, its
+command also gets one **sensor packet** (type `V` 0x56, 28-byte payload, 35 bytes, its
 own `seq`), sent after any status record that is due:
 
-    A5 5A 56 seq 24 payload[24] crc_hi crc_lo
+    A5 5A 56 seq 28 payload[28] crc_hi crc_lo
 
 | Byte | Sensor packet field (little-endian; [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) fills them) |
 |---|---|
 | 0 | b0 XADC results valid (at least one sequence read), b1 count valid (a gate done), b2 the PLL is locked |
-| 1 | sensor format version (2 since 2026-12-12, clock plan D; 1 in the 12 MHz build) |
+| 1 | sensor format version (3 since 2026-12-24; 2 from 2026-12-12, clock plan D, with 24 bytes: no build identifier; 1 in the 12 MHz build) |
 | 2..13 | XADC result registers (12-bit result in bits 15..4): die temperature, VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16) |
 | 14..17 | the board's 12 MHz cycles in the last gate (format 1: the oscillator X501's) |
 | 18..21 | the gate, in system clock cycles (2^26: 0.74 s at 90.625 MHz) |
 | 22 | PLL lock losses since configuration (mod 256; format 1: the trial PLL's, since reset) |
 | 23 | watchdog resets of the PLL since configuration (mod 256; format 1: 0) |
+| 24..27 | build identifier: the git commit the bitstream was built from. Bits 27..0 = the hash's first 7 hex digits; bits 31..28 = 0xC clean, 0xD built with uncommitted changes, anything else unknown. From the FPGA's USR_ACCESS register, which [`cmoda7/build.sh`](../cmoda7/README.md#build-and-program) sets |
 
 `selftest_proto.Sensors` converts them (temperature = code × 503.975 / 4096 − 273.15 °C,
 supplies = code / 4096 × 3 V, DIP pins = code / 4096 × 3.32 V through the board's
 divider; X501 = 12 MHz × gate / count × 50 MHz / clock, the 12 MHz taken as the
 reference, because the system clock comes from X501; format 1: X501 = count × clock /
-gate); `host/selftest.py --sensors` reads and checks them. Hosts that don't know the
-type skip it (the XIAO's parser does). Format versions 1 and 2 of the status record
+gate) and writes the build identifier as `git describe` does (`0ec0e0e`,
+`0ec0e0e-dirty`); `host/selftest.py --sensors` reads and checks them. The parsers take
+formats 1 and 2 (24 bytes) too, with the build unknown; an older host skips a
+packet of a length it doesn't know, so update the hosts (the XIAO) before the FPGA.
+Format versions 1 and 2 of the status record
 also had audio packets (`S` 0x53 stereo, `A` 0x41 / `B` 0x42 mono, 16 frames each);
 versions 3 to 5 have none.
 

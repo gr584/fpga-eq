@@ -9,7 +9,7 @@
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'. 'V' answers with a sensor packet
- * (format 2) of plausible fixed readings.
+ * (format 3) of plausible fixed readings.
  */
 #include "fpga_transport.h"
 
@@ -100,7 +100,7 @@ static uint16_t xadc(double code)
 }
 
 /* The Cmod A7's answer to 'V': 41 degC, nominal supplies, 3.28 V on DIP 15, nothing on
- * DIP 16, X501 at +2.4 ppm, PLL locked since configuration. */
+ * DIP 16, X501 at +2.4 ppm, PLL locked since configuration, build 0123abc-dirty. */
 static void emit_sensors(void)
 {
     const double ppm = 2.4;
@@ -109,11 +109,12 @@ static void emit_sensors(void)
         .xadc_ok = true,
         .count_ok = true,
         .pll_locked = true,
-        .version = 2,
+        .version = FPGA_SENSORS_VERSION,
         .raw = {xadc((41.0 + 273.15) * 4096 / 503.975), xadc(1.0 / 3 * 4096),
                 xadc(1.8 / 3 * 4096), xadc(1.0 / 3 * 4096),
                 xadc(3.28 / FPGA_DIP_AIN_DIVIDER * 4096), 0},
         .gate = GATE_A7,
+        .build_id = 0xD0123ABC,
         .count = (uint32_t)(FPGA_REF_NOMINAL_HZ * GATE_A7 / s_st.clk_hz / (1 + ppm * 1e-6) + 0.5),
     };
     uint8_t pkt[FPGA_SENSORS_PACKET];

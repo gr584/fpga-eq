@@ -56,10 +56,10 @@
 -- recording of the S/PDIF output.)
 --
 -- Board sensors (G_SENSORS, on in cmoda7_top): 'V' asks for one sensor packet, "A5 5A
--- 56 seq 24 payload crc_hi crc_lo" with its own sequence counter, sent after any pending
+-- 56 seq 28 payload crc_hi crc_lo" with its own sequence counter, sent after any pending
 -- status record. The payload is the `sens` port's LEN_SENS bytes (byte i = sens(8i+7
 -- downto 8i)), taken in one clock as the packet starts; the board top fills them
--- (supply voltages, temperature, oscillator count and PLL lock:
+-- (supply voltages, temperature, oscillator count, PLL lock and the build identifier:
 -- cmoda7/rtl/cmoda7_sensors.vhd). Without G_SENSORS 'V' goes to the generator like any
 -- unknown letter and is rejected.
 library ieee;
@@ -246,7 +246,7 @@ architecture rtl of eq_board_core is
   signal sn_seq    : unsigned(7 downto 0) := (others => '0');
   type sn_arr_t is array (0 to LEN_SENS - 1) of byte_t;
   signal sens_snap : sn_arr_t := (others => (others => '0'));
-  constant SN_PKT_BYTES : natural := LEN_SENS + 7;      -- 29
+  constant SN_PKT_BYTES : natural := LEN_SENS + 7;      -- 35
   type st_arr_t is array (0 to LEN_STATUS - 1) of byte_t;
   signal st_arr    : st_arr_t;
 

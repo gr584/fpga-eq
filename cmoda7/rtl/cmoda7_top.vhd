@@ -45,8 +45,8 @@
 --
 -- Board sensors ('V' command, cmoda7_sensors): the XADC's temperature and supplies, DIP
 -- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the board's 12 MHz
--- counted against the core clock (so against X501), and the PLL's lock losses and
--- watchdog resets.
+-- counted against the core clock (so against X501), the PLL's lock losses and watchdog
+-- resets, and the git commit the bitstream was built from (set by cmoda7/build.sh).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;

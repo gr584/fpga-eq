@@ -35,6 +35,7 @@ static uint32_t s_count;
 static uint32_t s_wrong_version;
 static fpga_sensors_t s_sens;
 static uint8_t s_sens_packet[FPGA_SENSORS_PACKET];
+static size_t s_sens_packet_len;
 static int64_t s_sens_us;
 static uint32_t s_sens_count;
 static int64_t s_sens_asked_us;         /* when the last 'V' went out (0: never) */
@@ -62,9 +63,12 @@ static void on_sensors(const fpga_sensors_t *s, const uint8_t *packet, size_t le
 {
     s_sens = *s;
     memcpy(s_sens_packet, packet, len);
+    s_sens_packet_len = len;
     s_sens_us = esp_timer_get_time();
     if (s_sens_count++ == 0) {
-        ESP_LOGI(TAG, "first sensor packet (format %u)", s->version);
+        char build[FPGA_BUILD_NAME_MAX];
+        ESP_LOGI(TAG, "first sensor packet (format %u), FPGA build %s", s->version,
+                 fpga_build_name(build, s->build_id) ? build : "unknown");
     }
 }
 
@@ -144,7 +148,7 @@ bool fpga_link_sensors(fpga_sensors_t *s, uint32_t *age_ms)
 size_t fpga_link_last_sensor_packet(uint8_t buf[FPGA_SENSORS_PACKET], fpga_sensors_t *s)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const size_t len = s_sens_count ? FPGA_SENSORS_PACKET : 0;
+    const size_t len = s_sens_packet_len;
     memcpy(buf, s_sens_packet, len);
     *s = s_sens;
     xSemaphoreGive(s_lock);

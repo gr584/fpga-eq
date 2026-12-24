@@ -1,6 +1,7 @@
 /* The FPGA's UART protocol; see fpga_proto.h. Mirrors host/selftest_proto.py. */
 #include "fpga_proto.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static uint16_t get16(const uint8_t *p) { return (uint16_t)(p[0] | p[1] << 8); }
@@ -186,8 +187,10 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_MAX], const fpga_status_t *st)
     out[6 + FPGA_STATUS_LEN] = (uint8_t)crc;
 }
 
-void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *p)
+void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *payload, size_t len)
 {
+    uint8_t p[FPGA_SENSORS_LEN] = {0};
+    memcpy(p, payload, len < sizeof p ? len : sizeof p);
     memset(s, 0, sizeof *s);
     s->seq = seq;
     s->xadc_ok = p[0] & 1;
@@ -201,6 +204,7 @@ void fpga_sensors_decode(fpga_sensors_t *s, uint8_t seq, const uint8_t *p)
     s->gate = get32(&p[18]);
     s->pll_losses = p[22];
     s->wd_resets = p[23];
+    s->build_id = get32(&p[24]);
 }
 
 void fpga_sensors_packet(uint8_t out[FPGA_SENSORS_PACKET], const fpga_sensors_t *s)
@@ -220,9 +224,22 @@ void fpga_sensors_packet(uint8_t out[FPGA_SENSORS_PACKET], const fpga_sensors_t 
     put32(&p[18], s->gate);
     p[22] = s->pll_losses;
     p[23] = s->wd_resets;
+    put32(&p[24], s->build_id);
     const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_SENSORS_LEN, 0xFFFF);
     out[5 + FPGA_SENSORS_LEN] = (uint8_t)(crc >> 8);
     out[6 + FPGA_SENSORS_LEN] = (uint8_t)crc;
+}
+
+bool fpga_build_name(char out[FPGA_BUILD_NAME_MAX], uint32_t build_id)
+{
+    const uint32_t kind = build_id >> 28;
+    if (kind != 0xC && kind != 0xD) {
+        out[0] = '\0';
+        return false;
+    }
+    snprintf(out, FPGA_BUILD_NAME_MAX, "%07lx%s", (unsigned long)(build_id & 0x0FFFFFFF),
+             kind == 0xD ? "-dirty" : "");
+    return true;
 }
 
 static unsigned sens_code(const fpga_sensors_t *s, int i)
@@ -273,11 +290,11 @@ void fpga_parser_init(fpga_parser_t *p)
 }
 
 /* Payload lengths accepted (status: format 5 and older, so a host can report the
- * version mismatch), as selftest_proto.LEN_OK. */
+ * version mismatch; sensors: format 3 and older), as selftest_proto.LEN_OK. */
 static bool len_ok(uint8_t type, uint8_t len)
 {
     return (type == FPGA_T_STATUS && (len == 63 || len == 62 || len == 57 || len == 42)) ||
-           (type == FPGA_T_SENSORS && len == FPGA_SENSORS_LEN);
+           (type == FPGA_T_SENSORS && (len == FPGA_SENSORS_LEN || len == FPGA_SENSORS_LEN_V2));
 }
 
 static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void *ctx)
@@ -324,7 +341,7 @@ static void scan(fpga_parser_t *p, fpga_status_cb cb, fpga_sensors_cb scb, void 
         p->packets++;
         if (type == FPGA_T_SENSORS) {
             fpga_sensors_t s;
-            fpga_sensors_decode(&s, seq, &b[i + 5]);
+            fpga_sensors_decode(&s, seq, &b[i + 5], len);
             if (scb) {
                 scb(&s, &b[i], end - i, ctx);
             }

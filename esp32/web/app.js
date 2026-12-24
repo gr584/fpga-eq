@@ -65,6 +65,7 @@ function renderSensors(s) {
   none.hidden = true;
   $("sens-list").hidden = false;
 
+  setText("fpga-build", n.build || "unknown");
   if (n.xadc_valid) {
     setText("sens-temp", `${n.temperature_c.toFixed(1)} °C`,
             inLimits(n.temperature_c, "temperature_c") ? "" : "warn");

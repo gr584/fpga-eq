@@ -16,8 +16,8 @@ CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
                Version 1 (len 42), 2 and 3 (len 57) and 4 (len 62) records are parsed
                too, so the host can report the version mismatch.
 
-    'V' (0x56) board sensors, len 24 (see Sensors), only in answer to a 'V' command;
-               its own sequence counter.
+    'V' (0x56) board sensors, len 28 (see Sensors), only in answer to a 'V' command;
+               its own sequence counter. Format versions 1 and 2 (len 24) are parsed too.
 
 Format versions 1 and 2 also sent the 48 kHz output as audio packets ('S', 'A', 'B');
 version 3 has none: the audio is checked on a recording of the S/PDIF output
@@ -78,9 +78,10 @@ LEN_STATUS_V4 = 62      # format version 4 (no EQ kind byte)
 LEN_STATUS_V3 = 57      # format versions 2 and 3
 LEN_STATUS_V1 = 42      # status record of format version 1 (old self-test bitstream)
 T_SENS = 0x56
-LEN_SENS = 24           # sensor packet, format 1
+LEN_SENS = 28           # sensor packet, format 3
+LEN_SENS_V2 = 24        # formats 1 and 2 (no build identifier)
 LEN_OK = {T_STATUS: (LEN_STATUS, LEN_STATUS_V4, LEN_STATUS_V3, LEN_STATUS_V1),
-          T_SENS: (LEN_SENS,)}
+          T_SENS: (LEN_SENS, LEN_SENS_V2)}
 ST_VERSION = 5
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
@@ -320,9 +321,20 @@ DIP_AIN_DIVIDER = 3.32
 
 
 # Clock plan D on the Cmod A7: the system clock is the 50 MHz oscillator X501 through a
-# PLL; the sensor packet (format 2) counts the board's 12 MHz against it.
+# PLL; the sensor packet (format 2 on) counts the board's 12 MHz against it.
 OSC_NOMINAL_HZ = 50_000_000
 REF_NOMINAL_HZ = 12_000_000
+
+
+def build_name(build_id: int) -> str | None:
+    """The git commit in a build identifier (cmoda7/build.sh writes it into the
+    bitstream): bits 27..0 = the hash's first 7 hex digits, bits 31..28 = 0xC clean, 0xD
+    built with uncommitted changes. As git describe writes it ("0ec0e0e",
+    "0ec0e0e-dirty"); None if there is none."""
+    kind = build_id >> 28
+    if kind not in (0xC, 0xD):
+        return None
+    return f"{build_id & 0xFFFFFFF:07x}" + ("-dirty" if kind == 0xD else "")
 
 
 @dataclass
@@ -330,7 +342,8 @@ class Sensors:
     """A board sensor packet ('V'; cmoda7/rtl/cmoda7_sensors.vhd). Little-endian:
 
         0      b0 XADC results valid, b1 count valid, b2 the PLL is locked
-        1      format version (2; 1 = the Cmod A7's 12 MHz build, below)
+        1      format version (3; 2 = without bytes 24..27; 1 = the Cmod A7's 12 MHz
+               build, below)
         2..13  XADC result registers (12-bit result in bits 15..4): temperature,
                VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16)
         14..17 the board's 12 MHz cycles in the last gate (version 1: the oscillator X501's)
@@ -338,8 +351,9 @@ class Sensors:
         22     PLL lock losses since configuration (mod 256; version 1: the trial PLL's,
                since reset)
         23     watchdog resets of the PLL since configuration (mod 256; version 1: 0)
+        24..27 build identifier (build_name(); 0 before version 3)
 
-    Version 2 runs on X501 (clock plan D), so the count compares the 12 MHz with X501:
+    Versions 2 and 3 run on X501 (clock plan D), so the count compares the 12 MHz with X501:
     X501 = 12 MHz * gate / count * 50 MHz / clk_hz, with the 12 MHz as the reference.
     Version 1 ran on the 12 MHz and counted X501: X501 = count * clk_hz / gate.
 
@@ -352,12 +366,13 @@ class Sensors:
     osc_ok: bool                # the count is valid (a gate completed)
     version: int
     raw: tuple                  # the six result registers, as read
-    osc_count: int              # the count field (version 2: 12 MHz cycles)
+    osc_count: int              # the count field (version 2 on: 12 MHz cycles)
     gate: int
     pll_locked: bool
     pll_losses: int
     payload: bytes              # the packet's payload as received
     wd_resets: int = 0
+    build_id: int = 0
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Sensors":
@@ -366,11 +381,16 @@ class Sensors:
                    osc_count=struct.unpack_from("<I", p, 14)[0],
                    gate=struct.unpack_from("<I", p, 18)[0],
                    pll_locked=bool(p[0] & 4), pll_losses=p[22], wd_resets=p[23],
+                   build_id=struct.unpack_from("<I", p, 24)[0] if len(p) >= LEN_SENS else 0,
                    payload=bytes(p))
 
     @property
+    def build(self) -> str | None:
+        return build_name(self.build_id)
+
+    @property
     def counts_ref(self) -> bool:
-        """The count is the 12 MHz's (version 2), not X501's (version 1)."""
+        """The count is the 12 MHz's (version 2 on), not X501's (version 1)."""
         return self.version >= 2
 
     def code(self, i: int) -> int:
@@ -435,7 +455,7 @@ class Sensors:
         else:
             pll = (f"PLL on it {'locked' if self.pll_locked else 'NOT locked'}, "
                    f"{self.pll_losses} lock losses")
-        return f"#{self.seq:3d} sensors: {x}; {o}; {pll}"
+        return f"#{self.seq:3d} sensors: {x}; {o}; {pll}; build {self.build or 'unknown'}"
 
 
 @dataclass

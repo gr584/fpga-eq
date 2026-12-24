@@ -802,7 +802,7 @@ Host sequence for a preset with a new FIR:
 
 ### 8.3 Status format 6
 
-`ST_VERSION` 6; `LEN_STATUS` 63 → 116 (packet 5 + 116 + 2 = 123 bytes, 1.23 ms at 1 Mbaud; about 1.4 kB/s at one record per 85 ms). The FIFO grows to 512 bytes: two records are 246 bytes, which leaves only 8 spare in 256 after the pipeline margin, and a third would not fit.
+`ST_VERSION` 6; `LEN_STATUS` 63 → 120 (packet 5 + 120 + 2 = 127 bytes, 1.27 ms at 1 Mbaud; about 1.5 kB/s at one record per 85 ms). The FIFO grows to 512 bytes: two records are 254 bytes, which with the pipeline margin of 2 fills 256 exactly, and a third would not fit.
 
 The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 0 until F9, and byte 63 b0 = 0 means "no FIR".
 
@@ -821,17 +821,17 @@ The full layout is frozen in F0 and implemented whole in F2: the FIR bytes read 
 | 86 | generator: b0 direct, b4..1 segment index |
 | 87 | sequence count |
 | 88..91 | `out_count` latched at sequence start |
-| 92..115 | board sensors: the 24 bytes of today's `V` packet, same layout (format 2, [cmoda7_sensors.vhd](../cmoda7/rtl/cmoda7_sensors.vhd)); byte 93, their format version, = 0 means "no sensors" |
+| 92..119 | board sensors: the 28 bytes of today's `V` packet, same layout (format 3, with the build identifier in 116..119; [cmoda7_sensors.vhd](../cmoda7/rtl/cmoda7_sensors.vhd)); byte 93, their format version, = 0 means "no sensors" |
 
 **Board sensors move into the record** (user decision, 2026-12-14). The separate packet was there only to leave the record and build of the retired MAX1000 unchanged. Format 6 changes every decoder anyway.
 
 - **No timer and no extra cache.** `cmoda7_sensors` already holds the latest readings: the XADC results are refreshed after every sequence (well under 1 ms), the 12 MHz count every 0.74 s, the PLL's lock and counters at once. Each record carries what the registers hold, at the record's own rate (every 85 ms and per `T`); between updates a value repeats.
-- **Snapshot:** the core still copies all 24 bytes in one clock as the record starts (`sens_snap`), so no 16- or 32-bit field can change while it is being sent.
+- **Snapshot:** the core still copies all 28 bytes in one clock as the record starts (`sens_snap`), so no 16- or 32-bit field can change while it is being sent.
 - **Removed from the core:** `V` (`CMD_SENS`), the packet type `PK_SENS`, its sequence counter and the generic `G_SENSORS`. A board without sensors leaves the `sens` port at its default, all zeros.
 - **Removed from the hosts:** the second packet decoder in `selftest_proto` and `fpga_proto`, and the XIAO's request-and-wait code (`fpga_link_refresh_sensors`). The field decoding and unit conversions stay and read from offset 92.
 - **Kept:** `selftest.py --sensors` (it uses a status record) and the API's `fpga_sensors` object with its values in units, `null` without sensors. Its `seq` and `age_ms` go, as do `link.sensor_packets` and the separate sensor packet in `/api/debug/record`: the record's own apply.
 
-Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 116), `fpga_link.c`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py --sensors`, and the command and record tables in [uart-link.md](uart-link.md#commands). The XIAO's new firmware goes on first, then the FPGA build: today's firmware skips a 116-byte record as garbage, while the new decoders keep accepting the older record lengths, to report the version mismatch. The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
+Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (`FPGA_STATUS_LEN` 63 → 120), `fpga_link.c`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py --sensors`, and the command and record tables in [uart-link.md](uart-link.md#commands). The XIAO's new firmware goes on first, then the FPGA build: today's firmware skips a 120-byte record as garbage, while the new decoders keep accepting the older record lengths, to report the version mismatch. The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
 
 ### 8.4 XIAO side
 
@@ -905,7 +905,7 @@ Updates come **in F2**: `selftest_proto.Status`, `esp32/components/fpga_proto` (
 - **`tb_selftest`:**
   - `fir`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 6, `I 4`.
   - The "must be rejected" list changes to `I` 5 and `W` 8 (or another code that stays invalid), and `V` is rejected in every configuration.
-  - `sensors`: the testbench's byte pattern arrives in bytes 92..115 of the status records, each record one snapshot; zeros with the port left open.
+  - `sensors`: the testbench's byte pattern arrives in bytes 92..119 of the status records, each record one snapshot; zeros with the port left open.
 - **`tb_testgen`:** W 6, W 7, `O`, `P`, safety.
 - The whole existing suite still passes, including the IIR-only `--eq` paths.
 

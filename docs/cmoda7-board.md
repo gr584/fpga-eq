@@ -352,7 +352,7 @@ MMCM for the same frequencies.
     STARTUPE2, 65 MHz ± 50 %): it resets the PLL whenever it has stayed unlocked for
     2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts
     late or comes back.
-  - **The sensor packet** (format 2) reports the PLL's lock losses and the watchdog's
+  - **The sensor packet** reports the PLL's lock losses and the watchdog's
     resets since configuration (not cleared by the design's reset, which each loss
     causes), and counts the 12 MHz against the X501-derived clock: X501 can't be
     counted against a clock made from itself, so the host turns the 12 MHz count into

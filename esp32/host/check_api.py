@@ -122,7 +122,7 @@ def compare_sensors(api: Api, st: dict) -> None:
     clk = rec["decoded"]["clock_hz"]
     osc = n.osc_hz(clk) if n.osc_ok and n.osc_count else None
     ref = n.ref_hz(clk) if n.osc_ok and n.counts_ref and n.osc_count else None
-    py = {"seq": n.seq, "format": n.version, "xadc_valid": n.xadc_ok,
+    py = {"seq": n.seq, "format": n.version, "build": n.build, "xadc_valid": n.xadc_ok,
           "temperature_c": n.temp_c, "vccint_v": n.vccint, "vccaux_v": n.vccaux,
           "vccbram_v": n.vccbram, "dip15_v": n.dip_v(15), "dip16_v": n.dip_v(16),
           "dip15_full_scale": n.dip_full_scale(15), "dip16_full_scale": n.dip_full_scale(16),

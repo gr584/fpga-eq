@@ -2,8 +2,11 @@
 # Reads every rtl/ part plus the Cmod's own RTL (top, sensors) and XDC, then synthesis, opt, place,
 # phys_opt, route, reports, bitstream and the flash image. Ends with CHECK: lines that
 # build.sh evaluates.
+#   argv: the build identifier, 8 hex digits (build.sh; cmoda7/rtl/cmoda7_sensors.vhd)
 set root [file normalize [file join [file dirname [info script]] ..]]
 set part xc7a35tcpg236-1
+set build_id [lindex $argv 0]
+if {![regexp {^[0-9A-Fa-f]{8}$} $build_id]} { error "expected an 8-digit hex build identifier, got '$build_id'" }
 
 foreach f [lsort [glob [file join $root rtl * *.vhd]]] { read_vhdl -vhdl2008 $f }
 foreach f [lsort [glob [file join $root cmoda7 rtl *.vhd]]] { read_vhdl -vhdl2008 $f }
@@ -50,6 +53,9 @@ foreach clk [get_clocks] {
   puts [format "CHECK: clock %-24s period %8.4f ns = %.6f MHz" $clk [get_property PERIOD $clk] [expr {1000.0 / [get_property PERIOD $clk]}]]
 }
 
+# The build identifier: read by the design through USR_ACCESSE2 (cmoda7_sensors).
+set_property BITSTREAM.CONFIG.USR_ACCESS 0x$build_id [current_design]
+puts "CHECK: build identifier [get_property BITSTREAM.CONFIG.USR_ACCESS [current_design]]"
 write_bitstream -force cmoda7_top.bit
 # Flash image for the 4 MB Quad-SPI part (either flash part; programmed by program.sh).
 write_cfgmem -force -format mcs -size 4 -interface SPIx4 -loadbit "up 0x0 cmoda7_top.bit" -file cmoda7_top.mcs

@@ -224,7 +224,7 @@ packet (format in [uart-link.md](uart-link.md#record-format)), and
 
 prints and checks it. `cmoda7/rtl/cmoda7_sensors.vhd` reads the FPGA's XADC (die
 temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16), counts the board's 12 MHz
-over 2^26 cycles of the X501-derived system clock (0.74 s; sensor format 2, since clock
+over 2^26 cycles of the X501-derived system clock (0.74 s; since clock
 plan D on 2026-12-12), from which the host works out X501's frequency, and reports the
 PLL's lock, its lock losses and the watchdog's resets. The first run below, 2026-12-11,
 was on the earlier bring-up build (sensor format 1), which ran on the 12 MHz and counted

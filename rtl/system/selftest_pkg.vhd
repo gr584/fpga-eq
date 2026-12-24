@@ -42,7 +42,7 @@ package selftest_pkg is
   -- own packet type and sequence counter; the payload comes from the board top as is
   -- (cmoda7/rtl/cmoda7_sensors.vhd; layout in host/selftest_proto.py, Sensors)
   constant PK_SENS   : std_logic_vector(7 downto 0) := x"56";  -- 'V'
-  constant LEN_SENS  : natural := 24;                          -- packet = 5 + 24 + 2 = 31 bytes
+  constant LEN_SENS  : natural := 28;                          -- packet = 5 + 28 + 2 = 35 bytes
 
   -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";
