@@ -484,7 +484,9 @@ The Cmod's 3.3 V (VCC3V3) comes from the LTC3569's 0.6 A output, which also feed
 FPGA's I/O banks, the SRAM, the USB chip (FT2232HQ), the LEDs and the button (manual,
 schematic; [cmoda7-board.md](cmoda7-board.md)). Outside the board it is reached only on
 JA-6 and JA-12 (the DIP header has no 3.3 V pin). The manual rates the JA power pins
-for up to 1 A, but only within the regulator's budget.
+for up to 1 A, but only within the regulator's budget. A plan to feed the breadboard's rail
+(row 15) from an AMS1117-3.3 module on VU instead of JA-12 is in
+[power-supply.md](power-supply.md) (not built).
 
 | Load | Supply | Current | Source |
 |---|---|---|---|
