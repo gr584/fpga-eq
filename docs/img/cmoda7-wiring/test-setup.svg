@@ -30,10 +30,10 @@
 <text x="330" y="137" font-size="12" text-anchor="start" fill="#57606a">JA upper row · W201 · input 1</text>
 <text x="510" y="119" font-size="12" text-anchor="end" fill="#9a6700" font-weight="600">planned</text>
 <rect x="330" y="150" width="170" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="415.0" y="169.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U201 PLR135</text>
+<text x="415.0" y="169.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U201 FCR684205R</text>
 <text x="415.0" y="186.0" font-size="12" text-anchor="middle" fill="#57606a">optical receiver</text>
 <rect x="330" y="206" width="170" height="44" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="415.0" y="225.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U202 PLT133</text>
+<text x="415.0" y="225.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">U202 FCR684205T</text>
 <text x="415.0" y="242.0" font-size="12" text-anchor="middle" fill="#57606a">optical transmitter</text>
 <rect x="316" y="300" width="208" height="162" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <text x="330" y="323" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Coax board</text>

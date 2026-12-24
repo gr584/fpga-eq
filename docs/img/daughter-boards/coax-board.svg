@@ -906,10 +906,10 @@
 <text x="40" y="2151.0" font-size="12.5" text-anchor="start" fill="#1f2328">own side.</text>
 <text x="40" y="2176.0" font-size="12.5" text-anchor="start" fill="#1f2328">Panel RCAs J304 (out) and J305 (in) are insulated from the panel; check with a meter. Twisted pairs ≤ 15 cm</text>
 <text x="40" y="2195.0" font-size="12.5" text-anchor="start" fill="#1f2328">(RG-179 coax if longer than about 20–30 cm); never bond an RCA sleeve to the chassis or board GND.</text>
-<text x="40" y="2220.0" font-size="12.5" text-anchor="start" fill="#1f2328">R308 (same role as R202): source termination for the cable and the only current limit between U301 and DIP pin 21,</text>
-<text x="40" y="2239.0" font-size="12.5" text-anchor="start" fill="#1f2328">which has no series resistor. Through 47 Ω U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA pin in our</text>
-<text x="40" y="2258.0" font-size="12.5" text-anchor="start" fill="#1f2328">earlier cable model, at the Cmod's 3.75 V absolute maximum; 150 Ω gave about 3.3 V (4–5 ns edge): recommended on the</text>
-<text x="40" y="2277.0" font-size="12.5" text-anchor="start" fill="#1f2328">Cmod A7 (our estimate, not decided). C306 at J301 damps the supply loop against C305 (our estimate).</text>
+<text x="40" y="2220.0" font-size="12.5" text-anchor="start" fill="#1f2328">R308: source termination for the cable and the only current limit between U301 and DIP pin 21, which has no series</text>
+<text x="40" y="2239.0" font-size="12.5" text-anchor="start" fill="#1f2328">resistor. Through 47 Ω U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA pin in our earlier cable model, at</text>
+<text x="40" y="2258.0" font-size="12.5" text-anchor="start" fill="#1f2328">the Cmod's 3.75 V absolute maximum; 150 Ω gave about 3.3 V (4–5 ns edge): recommended on the Cmod A7 (our estimate, not</text>
+<text x="40" y="2277.0" font-size="12.5" text-anchor="start" fill="#1f2328">decided). C306 at J301 damps the supply loop against C305 (our estimate).</text>
 <text x="40" y="2302.0" font-size="12.5" text-anchor="start" fill="#1f2328">Drawn from the component side. Never mount J301 on the solder side: the KK housing would then fit only with position n</text>
 <text x="40" y="2321.0" font-size="12.5" text-anchor="start" fill="#1f2328">on pin 7 − n. Connect and disconnect the board only with USB unplugged, at the KK end; W301's four contacts stay in</text>
 <text x="40" y="2340.0" font-size="12.5" text-anchor="start" fill="#1f2328">their breadboard rows.</text>

@@ -69,7 +69,7 @@ What the Cmod A7 provides ([cmoda7.xdc](../cmoda7/cmoda7.xdc); board facts in
 [cmoda7-board.md](cmoda7-board.md)):
 
 - **3.3 V logic** on positions 1 and 3, and **3.3 V on position 6** (JA-6, or the
-  breadboard row of DIP pin 15), never 5 V: a 5 V PLR135 would put about 5 V on the
+  breadboard row of DIP pin 15), never 5 V: a receiver on 5 V would put about 5 V on the
   input pin. VU on DIP pin 24, two rows from the coax board's output, carries 5 V: keep
   the coax board's contacts away from it.
 - **The inputs (position 1):** LVCMOS33 with `PULLUP`, which keeps an unplugged input
@@ -77,7 +77,7 @@ What the Cmod A7 provides ([cmoda7.xdc](../cmoda7/cmoda7.xdc); board facts in
   the margin against crosstalk rests on clean levels and short, twisted wiring
   ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)). On JA-1 the 200 Ω
   and the pin's ≈ 5.8 pF (AMD's IBIS model) add a ≈ 1.2 ns low-pass
-  ([optical-board.md](optical-board.md#optical-input-plr135)).
+  ([optical-board.md](optical-board.md#optical-input-fcr684205r)).
 - **The outputs (position 3):** LVCMOS33, `DRIVE 8`, `SLEW SLOW`, from an OSERDESE2:
   about 14 Ω pulling down and 24 Ω pulling up (IBIS, typical;
   [coax-board.md](coax-board.md#coax-output-isolated)). On JA-3 the 200 Ω follows,
@@ -87,10 +87,9 @@ What the Cmod A7 provides ([cmoda7.xdc](../cmoda7/cmoda7.xdc); board facts in
 - **Positions 2 and 4:** no wire and no contact in either cable. On JA, JA-2 and JA-4
   are not in the design (inputs with the bitstream's default weak pull-down); the
   misplug analysis assumes they stay undriven.
-- **Supply:** up to 22 mA for the optical board from JA-6 and about 5 mA for the coax
+- **Supply:** up to 20 mA for the optical board from JA-6 and about 5 mA for the coax
   board from the 3.3 V tap, plus the output pins' current from the FPGA's I/O supply
-  (about ±5.8 mA into the coax output network; up to 1.6 mA into U202's input if it is
-  TTL-type), all from the Cmod's 0.6 A 3.3 V regulator
+  (about ±5.8 mA into the coax output network), all from the Cmod's 0.6 A 3.3 V regulator
   ([cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget)).
 - **Why S/PDIF in on position 1 and out on 3** (the 2026-12-02 choice): with the
   output on position 4 instead, a one-position shift towards pin 1 would put a board's

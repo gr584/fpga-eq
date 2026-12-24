@@ -356,7 +356,7 @@ up to 3.3 V logic.
 | C303, C304 | 100 nF X7R | through-hole | hold VREF and −IN steady |
 | C305 | 100 nF X7R | 0805 on the adapter, or through-hole MLCC at U301 | U301 decoupling |
 | U301 | TI TLV3501AIDBV (SOT-23-6) | on a SOT-23-6-to-DIP adapter; or TLV3501AID (SOIC-8) on an adapter | 4.5 ns comparator, push-pull output |
-| R308 | 47 Ω as designed; **150 Ω recommended on the Cmod A7** ([below](#r308-on-the-cmod-a7)) | 0.25 W through-hole, within about 5 mm of U301 OUT | source termination for the cable, misplug current limit (same role as R202) |
+| R308 | 47 Ω as designed; **150 Ω recommended on the Cmod A7** ([below](#r308-on-the-cmod-a7)) | 0.25 W through-hole, within about 5 mm of U301 OUT | source termination for the cable, misplug current limit |
 | C306 | 10 µF electrolytic | radial, at J301 | bulk bypass ([Power and grounds](#power-and-grounds)) |
 
 How it works:
@@ -389,7 +389,7 @@ How it works:
   1/5 NC. That adapter pin n is chip pin n is **unverified**: check the adapter.
 - **Output:** U301 OUT (pin 5) → R308 → J301-1 → W301 position 1 → DIP pin 21
   (`spdif_in2`, N1, LVCMOS33 with `PULLUP`), with nothing in series on the Cmod's side.
-  Fit R308 within about 5 mm of OUT. Like R202 on the optical board, it source-terminates
+  Fit R308 within about 5 mm of OUT. It source-terminates
   the cable and limits the current in a misplug; on the DIP pins it is the only
   resistor in that path.
 - **Supply:** 3.3 V and GND from J301-6 and J301-5, with C305 at U301 and C306 at J301

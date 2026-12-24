@@ -30,7 +30,7 @@ error), 2048 at 98.304 MHz. The same divider times `spdif_tx`: one UI every 16 c
 362.5 MHz, and a UI is 59 of those bits (`G_LANES` 4, see `eq_rx_asrc`'s header).
 
 Supported inputs: 32, 44.1, 48 kHz directly; 88.2 and 96 kHz through a 2:1 half-band
-decimator first. 176.4/192 kHz are not supported (the PLR135 optical receiver tops out
+decimator first. 176.4/192 kHz are not supported (the optical receiver's 16 Mb/s tops out
 at 96 kHz anyway) and must result in muted output, not garbage.
 
 Shared types and constants are in [rtl/common/eq_pkg.vhd](../rtl/common/eq_pkg.vhd).

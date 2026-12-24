@@ -299,33 +299,36 @@
 <circle cx="70.5" cy="1099.5" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
 <circle cx="436.2" cy="1099.5" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
 <circle cx="253.4" cy="810.0" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<rect x="88.5" y="737.7" width="116.4" height="162.0" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
-<rect x="301.8" y="753.6" width="116.4" height="129.6" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
-<rect x="332.8" y="721.2" width="54.0" height="32.4" rx="2" fill="#d0d7de" stroke="#1f2328" stroke-width="1.2"/>
-<circle cx="116.2" cy="839.5" r="6.6" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<circle cx="177.2" cy="839.5" r="6.6" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<circle cx="314.3" cy="855.7" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<circle cx="405.8" cy="855.7" r="19.2" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
-<polyline points="360.0,677.2 360.0,717.2" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
-<text x="374.0" y="695.2" font-size="12" text-anchor="start" fill="#57606a">optical in</text>
-<polyline points="146.7,735.7 146.7,693.7" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
-<text x="160.7" y="711.7" font-size="12" text-anchor="start" fill="#57606a">optical out</text>
+<rect x="77.7" y="738.4" width="138.0" height="144.0" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
+<rect x="89.7" y="710.8" width="114.0" height="27.6" rx="2" fill="#d0d7de" stroke="#1f2328" stroke-width="1.2"/>
+<circle cx="146.7" cy="793.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<circle cx="91.5" cy="865.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<circle cx="201.9" cy="865.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<rect x="291.0" y="738.4" width="138.0" height="144.0" rx="3" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4"/>
+<rect x="303.0" y="710.8" width="114.0" height="27.6" rx="2" fill="#d0d7de" stroke="#1f2328" stroke-width="1.2"/>
+<circle cx="360.0" cy="793.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<circle cx="304.8" cy="865.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<circle cx="415.2" cy="865.6" r="12.0" fill="#ffffff" stroke="#57606a" stroke-width="1.3" stroke-dasharray="3 2"/>
+<polyline points="360.0,666.8 360.0,706.8" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="374.0" y="684.8" font-size="12" text-anchor="start" fill="#57606a">optical in</text>
+<polyline points="146.7,708.8 146.7,666.8" fill="none" stroke="#0969da" stroke-width="3" stroke-linejoin="round" stroke-linecap="round" stroke-dasharray="9 6" marker-end="url(#as)"/>
+<text x="160.7" y="684.8" font-size="12" text-anchor="start" fill="#57606a">optical out</text>
 <rect x="162.4" y="1018.4" width="182.4" height="72.0" rx="2" fill="#2d333b" stroke="#2d333b" stroke-width="1"/>
 <rect x="162.4" y="1078.4" width="182.4" height="12.0" rx="1" fill="#8c959f" stroke="#8c959f" stroke-width="1"/>
 <circle cx="116.2" cy="1038.6" r="30.0" fill="#eaeef2" stroke="#1f2328" stroke-width="1.4" stroke-dasharray="5 3"/>
 <path d="M86.2,1038.6 A30.0,30.0 0 0 1 146.2,1038.6 z" fill="#8c959f"/>
 <polyline points="207.6,1053.8 207.6,992.8" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
 <path d="M116.2,992.8 L142.7,992.8 a4,4 0 0 1 8,0 L264.6,992.8 a4,4 0 0 1 8,0 L325.6,992.8 a4,4 0 0 1 8,0 L360.0,992.8" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="116.2,1023.3 116.2,870.9" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="360.0,992.8 360.0,810.0" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="116.2,1023.3 116.2,840.4" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="360.0,992.8 360.0,840.4" fill="none" stroke="#57606a" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
 <polyline points="116.2,1053.8 177.2,1053.8" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="177.2,1053.8 146.7,1023.3 146.7,870.9" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="177.2,1053.8 177.2,1114.8 375.3,1114.8 375.3,1007.6 390.5,992.8" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="390.5,931.9 436.2,931.9 436.2,810.0 390.5,810.0" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="268.6,1053.8 268.6,962.4 177.2,962.4" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="177.2,931.9 177.2,870.9" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="329.6,1053.8 329.6,962.4" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<polyline points="329.6,931.9 344.8,901.4 344.8,825.2 329.6,810.0" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="177.2,1053.8 146.7,1023.3 146.7,840.4" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="177.2,1053.8 177.2,1114.8 375.3,1114.8 375.3,977.1 390.5,962.4" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="390.5,901.4 390.5,840.4" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="268.6,1053.8 268.6,931.9 177.2,931.9" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="177.2,901.4 177.2,840.4" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="329.6,1053.8 329.6,931.9" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="329.6,901.4 329.6,840.4" fill="none" stroke="#0969da" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="207.6" cy="992.8" r="4" fill="#57606a"/>
 <circle cx="116.2" cy="992.8" r="4" fill="#57606a"/>
 <circle cx="360.0" cy="992.8" r="4" fill="#57606a"/>
@@ -348,51 +351,59 @@
 <circle cx="177.2" cy="1053.8" r="8" fill="#ffebe9" stroke="#cf222e" stroke-width="1.8"/>
 <text x="177.2" y="1057.3" font-size="9.5" text-anchor="middle" fill="#1f2328" font-weight="700">6</text>
 <text x="253.4" y="1077.0" font-size="10.5" text-anchor="middle" fill="#ffffff" font-weight="600">J201</text>
-<rect x="167.6" y="936.7" width="19.2" height="20.9" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="192.8" y="951.1" font-size="11" text-anchor="start" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">R201</text>
-<rect x="320.0" y="936.7" width="19.2" height="20.9" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="345.2" y="951.1" font-size="11" text-anchor="start" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">R202</text>
-<polyline points="390.5,992.8 390.5,931.9" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
-<rect x="377.3" y="937.5" width="26.4" height="49.7" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="408.4" y="966.4" font-size="11" text-anchor="start" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">L201</text>
-<rect x="121.0" y="862.5" width="20.9" height="16.8" rx="1" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-dasharray="3 2"/>
-<text x="131.4" y="858.9" font-size="10.5" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">C202</text>
-<rect x="364.8" y="801.6" width="20.9" height="16.8" rx="1" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-dasharray="3 2"/>
-<text x="375.3" y="798.0" font-size="10.5" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">C201</text>
-<circle cx="116.2" cy="870.9" r="5" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
-<text x="116.2" y="887.9" font-size="9.5" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">GND</text>
-<circle cx="146.7" cy="870.9" r="5" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
-<text x="146.7" y="887.9" font-size="9.5" text-anchor="middle" fill="#cf222e" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vcc</text>
-<circle cx="177.2" cy="870.9" r="5" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
-<text x="177.2" y="887.9" font-size="9.5" text-anchor="middle" fill="#0969da" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vin</text>
-<circle cx="329.6" cy="810.0" r="5" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
-<text x="329.6" y="827.0" font-size="9.5" text-anchor="middle" fill="#0969da" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vout</text>
-<circle cx="360.0" cy="810.0" r="5" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
-<text x="360.0" y="827.0" font-size="9.5" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">GND</text>
-<circle cx="390.5" cy="810.0" r="5" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
-<text x="390.5" y="827.0" font-size="9.5" text-anchor="middle" fill="#cf222e" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vcc</text>
-<text x="146.7" y="774.8" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">U202</text>
-<text x="146.7" y="788.8" font-size="11" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">PLT133</text>
-<text x="326.8" y="771.2" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">U201</text>
-<text x="326.8" y="785.2" font-size="11" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">PLR135</text>
+<rect x="167.6" y="906.2" width="19.2" height="20.9" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="192.8" y="920.6" font-size="11" text-anchor="start" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">R201</text>
+<rect x="320.0" y="906.2" width="19.2" height="20.9" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="314.0" y="920.6" font-size="11" text-anchor="end" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">R202</text>
+<polyline points="390.5,962.4 390.5,901.4" fill="none" stroke="#cf222e" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"/>
+<rect x="377.3" y="907.0" width="26.4" height="49.7" rx="2" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="408.4" y="935.9" font-size="11" text-anchor="start" fill="#1f2328" font-weight="600" stroke="#f7f1e1" stroke-width="5" stroke-linejoin="round" paint-order="stroke">L201</text>
+<rect x="121.0" y="832.0" width="20.9" height="16.8" rx="1" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-dasharray="3 2"/>
+<text x="131.4" y="828.4" font-size="10.5" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">C202</text>
+<rect x="334.4" y="832.0" width="20.8" height="16.8" rx="1" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-dasharray="3 2"/>
+<text x="344.8" y="828.4" font-size="10.5" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">C204</text>
+<rect x="364.8" y="832.0" width="20.9" height="16.8" rx="1" fill="none" stroke="#1f2328" stroke-width="1.3" stroke-dasharray="3 2"/>
+<text x="375.3" y="828.4" font-size="10.5" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">C201</text>
+<circle cx="116.2" cy="840.4" r="5" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
+<text x="116.2" y="857.4" font-size="9.5" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">GND</text>
+<circle cx="146.7" cy="840.4" r="5" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<text x="146.7" y="857.4" font-size="9.5" text-anchor="middle" fill="#cf222e" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vcc</text>
+<circle cx="177.2" cy="840.4" r="5" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+<text x="177.2" y="857.4" font-size="9.5" text-anchor="middle" fill="#0969da" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vin</text>
+<circle cx="329.6" cy="840.4" r="5" fill="#ffffff" stroke="#0969da" stroke-width="2"/>
+<text x="329.6" y="857.4" font-size="9.5" text-anchor="middle" fill="#0969da" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vout</text>
+<circle cx="360.0" cy="840.4" r="5" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
+<text x="360.0" y="857.4" font-size="9.5" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">GND</text>
+<circle cx="390.5" cy="840.4" r="5" fill="#ffffff" stroke="#cf222e" stroke-width="2"/>
+<text x="390.5" y="857.4" font-size="9.5" text-anchor="middle" fill="#cf222e" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">Vcc</text>
+<text x="146.7" y="754.4" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">U202</text>
+<text x="146.7" y="768.4" font-size="11" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">FCR684205T</text>
+<text x="360.0" y="754.4" font-size="12" text-anchor="middle" fill="#1f2328" font-weight="600" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">U201</text>
+<text x="360.0" y="768.4" font-size="11" text-anchor="middle" fill="#57606a" stroke="#eaeef2" stroke-width="5" stroke-linejoin="round" paint-order="stroke">FCR684205R</text>
 <text x="253.4" y="1150.0" font-size="12" text-anchor="middle" fill="#57606a">about 36 × 30 mm (14 × 12 holes); wires on the solder side</text>
-<text x="253.4" y="1166.0" font-size="12" text-anchor="middle" fill="#57606a">dashed circles: drill (M3 3.2 mm, PLR135 pegs 3.2 mm, PLT133 pins 1.1 mm)</text>
-<text x="253.4" y="1182.0" font-size="12" text-anchor="middle" fill="#9a6700">C201, C202 on the solder side; J201 body approximate (check the part)</text>
-<text x="253.4" y="1198.0" font-size="12" text-anchor="middle" fill="#9a6700">U202 pin-1 end unverified</text>
-<rect x="500" y="690" width="376" height="254" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="253.4" y="1166.0" font-size="12" text-anchor="middle" fill="#57606a">dashed circles: drill (three M3 holes 3.2 mm, six peg holes 2.0 mm)</text>
+<text x="253.4" y="1182.0" font-size="12" text-anchor="middle" fill="#9a6700">C201, C202, C204 on the solder side; J201 body approximate (check the part)</text>
+<text x="253.4" y="1198.0" font-size="12" text-anchor="middle" fill="#9a6700">the modules fit each other's holes: never swap them</text>
+<rect x="500" y="690" width="376" height="362" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="516" y="714" font-size="12" text-anchor="start" fill="#1f2328">J201: 1 × 6 Molex KK 254 header (22-23-2061) at the</text>
 <text x="516" y="731" font-size="12" text-anchor="start" fill="#1f2328">cable edge, pins at y 6.35 mm; pin 1 (square) at the</text>
 <text x="516" y="748" font-size="12" text-anchor="start" fill="#1f2328">right; friction-lock wall (grey) towards the board</text>
 <text x="516" y="765" font-size="12" text-anchor="start" fill="#1f2328">edge.</text>
-<text x="516" y="788" font-size="12" text-anchor="start" fill="#1f2328">J201-1 → R202 47 Ω → U201 Vout. J201-3 → R201 →</text>
-<text x="516" y="805" font-size="12" text-anchor="start" fill="#1f2328">U202 Vin (220 Ω drawn; its value on the Cmod</text>
-<text x="516" y="822" font-size="12" text-anchor="start" fill="#1f2328">A7 depends on U202's input current: optical-</text>
-<text x="516" y="839" font-size="12" text-anchor="start" fill="#1f2328">board.md). J201-5 GND; J201-6 3.3 V (L201 → U201,</text>
-<text x="516" y="856" font-size="12" text-anchor="start" fill="#1f2328">U202 Vcc). Pins 2 and 4 stay unconnected, and no</text>
-<text x="516" y="873" font-size="12" text-anchor="start" fill="#1f2328">wire runs over them.</text>
-<text x="516" y="896" font-size="12" text-anchor="start" fill="#1f2328">C203 10 µF (suggested, dashed) next to J201: + to</text>
-<text x="516" y="913" font-size="12" text-anchor="start" fill="#1f2328">J201-6, − to the GND rail. It damps the cable's</text>
-<text x="516" y="930" font-size="12" text-anchor="start" fill="#1f2328">supply loop, as C306 on the coax board.</text>
+<text x="516" y="788" font-size="12" text-anchor="start" fill="#1f2328">U201 (FCR684205R, receiver, black shutter) and U202</text>
+<text x="516" y="805" font-size="12" text-anchor="start" fill="#1f2328">(FCR684205T, transmitter, grey shutter) have the</text>
+<text x="516" y="822" font-size="12" text-anchor="start" fill="#1f2328">same body, pins and pegs, but not the same pin</text>
+<text x="516" y="839" font-size="12" text-anchor="start" fill="#1f2328">functions: the middle pin is GND on U201 and Vcc on</text>
+<text x="516" y="856" font-size="12" text-anchor="start" fill="#1f2328">U202. Swapped, both get their supply on the wrong</text>
+<text x="516" y="873" font-size="12" text-anchor="start" fill="#1f2328">pins. Mark the board before soldering.</text>
+<text x="516" y="896" font-size="12" text-anchor="start" fill="#1f2328">J201-1 → R202 47 Ω → U201 Vout. J201-3 → R201 →</text>
+<text x="516" y="913" font-size="12" text-anchor="start" fill="#1f2328">U202 Vin (220 Ω drawn; its value on the Cmod</text>
+<text x="516" y="930" font-size="12" text-anchor="start" fill="#1f2328">A7 depends on U202's input current: optical-</text>
+<text x="516" y="947" font-size="12" text-anchor="start" fill="#1f2328">board.md). J201-5 GND; J201-6 3.3 V (through L201 to</text>
+<text x="516" y="964" font-size="12" text-anchor="start" fill="#1f2328">U201, straight to U202 Vcc). Pins 2 and 4 stay</text>
+<text x="516" y="981" font-size="12" text-anchor="start" fill="#1f2328">unconnected, and no wire runs over them.</text>
+<text x="516" y="1004" font-size="12" text-anchor="start" fill="#1f2328">C203 10 µF (suggested, dashed) next to J201: + to</text>
+<text x="516" y="1021" font-size="12" text-anchor="start" fill="#1f2328">J201-6, − to the GND rail. It damps the cable's</text>
+<text x="516" y="1038" font-size="12" text-anchor="start" fill="#1f2328">supply loop, as C306 on the coax board.</text>
 <text x="24" y="1244" font-size="14.5" text-anchor="start" fill="#1f2328" font-weight="600">4. Pin mapping: J201 pin n = position n = JA-n</text>
 <rect x="24" y="1258" width="852" height="210" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="36" y="1284" font-size="12.5" text-anchor="start" fill="#1f2328" font-weight="600">pos.</text>

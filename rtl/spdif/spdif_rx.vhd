@@ -23,7 +23,8 @@
 --   A pair below 36 clocks (UI < 6 clocks, i.e. 176.4/192 kHz) is rejected: no lock.
 --
 -- Duty-cycle skew (optical receivers make high pulses longer or shorter than low ones:
--- PLR135 up to +/-25 ns = 31 % of a UI at 96 kHz, plus 15 ns jitter):
+-- PLR135 up to +/-25 ns = 31 % of a UI at 96 kHz, plus 15 ns jitter; the FCR684205R in
+-- use is rated +/-20 ns and 10 ns):
 --   * Acquisition: the largest pair (X preamble, 3 + 3 UI) has one high and one low
 --     half; skew = (high - low) / 2 of that pair is the initial estimate.
 --   * Decoding: every classified interval gives a measurement (interval - class * UI,

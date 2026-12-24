@@ -122,7 +122,7 @@ For scale: the planned FIR reads 32,768 coefficients per sample (2 banks × 2 ch
 
 ### 4.2 Power and noise
 
-- **Current:** about 40 mA typical, at most about 75 mA (unverified estimate: Icc plus the I/O's C·V·f) with the bus busy, on the 0.6 A VCC3V3 regulator that also feeds the FT2232HQ, the Pmod and all I/O. The external loads take about 73 mA of it ([cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget)); the board's own draw on VCC3V3 is not documented (to check), so the headroom left for the SRAM is not known; `report_power` and a measurement would settle it.
+- **Current:** about 40 mA typical, at most about 75 mA (unverified estimate: Icc plus the I/O's C·V·f) with the bus busy, on the 0.6 A VCC3V3 regulator that also feeds the FT2232HQ, the Pmod and all I/O. The external loads take about 69 mA of it ([cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget)); the board's own draw on VCC3V3 is not documented (to check), so the headroom left for the SRAM is not known; `report_power` and a measurement would settle it.
 - **Switching noise:**
   - Up to 27 outputs toggle on bank 14, which also carries the optical output (`spdif_out1`, N18), the UART and Pmod JA.
   - The coax output to the AVR (`spdif_out2`, N2), the coax input (N1) and X501's clock input (N3) are on bank 35. So they see the SRAM bus only through the shared 3.3 V rail and the core supply.

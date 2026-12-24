@@ -25,7 +25,7 @@ rail fed by DIP pin 25, 3.3 V from the row of DIP pin 15 (fed from JA-12). Input
 the optical board, input 2 = the coax board, input 3 = the internal test-signal
 generator; both outputs always carry the same stream.
 
-Drawings: optical-board, coax-board, optical-in, optical-out, coax-out, coax-in.
+Drawings: optical-board, coax-board, optical-io, coax-out, coax-in.
 
 Text is laid out for fonts as wide as Verdana / DejaVu Sans: long lines are wrapped by
 para() and note(), and badges are sized generously.
@@ -626,19 +626,24 @@ def optical_board():
             s.el.append(f'<circle cx="{cx}" cy="{cy}" r="1.4" fill="{HOLE}"/>')
     for x, y in ((2.54, 2.54), (33.02, 2.54), (17.78, 26.67)):
         hole(x, y, 3.2)
-    # modules (drawn under the wires)
-    brect(4.04, 19.19, 13.74, 32.69, rx=3, fill="#eaeef2", stroke=INK, sw=1.4)
-    brect(21.82, 20.57, 31.52, 31.37, rx=3, fill="#eaeef2", stroke=INK, sw=1.4)
-    brect(24.4, 31.37, 28.9, 34.07, rx=2, fill="#d0d7de", stroke=INK, sw=1.2)
-    for x in (6.35, 11.43):
-        hole(x, 24.21, 1.1)
-    for x in (22.86, 30.48):
-        hole(x, 22.86, 3.2)
+    # modules (drawn under the wires): U201 FCR684205R and U202 FCR684205T share one
+    # footprint (Cliff's datasheets, pp. 3 and 7). Pin row at PY; body 11.50 x 12.00,
+    # its front 8.50 in front of the pins; snout 9.50 x 2.30; three 2.0 mm peg holes:
+    # one 3.90 in front of the middle pin, two 2.10 behind the pin row, 9.20 apart
+    PY = 24.13
+    for cx in (8.89, 26.67):
+        brect(cx - 5.75, PY - 3.5, cx + 5.75, PY + 8.5, rx=3, fill="#eaeef2",
+              stroke=INK, sw=1.4)
+        brect(cx - 4.75, PY + 8.5, cx + 4.75, PY + 10.8, rx=2, fill="#d0d7de",
+              stroke=INK, sw=1.2)
+        hole(cx, PY + 3.9, 2.0)
+        for dx in (-4.6, 4.6):
+            hole(cx + dx, PY - 2.1, 2.0)
     # fibres
-    x, y = B(26.67, 34.07)
+    x, y = B(26.67, PY + 10.8)
     s.fibre((x, y - 44), (x, y - 4))
     s.text(x + 14, y - 26, "optical in", size=12, color=MUTED)
-    x, y = B(8.89, 32.69)
+    x, y = B(8.89, PY + 10.8)
     s.fibre((x, y - 2), (x, y - 44))
     s.text(x + 14, y - 26, "optical out", size=12, color=MUTED)
     # J201: 1 x 6 KK header (body approximate), friction-lock wall at the edge
@@ -661,21 +666,21 @@ def optical_board():
     rail_y = B(0, 11.43)[1]
     hop_rail(s, rail_y, B(6.35, 0)[0], B(26.67, 0)[0],
              [B(x, 0)[0] for x in (8.89, 19.05, 24.13)], GND, r=4, w=W)
-    w((6.35, 8.89), (6.35, 21.59), net=GND)                         # C203 -, U202
-    w((26.67, 11.43), (26.67, 26.67), net=GND)
+    w((6.35, 8.89), (6.35, PY), net=GND)                         # C203 -, U202
+    w((26.67, 11.43), (26.67, PY), net=GND)
     # C203 + to J201-6; U202 supply from J201-6; U201 supply from J201-6 along
-    # the board edge under J201 (solder side), up the right of J201 to L201,
-    # round the PLR135's latch-peg hole to U201 Vcc
+    # the board edge under J201 (solder side), up the right of J201 to L201
+    # and on to U201 Vcc
     w((6.35, 6.35), (11.43, 6.35), net=PWR)
-    w((11.43, 6.35), (8.89, 8.89), (8.89, 21.59), net=PWR)
-    w((11.43, 6.35), (11.43, 1.27), (27.94, 1.27), (27.94, 10.2), (29.21, 11.43),
+    w((11.43, 6.35), (8.89, 8.89), (8.89, PY), net=PWR)
+    w((11.43, 6.35), (11.43, 1.27), (27.94, 1.27), (27.94, 12.74), (29.21, 13.97),
       net=PWR)
-    w((29.21, 16.51), (33.02, 16.51), (33.02, 26.67), (29.21, 26.67), net=PWR)
+    w((29.21, 19.05), (29.21, PY), net=PWR)
     # spdif_out: J201-3 -> R201 -> U202 Vin; spdif_in: U201 Vout -> R202 -> J201-1
-    w((19.05, 6.35), (19.05, 13.97), (11.43, 13.97), net=SIG)
-    w((11.43, 16.51), (11.43, 21.59), net=SIG)
-    w((24.13, 6.35), (24.13, 13.97), net=SIG)
-    w((24.13, 16.51), (25.4, 19.05), (25.4, 25.4), (24.13, 26.67), net=SIG)
+    w((19.05, 6.35), (19.05, 16.51), (11.43, 16.51), net=SIG)
+    w((11.43, 19.05), (11.43, PY), net=SIG)
+    w((24.13, 6.35), (24.13, 16.51), net=SIG)
+    w((24.13, 19.05), (24.13, PY), net=SIG)
     for p, net in (((13.97, 11.43), GND), ((6.35, 11.43), GND), ((26.67, 11.43), GND)):
         s.dot(*B(*p), net=net)
     # C203 pads
@@ -703,53 +708,59 @@ def optical_board():
     s.text(x, y + 4, "J201", size=10.5, anchor="middle", color="#ffffff",
            weight="600")
     # small parts
-    for (x, y0, y1), ref in (((11.43, 13.97, 16.51), "R201"),
-                             ((24.13, 13.97, 16.51), "R202")):
+    for (x, y0, y1), ref in (((11.43, 16.51, 19.05), "R201"),
+                             ((24.13, 16.51, 19.05), "R202")):
         brect(x - 0.8, y0 + 0.4, x + 0.8, y1 - 0.4, rx=2, fill="#ffffff", stroke=INK,
               sw=1.4)
-        tx, ty = B(x + 1.3, (y0 + y1) / 2)
-        s.text(tx, ty + 4, ref, size=11, weight="600", halo=BOARD)
-    w((29.21, 11.43), (29.21, 16.51), net=PWR)                      # L201 leads
-    brect(28.11, 11.9, 30.31, 16.04, rx=2, fill="#ffffff", stroke=INK, sw=1.4)
-    tx, ty = B(30.7, 13.97)
+        left = ref == "R202"                  # clear of U201's GND wire
+        tx, ty = B(x - 1.3 if left else x + 1.3, (y0 + y1) / 2)
+        s.text(tx, ty + 4, ref, size=11, weight="600", halo=BOARD,
+               anchor="end" if left else "start")
+    w((29.21, 13.97), (29.21, 19.05), net=PWR)                      # L201 leads
+    brect(28.11, 14.44, 30.31, 18.58, rx=2, fill="#ffffff", stroke=INK, sw=1.4)
+    tx, ty = B(30.7, 16.51)
     s.text(tx, ty + 4, "L201", size=11, weight="600", halo=BOARD)
-    for (xa, xb, y), ref, dy in (((6.35, 8.89, 21.59), "C202", -12),
-                                 ((26.67, 29.21, 26.67), "C201", -12)):
+    for (xa, xb, y), ref, dy in (((6.35, 8.89, PY), "C202", -12),
+                                 ((24.13, 26.67, PY), "C204", -12),
+                                 ((26.67, 29.21, PY), "C201", -12)):
         brect(xa + 0.4, y - 0.7, xb - 0.4, y + 0.7, rx=1, fill="none", stroke=INK,
               sw=1.3, dash="3 2")
         tx, ty = B((xa + xb) / 2, y)
         s.text(tx, ty + dy, ref, size=10.5, anchor="middle", weight="600",
                halo="#eaeef2")
-    for (x, y), name, net in (((6.35, 21.59), "GND", GND), ((8.89, 21.59), "Vcc", PWR),
-                              ((11.43, 21.59), "Vin", SIG), ((24.13, 26.67), "Vout", SIG),
-                              ((26.67, 26.67), "GND", GND), ((29.21, 26.67), "Vcc", PWR)):
+    for (x, y), name, net in (((6.35, PY), "GND", GND), ((8.89, PY), "Vcc", PWR),
+                              ((11.43, PY), "Vin", SIG), ((24.13, PY), "Vout", SIG),
+                              ((26.67, PY), "GND", GND), ((29.21, PY), "Vcc", PWR)):
         cx, cy = B(x, y)
         s.el.append(f'<circle cx="{cx}" cy="{cy}" r="5" fill="#ffffff" '
                     f'stroke="{net}" stroke-width="2"/>')
         s.text(cx, cy + 17, name, size=9.5, anchor="middle", color=net,
                halo="#eaeef2")
-    x, y = B(8.89, 29.6)
-    s.text(x, y, "U202", size=12, anchor="middle", weight="600", halo="#eaeef2")
-    s.text(x, y + 14, "PLT133", size=11, anchor="middle", color=MUTED, halo="#eaeef2")
-    x, y = B(23.9, 29.9)                      # clear of the Vout and GND wires
-    s.text(x, y, "U201", size=12, anchor="middle", weight="600", halo="#eaeef2")
-    s.text(x, y + 14, "PLR135", size=11, anchor="middle", color=MUTED, halo="#eaeef2")
+    for cx, ref, name in ((8.89, "U202", "FCR684205T"), (26.67, "U201", "FCR684205R")):
+        x, y = B(cx, 31.3)
+        s.text(x, y, ref, size=12, anchor="middle", weight="600", halo="#eaeef2")
+        s.text(x, y + 14, name, size=11, anchor="middle", color=MUTED, halo="#eaeef2")
     x, y = B(17.78, 0)
     s.text(x, y + 20, "about 36 × 30 mm (14 × 12 holes); wires on the solder side",
            size=12, anchor="middle", color=MUTED)
-    s.text(x, y + 36, "dashed circles: drill (M3 3.2 mm, PLR135 pegs 3.2 mm, "
-           "PLT133 pins 1.1 mm)", size=12, anchor="middle", color=MUTED)
-    s.text(x, y + 52, "C201, C202 on the solder side; J201 body approximate (check "
+    s.text(x, y + 36, "dashed circles: drill (three M3 holes 3.2 mm, six "
+           "peg holes 2.0 mm)", size=12, anchor="middle", color=MUTED)
+    s.text(x, y + 52, "C201, C202, C204 on the solder side; J201 body approximate (check "
            "the part)", size=12, anchor="middle", color=WARN)
-    s.text(x, y + 68, "U202 pin-1 end unverified", size=12, anchor="middle",
+    s.text(x, y + 68, "the modules fit each other's holes: never swap them", size=12, anchor="middle",
            color=WARN)
     s.note(500, 690, 376, [
         "J201: 1 × 6 Molex KK 254 header (22-23-2061) at the cable edge, pins at "
         "y 6.35 mm; pin 1 (square) at the right; friction-lock wall (grey) towards "
         "the board edge.",
+        "U201 (FCR684205R, receiver, black shutter) and U202 (FCR684205T, "
+        "transmitter, grey shutter) have the same body, pins and pegs, but not the "
+        "same pin functions: the middle pin is GND on U201 and Vcc on U202. Swapped, "
+        "both get their supply on the wrong pins. Mark the board before soldering.",
         "J201-1 → R202 47 Ω → U201 Vout. J201-3 → R201 → U202 Vin (220 Ω drawn; "
         "its value on the Cmod A7 depends on U202's input current: "
-        "optical-board.md). J201-5 GND; J201-6 3.3 V (L201 → U201, U202 Vcc). Pins "
+        "optical-board.md). J201-5 GND; J201-6 3.3 V (through L201 to U201, straight "
+        "to U202 Vcc). Pins "
         "2 and 4 stay unconnected, and no wire runs over them.",
         "C203 10 µF (suggested, dashed) next to J201: + to J201-6, − to the GND "
         "rail. It damps the cable's supply loop, as C306 on the coax board."],
@@ -1100,7 +1111,7 @@ def coax_board():
         "Panel RCAs J304 (out) and J305 (in) are insulated from the panel; check with "
         "a meter. Twisted pairs ≤ 15 cm (RG-179 coax if longer than about 20–30 cm); "
         "never bond an RCA sleeve to the chassis or board GND.",
-        "R308 (same role as R202): source termination for the cable and the only "
+        "R308: source termination for the cable and the only "
         "current limit between U301 and DIP pin 21, which has no series resistor. "
         "Through 47 Ω U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA "
         "pin in our earlier cable model, at the Cmod's 3.75 V absolute maximum; "
@@ -1117,116 +1128,106 @@ def coax_board():
 
 
 # ---------------------------------------------------------------------------
-# Optical input / output schematics
+# Optical board schematic: input (U201) and output (U202) with their shared supply
 # ---------------------------------------------------------------------------
-def optical_in():
-    s = Sheet("optical-in", 900, 440, "Optical input: PLR135 receiver (optical board)",
-              "TOSLINK in → U201 Vout → R202 → J201-1 → W201 → JA-1 → 200 Ω on the "
-              "Cmod → G17 (spdif_in1, input 1)")
-    j = hdr(s, 40, 84, 170, 276,
-            [(150, "J201-6", "3.3 V", "JA-6"),
-             (230, "J201-5", "GND", "JA-5"),
-             (310, "J201-1", "spdif_in1", ("JA-1 → 200 Ω", "→ G17 (Cmod A7)"))],
+def optical_io():
+    s = Sheet("optical-io", 900, 900,
+              "Optical board schematic: FCR684205R receiver, FCR684205T transmitter",
+              "In: U201 → R202 → J201-1 → JA-1 → G17 (spdif_in1, input 1). "
+              "Out: N18 (spdif_out1) → JA-3 → J201-3 → R201 → U202.")
+    # rows: input signal, 3.3 V, GND (shared), then U202's GND, Vcc and Vin
+    y_in, y_33, y_gnd, y_g2, y_v2, y_out = 160, 270, 350, 442, 522, 602
+    j = hdr(s, 40, 84, 170, 570,
+            [(y_in, "J201-1", "spdif_in1", ("JA-1 → 200 Ω", "→ G17 (Cmod A7)")),
+             (y_33, "J201-6", "3.3 V", "JA-6"),
+             (y_gnd, "J201-5", "GND", "JA-5"),
+             (y_out, "J201-3", "spdif_out1", ("JA-3 ← 200 Ω", "← N18 (Cmod A7)"))],
             title=("J201", "to Pmod JA", "via W201"))
-    u = s.block(560, 84, 180, 266,
-                [("l", 150, "3", "Vcc", PWR), ("l", 230, "2", "GND", GND),
-                 ("l", 310, "1", "Vout", SIG)],
-                title=("U201", "PLR135/T9", "optical receiver"))
-    s.wire(j["J201-6"], (330, 150), net=PWR)
-    s.inductor(330, 150, "L201", "47 µH")
-    s.wire((390, 150), u["3"], net=PWR)
-    s.dot(450, 150, PWR)
-    s.wire((450, 150), (450, 170), net=PWR)
-    s.capacitor(450, 170, "C201", "100 nF", v=True, net=GND)
-    s.wire((450, 210), (450, 230), net=GND)
-    s.dot(450, 230, GND)
-    s.wire(j["J201-5"], u["2"], net=GND)
-    # C203 (suggested): bulk bypass at J201, + to 3.3 V
-    s.dot(262, 150, PWR)
-    s.wire((262, 150), (262, 170), net=PWR)
-    s.capacitor(262, 170, "C203", "10 µF", v=True, net=GND)
-    s.text(281, 220, "(suggested)", size=12, color=WARN)
-    s.text(249, 184, "+", size=13, anchor="middle", weight="700", color=PWR)
-    s.wire((262, 210), (262, 230), net=GND)
-    s.dot(262, 230, GND)
-    s.label(300, 142, "3.3 V", net=PWR)
-    s.label(390, 222, "GND", net=GND)
-    s.wire(u["1"], (480, 310))
-    s.resistor(420, 310, "R202", "47 Ω")
-    s.wire((420, 310), j["J201-1"])
-    arrow_on(s, 330, 310, "left")
-    s.label(330, 300, "spdif_in1")
-    pe = s.port(740, 217)
-    s.fibre((872, 217), (pe[0] + 4, 217))
-    s.lines(872, 186, ["TOSLINK fibre in"], size=12.5, anchor="end", color=MUTED)
-    s.lines(872, 266, ["Juli@ optical out", "or VT1708S optical out"], size=12.5,
-            anchor="end", color=MUTED)
-    y = s.para(24, 384, [
-        "L201 and C201 within 7 mm of U201 (datasheet application circuit): U201 "
-        "runs from 3.3 V (JA-6) through this LC filter. It must run from 3.3 V, "
-        "never 5 V: its output then stays below the Cmod's 3.75 V absolute "
-        "maximum. R202 (our suggestion) source-terminates the cable and limits "
-        "fault current; the Cmod's 200 Ω on JA-1 sits between the cable and the "
-        "FPGA pin. C203 (10 µF, our suggestion) at J201 damps the cable's supply "
-        "loop.",
-        "Pin numbers are for PLR135/T9. PLR135/T numbers them the other way "
-        "(1 Vcc, 3 Vout); the physical order is the same, so wire by name."],
-        852, step=20)
-    s.h = y + 2
-    s.save()
-
-
-def optical_out():
-    s = Sheet("optical-out", 900, 460, "Optical output: PLT133 transmitter (optical board)",
-              "spdif_out1 (N18) → 200 Ω on the Cmod → JA-3 → W201 → J201-3 → R201 → "
-              "U202 Vin. Both outputs carry the same stream.")
-    j = hdr(s, 40, 84, 170, 276,
-            [(150, "J201-6", "3.3 V", "JA-6"),
-             (230, "J201-5", "GND", "JA-5"),
-             (310, "J201-3", "spdif_out1", ("JA-3 ← 200 Ω", "← N18 (Cmod A7)"))],
-            title=("J201", "to Pmod JA", "via W201"))
-    u = s.block(560, 84, 180, 266,
-                [("l", 150, "2", "Vcc", PWR), ("l", 230, "3", "GND", GND),
-                 ("l", 310, "1", "Vin", SIG), ("b", 640, "4", "NC", INK),
-                 ("b", 700, "5", "NC", INK)],
-                title=("U202", "PLT133/T10W", "optical transmitter"))
-    s.noconn(*u["4"])
-    s.noconn(*u["5"])
-    s.wire(j["J201-6"], u["2"], net=PWR)
-    s.dot(450, 150, PWR)
-    s.wire((450, 150), (450, 170), net=PWR)
-    s.capacitor(450, 170, "C202", "100 nF", v=True, net=GND)
-    s.wire((450, 210), (450, 230), net=GND)
-    s.dot(450, 230, GND)
-    s.wire(j["J201-5"], u["3"], net=GND)
-    s.label(330, 142, "3.3 V", net=PWR)
-    s.label(330, 222, "GND", net=GND)
-    s.wire(j["J201-3"], (420, 310))
-    s.resistor(420, 310, "R201", "220 Ω")
-    s.wire((480, 310), u["1"])
-    arrow_on(s, 330, 310, "right")
-    s.label(330, 300, "spdif_out1")
-    s.lines(450, 362, ["220 Ω drawn; on the Cmod A7 the value",
-                       "depends on U202's input current"],
+    u1 = s.block(600, 84, 170, 296,
+                 [("l", y_in, "1", "Vout", SIG), ("l", y_33, "3", "Vcc", PWR),
+                  ("l", y_gnd, "2", "GND", GND)],
+                 title=("U201", "FCR684205R", "optical receiver"))
+    u2 = s.block(600, 404, 170, 250,
+                 [("l", y_g2, "1", "GND", GND), ("l", y_v2, "2", "Vcc", PWR),
+                  ("l", y_out, "3", "Vin", SIG)],
+                 title=("U202", "FCR684205T", "optical transmitter"), title_y=470)
+    # shared 3.3 V: C203 at J201, then L201 to U201 only, and a trunk to U202
+    xc, xt, xg, xd = 262, 370, 470, 500
+    s.wire(j["J201-6"], (390, y_33), net=PWR)
+    s.dot(xc, y_33, PWR)
+    s.wire((xc, y_33), (xc, y_33 + 20), net=PWR)
+    s.capacitor(xc, y_33 + 20, "C203", "10 µF", v=True, net=GND)
+    s.text(xc - 13, y_33 + 34, "+", size=13, anchor="middle", weight="700", color=PWR)
+    s.wire((xc, y_33 + 60), (xc, y_gnd), net=GND)
+    s.dot(xc, y_gnd, GND)
+    s.text(xc + 19, y_33 + 71, "(suggested)", size=12, color=WARN)
+    s.label(310, y_33 - 8, "3.3 V", net=PWR)
+    s.dot(xt, y_33, PWR)
+    s.inductor(390, y_33, "L201", "47 µH")
+    s.wire((450, y_33), u1["3"], net=PWR)
+    s.wire((xt, y_33), (xt, y_v2), u2["2"], net=PWR)
+    # shared GND: J201-5 to U201, hopping over the trunk, with a branch to U202
+    hop_rail(s, y_gnd, j["J201-5"][0], u1["2"][0], [xt], GND, w=2.0)
+    s.label(310, y_gnd + 18, "GND", net=GND)
+    s.dot(xg, y_gnd, GND)
+    s.wire((xg, y_gnd), (xg, y_g2), u2["1"], net=GND)
+    # decoupling at each module
+    s.dot(xd, y_33, PWR)
+    s.wire((xd, y_33), (xd, y_33 + 20), net=PWR)
+    s.capacitor(xd, y_33 + 20, "C201", "100 nF", v=True, net=GND)
+    s.wire((xd, y_33 + 60), (xd, y_gnd), net=GND)
+    s.dot(xd, y_gnd, GND)
+    s.dot(xd, y_g2, GND)
+    s.wire((xd, y_g2), (xd, y_g2 + 20), net=GND)
+    s.capacitor(xd, y_g2 + 20, "C202", "100 nF", v=True, net=GND)
+    s.wire((xd, y_g2 + 60), (xd, y_v2), net=PWR)
+    s.dot(xd, y_v2, PWR)
+    s.lines(358, 430, ["U202: straight from", "J201-6, not", "through L201"], size=12,
+            anchor="end", color=MUTED, step=15)
+    # signals
+    s.wire(u1["1"], (480, y_in))
+    s.resistor(420, y_in, "R202", "47 Ω")
+    s.wire((420, y_in), j["J201-1"])
+    s.dot(530, y_in)
+    s.wire((530, y_in), (530, y_in + 14))
+    s.capacitor(530, y_in + 14, "C204", "30 pF", v=True, net=GND)
+    s.ground(530, y_in + 54)
+    arrow_on(s, 330, y_in, "left")
+    s.label(330, y_in - 10, "spdif_in1")
+    s.wire(j["J201-3"], (460, y_out))
+    s.resistor(460, y_out, "R201", "220 Ω")
+    s.wire((520, y_out), u2["3"])
+    arrow_on(s, 330, y_out, "right")
+    s.label(330, y_out - 10, "spdif_out1")
+    s.lines(490, y_out + 46, ["220 Ω drawn; the value depends", "on U202's input current"],
             size=12, anchor="middle", color=WARN, step=15)
-    pe = s.port(740, 217)
-    s.fibre((pe[0], 217), (872, 217))
-    s.lines(872, 186, ["TOSLINK fibre out"], size=12.5, anchor="end", color=MUTED)
-    s.lines(872, 266, ["loop back into U201,", "or a soundbar / AVR"], size=12.5,
+    # fibres
+    pe = s.port(770, 232)
+    s.fibre((880, 232), (pe[0] + 4, 232))
+    s.text(880, 191, "TOSLINK in", size=12.5, anchor="end", color=MUTED)
+    s.lines(880, 277, ["Juli@ or", "VT1708S", "optical out"], size=12.5, anchor="end",
+            color=MUTED)
+    pe = s.port(770, 529)
+    s.fibre((pe[0], 529), (880, 529))
+    s.text(880, 488, "TOSLINK out", size=12.5, anchor="end", color=MUTED)
+    s.lines(880, 574, ["back to U201", "(loopback), or", "soundbar / AVR"], size=12.5,
             anchor="end", color=MUTED)
-    y = s.para(24, 406, [
-        "C202 within 7 mm of U202. The Cmod's 200 Ω on JA-3 terminates the cable at "
-        "its source (about 220 Ω against the pair's ≈ 108 Ω), so Vin climbs to "
-        "about 3.3 V without overshoot, inside the rating of −0.5 V to Vcc + 0.5 V "
-        "(3.8 V) (our estimate). R201 (our suggestion) right at Vin now mainly "
-        "limits U202's input clamp current in a misplug; if Vin draws a TTL-type "
-        "current it also raises the low level, so its value is set from U202's "
-        "measured input current (optical-board.md). "
-        "Pins 4 and 5 are mechanical support pins (no connection). Vin floating "
-        "turns the LED on: the image drives both outputs, so U202 glows only before "
-        "configuration or under an image that leaves its pin undriven.",
-        "Check the '1' mark on the part: which end is pin 1 is unclear in the "
-        "drawing, and older PLT133 sheets reportedly number 1 GND, 3 Vin."],
+    y = s.para(24, 690, [
+        "Supply: C203 (10 µF, our suggestion) at J201 serves both modules and damps "
+        "the cable's supply loop. C201 and C202 (100 nF, Cliff's datasheets) within "
+        "7 mm of their modules. L201 (our choice, optional) with C201 keeps the "
+        "rail's noise, U202's switching current included, out of U201. Always 3.3 V, "
+        "never 5 V: U201's output goes to an FPGA pin.",
+        "Signals: every JA signal pin passes 200 Ω on the Cmod. C204 (30 pF from Vout "
+        "to GND) is asked for by U201's datasheet. R202 (our suggestion; anything from "
+        "a wire link to 220 Ω works) limits U201's current if the cable is shorted. "
+        "R201 (our suggestion) right at Vin limits U202's input clamp current in a "
+        "misplug; its value is set from U202's measured input current "
+        "(optical-board.md).",
+        "Pins: looking into the port with the pins down, both modules are numbered "
+        "3, 2, 1 from the left: U201 Vcc, GND, Vout; U202 Vin, Vcc, GND. The two fit "
+        "each other's holes, so check which is which (U201 black shutter, U202 grey) "
+        "before soldering."],
         852, step=20)
     s.h = y + 2
     s.save()
@@ -1440,7 +1441,7 @@ def coax_in():
         "push-pull output; SHDN tied to V− = on. C305 at U301; C306 (10 µF) at J301 "
         "damps the supply loop through the cable and the breadboard (our "
         "estimate).",
-        "R308 (same role as R202): source termination for the cable and the only "
+        "R308: source termination for the cable and the only "
         "current limit between U301 and DIP pin 21, which has no series resistor. "
         "In our earlier cable model U301's 1.5 ns edges reached about 3.6–3.8 V at "
         "a bare FPGA pin through 47 Ω (50–150 mm), at the Cmod's 3.75 V absolute "
@@ -1452,6 +1453,6 @@ def coax_in():
 
 
 if __name__ == "__main__":
-    for f in (optical_board, coax_board, optical_in, optical_out, coax_out, coax_in):
+    for f in (optical_board, coax_board, optical_io, coax_out, coax_in):
         f()
     svgkit.finish()

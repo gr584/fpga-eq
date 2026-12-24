@@ -176,8 +176,9 @@ of the memories by itself:
 - **No Schmitt trigger inputs** on 7-series I/O: DS181 specifies no input hysteresis
   (that no hysteresis exists at all is our reading of AMD's SelectIO guide,
   **unverified**: check UG471). LVCMOS33 input thresholds are VIL ≤ 0.8 V, VIH ≥ 2.0 V
-  (DS181 Table 8). With the PLR135's worst-case VOH of 2.1 V the optical input has only
-  0.1 V of datasheet margin above VIH (our estimate), so crosstalk in W201 matters:
+  (DS181 Table 8). The optical receiver (FCR684205R: VOL ≤ 0.4 V, VOH ≥ 2.4 V, supply
+  voltage not stated, so **unverified** at 3.3 V) leaves 0.32 V and 0.4 V of datasheet
+  margin (our estimate), so crosstalk in W201 matters:
   [cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk).
 - **Unpowered pins:** absolute maximum VIN is VCCO + 0.55 V (DS181 Table 1), so
   0.55 V while the board is off (manual, Table 8.1). DS181 (Table 2) also allows up to
@@ -380,8 +381,8 @@ series resistors** (schematic, R14–R22; manual section 9) and the DIP pins hav
 - **Optical board** ([optical-board.md](optical-board.md)): on JA's upper row through
   W201 (JA-1 `spdif_in1`, JA-3 `spdif_out1`, JA-5 GND, JA-6 3.3 V). The 200 Ω adds
   source resistance on the input (with the pin's 5.8 pF about 1.2 ns, harmless at
-  3 Mb/s; our estimate), slows the output edge into the cable and removes the PLT133's
-  input overshoot (the source, about 224 Ω, is above the cable's 108 Ω). The PLT133's
+  3 Mb/s; our estimate), slows the output edge into the cable and removes U202's
+  input overshoot (the source, about 224 Ω, is above the cable's 108 Ω). U202's
   input current (≤ 1.6 mA if TTL-type, **unverified**) drops at most about 0.3 V across
   it, which with R201 (220 Ω) puts U202's low level at about 0.70 V against its 0.8 V
   VIL: measure that current before fitting R201

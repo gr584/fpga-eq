@@ -225,8 +225,8 @@
 <text x="40" y="634" font-size="12.5" text-anchor="start" fill="#1f2328">R305/R306/R307 set IN− ≈ 20 mV above VREF (1.64 V), so with no signal the output sits low instead of chattering. TLV3501:</text>
 <text x="40" y="653" font-size="12.5" text-anchor="start" fill="#1f2328">4.5 ns, 6 mV hysteresis, push-pull output; SHDN tied to V− = on. C305 at U301; C306 (10 µF) at J301 damps the supply loop</text>
 <text x="40" y="672" font-size="12.5" text-anchor="start" fill="#1f2328">through the cable and the breadboard (our estimate).</text>
-<text x="40" y="697" font-size="12.5" text-anchor="start" fill="#1f2328">R308 (same role as R202): source termination for the cable and the only current limit between U301 and DIP pin 21, which has</text>
-<text x="40" y="716" font-size="12.5" text-anchor="start" fill="#1f2328">no series resistor. In our earlier cable model U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA pin through 47 Ω</text>
-<text x="40" y="735" font-size="12.5" text-anchor="start" fill="#1f2328">(50–150 mm), at the Cmod's 3.75 V absolute maximum, and about 3.3 V through 150 Ω (4–5 ns edge, nothing against the 163 ns</text>
-<text x="40" y="754" font-size="12.5" text-anchor="start" fill="#1f2328">cell): 150 Ω recommended (our estimate, not decided). Our own design, planned, not tested.</text>
+<text x="40" y="697" font-size="12.5" text-anchor="start" fill="#1f2328">R308: source termination for the cable and the only current limit between U301 and DIP pin 21, which has no series resistor.</text>
+<text x="40" y="716" font-size="12.5" text-anchor="start" fill="#1f2328">In our earlier cable model U301's 1.5 ns edges reached about 3.6–3.8 V at a bare FPGA pin through 47 Ω (50–150 mm), at the</text>
+<text x="40" y="735" font-size="12.5" text-anchor="start" fill="#1f2328">Cmod's 3.75 V absolute maximum, and about 3.3 V through 150 Ω (4–5 ns edge, nothing against the 163 ns cell): 150 Ω</text>
+<text x="40" y="754" font-size="12.5" text-anchor="start" fill="#1f2328">recommended (our estimate, not decided). Our own design, planned, not tested.</text>
 </svg>

@@ -389,7 +389,7 @@ def configure(vu, lib, root):
         generics=dict(G_FS_HZ=96000, G_PPM=-150, G_FS2_HZ=44100, G_PPM2=150, G_N_OUT=n_short, **FAST),
         post_check=_check("rate_change", 150))
     # Optical-receiver distortion on the input (PLR135 worst case: 25 ns pulse-width
-    # distortion, 15 ns p-p jitter): full THD+N at 96 kHz.
+    # distortion, 15 ns p-p jitter; the FCR684205R in use: 20 ns, 10 ns): full THD+N at 96 kHz.
     tb.test("tone").add_config(
         name="96000Hz_+200ppm_pwd25ns_jit7500ps",
         generics=dict(G_FS_HZ=96000, G_PPM=200, G_N_OUT=n_out, G_DCD_PS=25000, G_JIT_PS=7500,

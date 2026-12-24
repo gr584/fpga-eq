@@ -314,9 +314,9 @@ repo; the figures below are recomputed by hand from their results for the Cmod's
 | Pin voltage | −0.4 to 3.75 V absolute maximum while powered (manual; DS181: VCCO + 0.55 V); 0.55 V while unpowered | manual, DS181 |
 | Clamp current | up to 10 mA through a pin's clamp diode | DS181 Table 2 ([cmoda7-board.md](cmoda7-board.md)) |
 | Output current | `DRIVE 8` is the rated drive; DS181's absolute limit for a pin's DC output current was not read (to check) | – |
-| Pull-up / pull-down | pull-down 68–330 µA (the pull-up taken as the same order: to check) | DS181 ([sram-study.md](sram-study.md)) |
+| Pull-up / pull-down | pull-up 90–330 µA, pull-down 68–330 µA, at 3.3 V | DS181 Table 3 |
 | U301 (TLV3501) output | about 20–40 Ω (the value the first host's model used; the datasheet's swing, within 30 mV typical and 50 mV maximum of the rails at 1 mA, gives up to 30–50 Ω, so the currents below are on the high side) | SBOS321E |
-| U202 (PLT133) Vin | −0.5 V to Vcc + 0.5 V, no clamp current given: any clamp current is outside its rating | [optical-board.md](optical-board.md#optical-output-plt133) |
+| U202 (FCR684205T) Vin | −0.5 V to Vcc + 0.5 V, no clamp current given: any clamp current is outside its rating | [optical-board.md](optical-board.md#optical-output-fcr684205t) |
 
 ### Misplugging at JA (the optical board)
 
@@ -342,7 +342,7 @@ p on JA-(p + k); "turned round" puts it on JA-(7 − p), plus the shift.
 - **JA's 200 Ω does the limiting:** no placement puts more than about 6 mA through the
   output pin (its drive setting is 8 mA), and no FPGA pin leaves its rails (the board
   is powered from the same 3.3 V or not at all), so no FPGA clamp current flows. The
-  four cases through U202's Vin clamp (2.6–6 mA) are outside the PLT133's rating
+  four cases through U202's Vin clamp (2.6–6 mA) are outside U202's rating
   (no clamp current given) but probably survivable.
 - **Rail reversal:** turned round and shifted four positions towards JA-6, four of six
   positions hanging past the end of JA (or the same at the KK end). The board's
@@ -359,7 +359,8 @@ p on JA-(p + k); "turned round" puts it on JA-(7 − p), plus the shift.
   with |VGS(th)| well under 2 V and RDS(on) below 1 Ω), which drops only millivolts. A
   series Schottky diode also blocks the reverse current but costs about 0.3 V: the board
   then runs at about 3.0 V, U202's Vin rating (Vcc + 0.5 V) falls to about 3.5 V against
-  the FPGA's 3.3 V highs, and the PLR135's VOH at 3.0 V is not specified.
+  the FPGA's 3.3 V highs, and U201 gets close to its
+  2.7 V minimum.
 - **The lower row:** its signal pins (JA-7 to JA-10) are all unused inputs, so a
   housing there can only fail by the same rail reversal (turned round, shifted 4
   towards JA-12). JA-12 holds the jumper wire to the breadboard (X501's 3.3 V), so a
@@ -427,12 +428,11 @@ socket and housing; the cable length hardly mattered. On JA:
   earlier model a 1.5 ns edge cut the spike by about a third, 3 ns by about two
   thirds); in the IBIS model the slow rising edge is about 3.2 ns but the falling edge
   only 1.1 ns (20–80 % into 50 Ω), so the falling edge's spike is cut least.
-- **Margin, no hysteresis:** the PLR135 gives VOL ≤ 0.4 V and VOH ≥ 2.1 V at 3.3 V
-  ([optical-board.md](optical-board.md#optical-input-plr135)); the pull-up's current
-  (taken as ≤ 330 µA) through R202 and 200 Ω adds ≤ 0.08 V to the low. Against VIL 0.8 V / VIH 2.0 V that
-  leaves **0.32 V on the low side but only 0.1 V on the high side**, about the size of
-  the spike. With the datasheet's worst-case VOH the margin is not assured; a real
-  PLR135 is likely higher than 2.1 V (**unverified**). Spikes land at random points of
+- **Margin, no hysteresis:** U201 (FCR684205R) gives VOL ≤ 0.4 V and VOH ≥ 2.4 V
+  ([optical-board.md](optical-board.md#optical-input-fcr684205r); at which supply voltage
+  is not stated); the pull-up's current (≤ 330 µA) through R202 and 200 Ω adds ≤ 0.08 V
+  to the low. Against VIL 0.8 V / VIH 2.0 V that leaves **0.32 V on the low side and
+  0.4 V on the high side**, about three times the spike. Spikes land at random points of
   an asynchronous input; one that is caught shows as a coding error (concealed): check
   the spike on the scope and watch the error counts ([step 11](#7-bring-up-and-test-checklist)).
 - **If errors show,** in this order: the socket end (housing short, wires out of it
@@ -441,8 +441,8 @@ socket and housing; the cable length hardly mattered. On JA:
   200 Ω dominates the source resistance anyway; a build change, our suggestion).
 - **U202's Vin:** the output's source resistance (12–31 + 200 + R201 220 Ω) is well
   above the cable's 108 Ω, so the edge climbs to 3.3 V in steps without overshoot (our
-  estimate), inside the PLT133's −0.5…3.8 V. Its **low level is the tighter point**: if
-  Vin is a TTL-type input with a pull-up (a floating Vin turns the LED on), a
+  estimate), inside U202's −0.5…3.8 V. Its **low level is the tighter point**: if
+  Vin is a real TTL-type input (the datasheet says "TTL compatible"), a
   standard-TTL 1.6 mA through R201, JA's 200 Ω and the pin (12–23 Ω pulling down) gives
   about **0.70 V**, just under the 0.8 V VIL (our estimate, **unverified**: the
   datasheet gives no input current). Measure U202's input current before fitting R201
@@ -495,17 +495,17 @@ for up to 1 A, but only within the regulator's budget.
 
 | Load | Supply | Current | Source |
 |---|---|---|---|
-| Optical board: U201 PLR135 | JA-6 | ≤ 12 mA (4 typical) | PLR135/T9 datasheet ([optical-board.md](optical-board.md#power)) |
-| Optical board: U202 PLT133 | JA-6 | ≤ 10 mA (3–10) | PLT133/T10W datasheet |
-| `spdif_out1` into U202 Vin | FPGA I/O, through JA-3 | not given; ≤ 1.6 mA if TTL-type (**unverified**) | [optical-board.md](optical-board.md#optical-output-plt133) |
+| Optical board: U201 FCR684205R | JA-6 | ≤ 10 mA (2.5 typical) | datasheet ([optical-board.md](optical-board.md#power)) |
+| Optical board: U202 FCR684205T | JA-6 | ≤ 10 mA (4 typical) | datasheet |
+| U202 Vin while low, into `spdif_out1` | JA-6, back through JA-3 | not given; ≤ 1.6 mA if TTL-type (**unverified**), part of U202's 10 mA | [optical-board.md](optical-board.md#optical-output-fcr684205t) |
 | X501 (ACHL-50.000MHZ-EK) | JA-12 → row 15 | ≤ 40 mA (25–100 MHz parts) | ACHL datasheet ([3](#the-part-and-its-pins)) |
 | Coax board: U301 TLV3501 + R305–R307 | JA-12 → row 15 | ≤ 5 mA (3.2 typical) + 0.16 mA | TLV3501 SBOS321E ([coax-board.md](coax-board.md#power-and-grounds)) |
 | DIP pin 15's divider (XADC) | row 15 | ≈ 1 mA (3.3 V / 3.32 kΩ) | [1](#1-the-dip-header) |
 | `spdif_out2` into the coax output network | FPGA I/O, through DIP pin 22 | ≈ 2.9 mA average (±5.8 mA peak) | [coax-board.md](coax-board.md#coax-output-isolated) |
 | `ctl_txd` into the XIAO's RX through R402 | FPGA I/O, DIP pin 4 | about 0 (a CMOS input) | [control-board.md](control-board.md#parts-and-hookup) |
-| **External, worst case** | | **≈ 73 mA** (22 + 1.6 + 40 + 5.2 + 1 + 2.9): ≤ 22 mA on JA-6, ≈ 46 mA on JA-12, the rest through the output pins | |
+| **External, worst case** | | **≈ 69 mA** (20 + 40 + 5.2 + 1 + 2.9): ≤ 20 mA on JA-6, ≈ 46 mA on JA-12, the rest through the output pins | |
 
-- **Ample:** about 73 mA of the regulator's 0.6 A. The board's own draw on VCC3V3
+- **Ample:** about 69 mA of the regulator's 0.6 A. The board's own draw on VCC3V3
   (FPGA I/O, SRAM, FT2232HQ) is not documented (to check). The LEDs, driven by the
   design, add at most about 10 mA each for LD1 and LD2 (3.3 V / 330 Ω, a bound) and a
   few mA for the RGB LED at 1/8 duty.
@@ -562,8 +562,8 @@ power and never move it while powered.
    breadboard, [4](#4-the-coax-board-on-dip-pins-21-and-22)): the same continuity, and
    each single host-end contact labelled with its row (21, 22, GND rail, 15).
 5. **Optical board alone:** the meter checks of
-   [optical-board.md](optical-board.md#checks-before-connecting) (item 3), and item 4:
-   U202's input current, which sets R201
+   [optical-board.md](optical-board.md#checks-before-connecting) (item 4); before R201 is
+   fitted, item 3: U202's input current, which sets R201
    ([optical-board.md](optical-board.md#r201-on-the-cmod-a7)). A bridge from J201-3 to
    GND or 3.3 V would load `spdif_out1` through JA's 200 Ω: about 3.3 V / (212–231 Ω)
    ≈ 14–16 mA, over its 8 mA drive.
@@ -591,16 +591,16 @@ power and never move it while powered.
    rail on DIP pin 15 inside 3.135–3.465 V. U202 now sends the system's output.
 10. Scope **U202 Vin** (after R201), ground spring on J201-5 or C202: no overshoot above
     3.3 V expected ([Crosstalk at JA](#crosstalk-at-ja-the-optical-board)); note the low
-    level: about 0.70 V if Vin is a standard-TTL input (our estimate). Above 0.8 V
-    (VIL), or outside −0.5…3.8 V (the PLT133's rating): a smaller R201 (to decide,
-    [optical-board.md](optical-board.md#r201-on-the-cmod-a7)).
+    level: about 0.70 V if Vin is a standard-TTL input (our estimate). Above about 0.5 V
+    (VIL is 0.8 V), or outside −0.5…3.8 V (U202's rating): a smaller R201 (to
+    decide, [optical-board.md](optical-board.md#r201-on-the-cmod-a7)).
 11. **Optical loopback and input 1:** `host/selftest.py --select 1`; a TOSLINK cable
-    from U202 to U201. The transmitter always sends frames (zeros while muted), so the
+    (0.2 m or longer) from U202 to U201. The transmitter always sends frames (zeros while muted), so the
     receiver locks to its own 48 kHz output: the RGB turns steady green and LD1 lights.
     This proves U202, the cable, U201 and W201 in one go. Scope J201-1 for spikes at
     the output's edges (about 0.14–0.24 V at JA in our estimate, less at the FPGA pin).
     Then the Juli@'s optical out (48 kHz) and the VT1708S (44.1, 48, 88.2 and 96 kHz
-    must lock; 192 kHz must mute, and is outside the PLR135's rating anyway) into U201:
+    must lock; 192 kHz must mute, and is outside U201's rating anyway) into U201:
     `host/selftest.py --input 1 --seconds 5` locks with no receiver errors
     ([test-rig.md](test-rig.md#recording-checks)). With the VT1708S the input is
     asynchronous, so crosstalk lands at random points: watch the error counts over a
@@ -643,8 +643,8 @@ power and never move it while powered.
 
 | Point | Expect |
 |---|---|
-| J201-1 / U201 Vout ([optical board](optical-board.md#tests-on-the-host)) | 3.3 V logic from U201 (VOH ≥ 2.1 V), clean edges ≤ 20 ns, plus crosstalk spikes at the output's edges (about 0.14–0.24 V at JA, our estimate) |
-| U202 Vin (optical board) | the output stream behind 200 Ω and R201: no overshoot above 3.3 V, low level ≤ 0.8 V |
+| J201-1 / U201 Vout ([optical board](optical-board.md#tests-on-the-host)) | 3.3 V logic from U201 (VOH ≥ 2.4 V, VOL ≤ 0.4 V), clean edges ≤ 25 ns, plus crosstalk spikes at the output's edges (about 0.14–0.24 V at JA, our estimate) |
+| U202 Vin (optical board) | the output stream behind 200 Ω and R201: no overshoot above 3.3 V, low level well under 0.8 V (above about 0.5 V: a smaller R201) |
 | Row 21 (`spdif_in2`, DIP pin 21) ([coax board](coax-board.md#tests-on-the-host)) | rail-to-rail logic from U301, edges ≈ 1.5 ns at U301, peak about 3.6–3.8 V with R308 = 47 Ω (change to 150 Ω above about 3.6 V or below about −0.3 V; about 3.3 V with 150 Ω), crosstalk spikes of 0.1–0.5 V |
 | Row 22 (`spdif_out2`, DIP pin 22) | the output, a 3.3 V square wave straight from the pin (`SLEW SLOW`) |
 | Row 18 (`clk50m`) | X501's 50 MHz, 3.3 V HCMOS, edges ≤ 5 ns |
@@ -691,7 +691,7 @@ the button, and LD2 with X501 unplugged.
   [daughter-board-port.md](daughter-board-port.md#sources),
   [optical-board.md](optical-board.md#sources), [coax-board.md](coax-board.md#sources)
   and [control-board.md](control-board.md#sources); the misplug, crosstalk and power
-  figures above use their PLR135, PLT133 and TLV3501 data.
+  figures above use their FCR684205R/T and TLV3501 data.
 - The misplug and crosstalk models of the first host (DC nodal solve, FDTD of the
   twisted-pair cable; results only, the models were not kept): the retired MAX1000's
   wiring document, section 3, in git history up to commit 59794ce.

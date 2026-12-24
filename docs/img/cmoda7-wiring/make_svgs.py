@@ -516,8 +516,8 @@ def test_setup():
     box(s, 316, 96, 208, 170, "Optical board", "JA upper row · W201 · input 1",
         fill=FILL, stroke=WARN, dash="6 4")
     s.text(510, 119, "planned", size=12, anchor="end", color=WARN, weight="600")
-    chip(s, 330, 150, 170, 44, "U201 PLR135", "optical receiver")
-    chip(s, 330, 206, 170, 44, "U202 PLT133", "optical transmitter")
+    chip(s, 330, 150, 170, 44, "U201 FCR684205R", "optical receiver")
+    chip(s, 330, 206, 170, 44, "U202 FCR684205T", "optical transmitter")
     box(s, 316, 300, 208, 162, "Coax board", "DIP 21/22 · W301 · input 2",
         fill=FILL)
     chip(s, 330, 350, 180, 44, "J305 → T302 → U301", "coax in")

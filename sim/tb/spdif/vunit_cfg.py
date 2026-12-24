@@ -93,7 +93,8 @@ def configure(vu, lib, root: Path) -> None:
             name=f"margin_{fs}Hz_{ppm:+d}ppm_dcd{dcd}_jit{jit}ps",
             generics=dict(fs_hz=fs, ppm=ppm, jitter_ps=jit, dcd_pct=dcd,
                           n_frames=250, seed=seed))
-    # PLR135 datasheet worst case: pulse-width distortion tw = +/-25 ns and jitter
+    # Optical receivers (PLR135 worst case; the FCR684205R in use is rated +/-20 ns and
+    # 10 ns): pulse-width distortion tw = +/-25 ns and jitter
     # tj = 15 ns (here +/-7.5 ns per edge), i.e. 31 % of a UI at 96 kHz. Both signs
     # (positive = high pulses longer). The receiver compensates the duty-cycle skew
     # (estimated from the X preamble at acquisition, then tracked per interval).
