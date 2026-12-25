@@ -42,6 +42,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` |
+| `host/preview.py` | shows the page on the PC from `web/`, with the real XIAO's data; nothing built or flashed |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
 
 ## Wi-Fi credentials
@@ -81,6 +82,30 @@ changing `sdkconfig.defaults`, delete `sdkconfig` before building.
 Options in `idf.py menuconfig` → `EQ controller`: host name (`eq`), external antenna,
 **FPGA link** (UART, the default since 2026-12-14, or the mock, which acts as the Cmod A7),
 debug API (on).
+
+## Working on the page
+
+```sh
+uv run python esp32/host/preview.py                              # http://127.0.0.1:8088
+uv run python esp32/host/preview.py --fake events --port 8089    # with one of each event
+```
+
+The preview serves `web/` from the disk, so a reload shows the latest edit, and passes the
+API on to the real XIAO: the values are live, and the page's buttons act on the board.
+`--fake` shows states the board is not in: `events`, `unlocked` (the FPGA stopped),
+`not-seen` (no record yet), `unreachable`. Check a change on a wide window (1920 px: four
+cards in a row), at 1280 px (three) and on a phone (375 px), and in the fake states if it
+touches them. The firmware on the board keeps its old page until the next build and update.
+
+- **One `index.html` for all pages**, each a `<main>` in it; `showPage()` in `app.js` shows the
+  one for the address, so moving between them loads nothing and works while the XIAO can't be
+  reached. A new page needs its `<main>`, its case in `showPage()`, and its line in `FILES`
+  in `main/web.c` (the preview reads the addresses from there). A large one, such as the EQ
+  editor, gets a script of its own beside `app.js`.
+- **Old values never look current:** `.fpga` marks what comes from the FPGA's records and is
+  greyed while they are missing; without the XIAO everything is greyed and the buttons are off.
+- **Lists in one card** that need notes between them go into one `.lists`, which lines up their
+  columns. A card's explanatory note is its last element, with `class="note footer"`.
 
 ## API
 
