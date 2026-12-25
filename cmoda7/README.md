@@ -318,9 +318,11 @@ from both sides pass. In the lock test the PLL locked again 12 to 14 µs after i
 12 MHz reads 1.7 to 2.2 ppm low against X501. The wire from DIP pin 6 was fitted and tested later the same day ([control-board.md](../docs/control-board.md#the-lock-wire)).
 
 2026-12-24, **status format 8** (the error, unlock, frame, command and EQ commit counters in 32
-bits, a 164-byte record), a build with uncommitted changes on commit 6a8c0bf: setup +1.923 ns,
-hold +0.005 ns, 5,519 LUTs (26.5 %), 8,273 registers, 9 block RAM tiles, 16 DSPs. Simulated and
-built only, not yet on the board.
+bits, a 164-byte record), a clean build of commit 4cfdf89: setup +1.923 ns, hold +0.005 ns,
+5,519 LUTs (26.5 %), 8,273 registers, 9 block RAM tiles, 16 DSPs. Written to the flash after the
+XIAO's firmware from the same commit and booted from it: `esp32/host/check_api.py` and the full
+`host/selftest.py` with audio at every rate pass, no record lost, THD+N -101.9 to -110.5 dB over
+all its tones.
 
 2026-12-24, **on a USB power supply, no PC on the USB port:** the USB chip's 12 MHz runs
 (11.999978 MHz), and `host/selftest.py --wifi` with audio passes at every rate, THD+N -107.5 to
