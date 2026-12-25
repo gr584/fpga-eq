@@ -1,11 +1,11 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="736" viewBox="0 0 1110 736" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<svg xmlns="http://www.w3.org/2000/svg" width="1110" height="717" viewBox="0 0 1110 717" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
 <defs>
 <marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
 <marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
 <marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
 <marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
 </defs>
-<rect x="1" y="1" width="1108" height="734" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<rect x="1" y="1" width="1108" height="715" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">XIAO ESP32C6 (U401): what goes where</text>
 <text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Top view (component side), USB-C up. The UART to the FPGA is on D9 and D10 (since 2026-12-14), not on the pads Seeed labels TX / RX.</text>
 <text x="24" y="84" font-size="12.5" text-anchor="start" fill="#9a6700">Pad order from Seeed's pinout drawing; other parts placed roughly from the same drawing: check against your board.</text>
@@ -112,10 +112,9 @@
 <text x="1045.8000000000002" y="538.5" font-size="12.5" text-anchor="start" fill="#57606a">free</text>
 <text x="30" y="570.0" font-size="12.5" text-anchor="start" fill="#57606a">D6 / D7 (Seeed's TX / RX) are the ESP32-C6's UART0, which prints the boot log after every reset; the firmware routes UART1 to D9 / D10 instead (D4 /</text>
 <text x="30" y="589.0" font-size="12.5" text-anchor="start" fill="#57606a">D5 until 2026-12-14). R401, R402 and R407 (1 kΩ) sit at the XIAO, so the host gets only wires: on the Cmod A7, DIP pins 4 (ctl_txd), 5 (ctl_rxd) and 6</text>
-<text x="30" y="608.0" font-size="12.5" text-anchor="start" fill="#57606a">(pll_lock_o, the PLL's lock; its wire is not fitted yet, 2026-12-24), with 5V from VU (pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while</text>
-<text x="30" y="627.0" font-size="12.5" text-anchor="start" fill="#57606a">VU feeds it.</text>
-<text x="30" y="652.0" font-size="12.5" text-anchor="start" fill="#57606a">Back side (not drawn, nothing used): the battery pads BAT− (towards D8) and BAT+ (towards D5) at the antenna end, and eight pads near the USB end:</text>
-<text x="30" y="671.0" font-size="12.5" text-anchor="start" fill="#57606a">MTDO, MTDI, GND, EN, MTCK, MTMS, 3V3, BOOT (GPIO9).</text>
-<text x="30" y="696.0" font-size="12.5" text-anchor="start" fill="#57606a">Geometry: board 21 × 17.8 mm; pads 2.54 mm apart, rows 16.17 mm apart (centres), first pad 2.88 mm from the USB edge (Seeed's KiCad footprint). Antenna</text>
-<text x="30" y="715.0" font-size="12.5" text-anchor="start" fill="#57606a">switch: GPIO3 low enables it, then GPIO14 low = ceramic antenna (default), high = U.FL.</text>
+<text x="30" y="608.0" font-size="12.5" text-anchor="start" fill="#57606a">(pll_lock_o, the PLL's lock, since 2026-12-24), with 5V from VU (pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while VU feeds it.</text>
+<text x="30" y="633.0" font-size="12.5" text-anchor="start" fill="#57606a">Back side (not drawn, nothing used): the battery pads BAT− (towards D8) and BAT+ (towards D5) at the antenna end, and eight pads near the USB end:</text>
+<text x="30" y="652.0" font-size="12.5" text-anchor="start" fill="#57606a">MTDO, MTDI, GND, EN, MTCK, MTMS, 3V3, BOOT (GPIO9).</text>
+<text x="30" y="677.0" font-size="12.5" text-anchor="start" fill="#57606a">Geometry: board 21 × 17.8 mm; pads 2.54 mm apart, rows 16.17 mm apart (centres), first pad 2.88 mm from the USB edge (Seeed's KiCad footprint). Antenna</text>
+<text x="30" y="696.0" font-size="12.5" text-anchor="start" fill="#57606a">switch: GPIO3 low enables it, then GPIO14 low = ceramic antenna (default), high = U.FL.</text>
 </svg>

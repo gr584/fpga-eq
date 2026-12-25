@@ -51,7 +51,7 @@ checks).
 | `spdif_out2` | W6 | DIP 43 (`pio43`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax output (R301); on DIP 22 (N2) until 2026-12-23, on JA-9 until 2026-12-12 |
 | `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
 | `ctl_rxd` | C15 | DIP 5 (`pio5`) | in | LVCMOS33, pull-up | from the XIAO's D9 (R401 at the XIAO); on DIP 27 (T3) until 2026-12-14 |
-| `pll_lock_o` | H1 | DIP 6 (`pio6`) | out | LVCMOS33, 4 mA, slow, no register | the PLL's LOCKED to the XIAO's D8 (R407 at the XIAO, wire not fitted yet) |
+| `pll_lock_o` | H1 | DIP 6 (`pio6`) | out | LVCMOS33, 4 mA, slow, no register | the PLL's LOCKED to the XIAO's D8 (R407 at the XIAO) |
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input ([below](#leds-and-button)) |
 | `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high; LD2 straight from the PLL's LOCKED |
 | `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |
@@ -315,7 +315,7 @@ tiles, 16 DSPs. Written to the flash after the XIAO's firmware and booted from i
 the full `host/selftest.py` with audio at every rate, `esp32/host/check_api.py`, and the lock test
 from both sides pass. In the lock test the PLL locked again 12 to 14 µs after its reset ended;
 100 ms set off the watchdog 6 times, as calculated. CFGMCLK runs at 65.9 MHz, the USB chip's
-12 MHz reads 1.7 to 2.2 ppm low against X501. Not checked yet: the wire from DIP pin 6.
+12 MHz reads 1.7 to 2.2 ppm low against X501. The wire from DIP pin 6 was fitted and tested later the same day ([control-board.md](../docs/control-board.md#the-lock-wire)).
 
 2026-12-24, **on a USB power supply, no PC on the USB port:** the USB chip's 12 MHz runs
 (11.999978 MHz), and `host/selftest.py --wifi` with audio passes at every rate, THD+N -107.5 to

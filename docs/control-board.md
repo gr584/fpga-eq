@@ -62,7 +62,7 @@ antenna are placed roughly from the same drawing.
 | R403, R404 | 10 kΩ, 1 % (fitted 2026-12-24) | VU's divider: VU → R403 → D1 → R404 → GND ([Measuring the rails](#measuring-the-rails)) |
 | R405, R406 | 10 kΩ, 1 % (fitted 2026-12-24) | the 3.3 V rail's divider: row 15 → R405 → D2 → R406 → GND |
 | C401, C402 | 100 nF ceramic (fit not confirmed) | D1 to GND, D2 to GND, at the XIAO |
-| R407 | 1 kΩ (**not fitted yet**) | series, `pll_lock_o` (DIP pin 6) → XIAO D8 ([The lock wire](#the-lock-wire)) |
+| R407 | 1 kΩ (fitted 2026-12-24) | series, `pll_lock_o` (DIP pin 6) → XIAO D8 ([The lock wire](#the-lock-wire)) |
 | W401 | breadboard wires, short | the Cmod A7's `ctl_txd`, `ctl_rxd`, GND and VU ↔ U401 ([On the Cmod A7](#on-the-cmod-a7)) |
 
 | Signal | Direction | At U401 |
@@ -70,7 +70,7 @@ antenna are placed roughly from the same drawing.
 | `ctl_txd` | FPGA → XIAO | R402 → D10 (GPIO18, UART1 RX) |
 | GND | – | GND pad |
 | `ctl_rxd` | XIAO → FPGA | R401 ← D9 (GPIO20, UART1 TX) |
-| `pll_lock_o` (not fitted yet) | FPGA → XIAO | R407 → D8 (GPIO19) |
+| `pll_lock_o` | FPGA → XIAO | R407 → D8 (GPIO19) |
 | VU (5 V) | Cmod → XIAO | 5V pad |
 
 Until 2026-12-14 the UART was on D4 (GPIO22, TX) and D5 (GPIO23, RX); the user moved it
@@ -111,7 +111,7 @@ in [cmoda7-board.md](cmoda7-board.md)).
 |---|---|---|---|---|
 | UART | 4 (`pio4`) | K3 | `ctl_txd`, FPGA → XIAO | R402 → D10 (GPIO18) |
 | UART | 5 (`pio5`) | C15 | `ctl_rxd`, XIAO → FPGA | R401 ← D9 (GPIO20) |
-| lock (not fitted yet) | 6 (`pio6`) | H1 | `pll_lock_o`, FPGA → XIAO | R407 → D8 (GPIO19) |
+| lock | 6 (`pio6`) | H1 | `pll_lock_o`, FPGA → XIAO | R407 → D8 (GPIO19) |
 | power (wired) | 24 (VU) | – | 5 V (the Cmod's USB voltage) | 5V pad |
 | ground (wired) | 25 (GND) | – | GND | GND pad |
 
@@ -165,7 +165,10 @@ in [cmoda7-board.md](cmoda7-board.md)).
 
 ## The lock wire
 
-**In the design and the firmware since 2026-12-24; the wire is not fitted yet.**
+**Works since 2026-12-24.** The lock test (`check_api.py --lock-test`) dropped the lock for 1.5 µs,
+1.5 ms and 106 ms: one dip each on the wire, 13.5 µs, 1.530 ms and 106.2 ms long, against
+13.5 µs, 1.533 ms and 106.4 ms by the FPGA's own count (0.2 % apart at most; probably its
+clock, whose frequency is measured at another moment than it is used).
 
     Cmod A7 DIP pin 6 (pio6, H1, pll_lock_o) ── R407 1 kΩ ── D8 (GPIO19), pulled down in the XIAO
 

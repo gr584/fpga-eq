@@ -307,7 +307,7 @@
 <text x="30" y="1088" font-size="12.5" text-anchor="start" fill="#57606a">pin 21 (from U301 through R308) and not connected yet. Pin 24 carries 5 V (VU): keep pin 23's row empty.</text>
 <text x="30" y="1113" font-size="12.5" text-anchor="start" fill="#57606a">XIAO ESP32C6 (U401, 2026-12-14): on the breadboard, its 5V pad on pin 24 (VU, ringed; no diode), its USB-C unplugged; its</text>
 <text x="30" y="1132" font-size="12.5" text-anchor="start" fill="#57606a">UART on pins 4 (ctl_txd → R402 → D10) and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO: the link works. Pin 6: the PLL's</text>
-<text x="30" y="1151" font-size="12.5" text-anchor="start" fill="#57606a">lock to its D8 through R407, 1 kΩ (wire not fitted yet, 2026-12-24).</text>
+<text x="30" y="1151" font-size="12.5" text-anchor="start" fill="#57606a">lock to its D8 through R407, 1 kΩ (2026-12-24).</text>
 <text x="30" y="1176" font-size="12.5" text-anchor="start" fill="#57606a">The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven while the Cmod is unpowered (0.55 V absolute</text>
 <text x="30" y="1195" font-size="12.5" text-anchor="start" fill="#57606a">maximum).</text>
 </svg>

@@ -11,8 +11,8 @@ drawing and deletes any other .svg in this folder. Edit the script, not the SVG.
 
 The XIAO ESP32C6 (U401) sits on the breadboard with the Cmod A7 since 2026-12-14: its
 UART1 on D10 (RX, from ctl_txd on DIP pin 4 through R402) and D9 (TX, to ctl_rxd on
-DIP pin 5 through R401), the PLL's lock on D8 (from DIP pin 6 through R407; wire not
-fitted yet, 2026-12-24), its 5V pad on the Cmod's VU (DIP pin 24) with its own USB-C
+DIP pin 5 through R401), the PLL's lock on D8 (from DIP pin 6 through R407,
+since 2026-12-24), its 5V pad on the Cmod's VU (DIP pin 24) with its own USB-C
 unplugged, GND on DIP pin 25 (docs/control-board.md, "On the Cmod A7").
 
 Drawings: xiao-top.
@@ -137,7 +137,7 @@ def xiao_top():
         "log after every reset; the firmware routes UART1 to D9 / D10 instead (D4 / D5 "
         "until 2026-12-14). R401, R402 and R407 (1 kΩ) sit at the XIAO, so the host gets only "
         "wires: on the Cmod A7, DIP pins 4 (ctl_txd), 5 (ctl_rxd) and 6 (pll_lock_o, the "
-        "PLL's lock; its wire is not fitted yet, 2026-12-24), with 5V from VU "
+        "PLL's lock, since 2026-12-24), with 5V from VU "
         "(pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while VU feeds it.",
         "Back side (not drawn, nothing used): the battery pads BAT− (towards D8) and "
         "BAT+ (towards D5) at the antenna end, and eight pads near the USB end: "

@@ -95,7 +95,7 @@ Pins (Seeed's pin map; where they sit on the board:
 | D5 | GPIO23 | SCL | free (the same) |
 | D6 | GPIO16 | TX | **not for the FPGA**: UART0, see below |
 | D7 | GPIO17 | RX | **not for the FPGA**: UART0 |
-| **D8** | **GPIO19** | SCK | **the FPGA's PLL lock** (Cmod A7 DIP pin 6), high = locked (firmware 2026-12-24, wire not fitted yet: [control-board.md](control-board.md#the-lock-wire)) |
+| **D8** | **GPIO19** | SCK | **the FPGA's PLL lock** (Cmod A7 DIP pin 6), high = locked (since 2026-12-24: [control-board.md](control-board.md#the-lock-wire)) |
 | **D9** | **GPIO20** | MISO | **UART1 TX → FPGA `ctl_rxd`** (Cmod A7 DIP pin 5) |
 | **D10** | **GPIO18** | MOSI | **UART1 RX ← FPGA `ctl_txd`** (Cmod A7 DIP pin 4) |
 | 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the Cmod's DIP pin 25; 3V3 unused |

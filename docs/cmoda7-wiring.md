@@ -72,7 +72,7 @@ contact strip of its own. "Row 43" below means DIP pin 43's strip.
   and `ctl_rxd` on pin 5 (`pio5`, C15), wired to the XIAO's D10 and D9 through
   R402/R401 (1 kΩ); the link works.
 - **Pin 6:** the PLL's lock, `pll_lock_o` (`pio6`, H1), high = locked, to the XIAO's D8
-  through R407 (1 kΩ). In the design since 2026-12-24; the wire is not fitted yet
+  through R407 (1 kΩ). In the design since 2026-12-24; the wire is fitted
   ([control-board.md](control-board.md#the-lock-wire)).
 - **Pin 43:** the coax output, `spdif_out2` (`pio43`, W6, bank 34), since 2026-12-23: the
   sixth pin from the top on the right, across from pin 6. Its neighbours, pins 42 and 44,

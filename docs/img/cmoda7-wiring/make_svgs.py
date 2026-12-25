@@ -160,7 +160,7 @@ def dip_header():
         "XIAO ESP32C6 (U401, 2026-12-14): on the breadboard, its 5V pad on pin 24 (VU, "
         "ringed; no diode), its USB-C unplugged; its UART on pins 4 (ctl_txd → R402 → D10) "
         "and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO: the link works. Pin 6: the PLL's "
-        "lock to its D8 through R407, 1 kΩ (wire not fitted yet, 2026-12-24).",
+        "lock to its D8 through R407, 1 kΩ (2026-12-24).",
         "The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven "
         "while the Cmod is unpowered (0.55 V absolute maximum)."], 840)
     s.h = round(y + 2)
