@@ -126,9 +126,14 @@ function renderMonitor(s) {
     if (e.kind === "records_stopped") parts.push((STATES[e.state] || [e.state])[0]);
     if (e.wire_us !== null) parts.push(`wire low ${duration(e.wire_us)}`);
     if (e.gap_ms !== undefined) parts.push(`${e.gap_ms} ms without records`);
-    const v = [["VU", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v], ["DIP 15", e.dip15_min_v]]
-      .filter((x) => x[1] !== null).map((x) => `${x[0]} ${x[1].toFixed(2)}`);
-    if (v.length) parts.push(`lowest ${v.join(", ")} V`);
+    // The rails' lowest values around the event, by who measured them.
+    const lowest = (adc, rails) => {
+      const v = rails.filter((x) => x[1] !== null).map((x) => `${x[0]} rail read ${x[1].toFixed(2)} V`);
+      return v.length ? [`${adc} ${v.join(", ")}`] : [];
+    };
+    const low = [...lowest("XIAO ADC", [["5 V", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v]]),
+                 ...lowest("FPGA ADC", [["3.3 V", e.dip15_min_v]])];
+    if (low.length) parts.push(`lowest: ${low.join("; ")}`);
     li.textContent = `${uptime(e.ago_s)} ago: ${KINDS[e.kind] || e.kind}; ${parts.join("; ")}`;
     return li;
   }));
@@ -226,7 +231,7 @@ function render(s) {
   bypass.textContent = f.eq.bypass ? "Bypass: on" : "Bypass: off";
   bypass.classList.toggle("on", f.eq.bypass);
   bypass.dataset.state = f.eq.bypass ? "1" : "0";
-  setText("eq-kind", `${f.eq.kind}, ${f.eq.biquads} biquads per channel` +
+  setText("eq-kind", `${f.eq.biquads} biquads per channel` +
           (f.eq.change_running ? ", change running" : ""));
   setText("eq-bank", `${f.eq.bank}` + (f.eq.upload_open ? " (upload open)" : ""));
   setText("eq-crc", f.eq.crc === "00000000" ? "none since reset" : f.eq.crc);
