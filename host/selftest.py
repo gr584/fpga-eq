@@ -624,17 +624,17 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
                   + pr.command("X", pr.eq_crc([0, 1, 2])))
     link.pump(0.02)
     st = link.request()
-    chk(st is not None and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1 and st.eq_crc == st0.eq_crc
+    chk(st is not None and st.cmd_bad - st0.cmd_bad == 1 and st.eq_crc == st0.eq_crc
         and st.eq_bank == st0.eq_bank and st.eq_commits == st0.eq_commits and not st.eq_open,
         "EQ: an incomplete upload (3 words) rejected, nothing changed"
-        + (f" (rejected commands +{(st.cmd_bad - st0.cmd_bad) & 0xFF})" if st else ""))
+        + (f" (rejected commands +{st.cmd_bad - st0.cmd_bad})" if st else ""))
 
     # 2) the EQ, live with clear, bypass off
     eq_bypass(link, eq, False)
     crc, st = eq_upload(link, eq, eq_a, eq_b, clear=True)
     chk(st is not None and st.eq_crc == crc and st.eq_bank != st0.eq_bank
-        and st.eq_commits == (st0.eq_commits + 1) & 0xFF and not st.eq_bypass
-        and not st.eq_open and (st.cmd_bad - st0.cmd_bad) & 0xFF == 1,
+        and st.eq_commits == st0.eq_commits + 1 and not st.eq_bypass
+        and not st.eq_open and st.cmd_bad - st0.cmd_bad == 1,
         f"EQ: upload committed: CRC {crc:08x}, bank {st0.eq_bank} -> "
         f"{st.eq_bank if st else '?'}, bypass off" if st else "EQ: no status after the upload")
     if rec is not None:

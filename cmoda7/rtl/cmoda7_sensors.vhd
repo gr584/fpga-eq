@@ -1,4 +1,4 @@
--- Cmod A7 board sensors for eq_board_core's status record (bytes 62..139): the FPGA's XADC
+-- Cmod A7 board sensors for eq_board_core's status record (bytes 86..163): the FPGA's XADC
 -- (die temperature, VCCINT, VCCAUX, VCCBRAM, and the two DIP analog inputs), the
 -- frequencies of the board's 12 MHz and of CFGMCLK, the PLL's lock counters and times
 -- (cmoda7_clock), the build identifier and the uptime.
@@ -20,7 +20,7 @@
 -- sens into a record. About 420 readings per 85 ms (each the XADC's average of 16 samples).
 -- rst does not clear the windows, so the first record after a lock loss still covers the
 -- readings from just before it. Lost are only the readings of a record that was being sent when
--- the lock went (1.5 of every 85 ms).
+-- the lock went (1.7 of every 85 ms).
 --
 -- Clock counts: X501 clocks the design (cmoda7_clock) and is the reference here. The board's
 -- 12 MHz (from the FT2232HQ, L17) and clk_mon (CFGMCLK, cmoda7_clock) each run a counter, which
@@ -40,7 +40,7 @@
 -- clear, and seconds since the design's last reset. rst comes only from the PLL's lock,
 -- so the second is the time since the last lock loss (or since configuration).
 --
--- sens (byte i = sens(8i+7 downto 8i), little-endian fields; status record byte 62 + i):
+-- sens (byte i = sens(8i+7 downto 8i), little-endian fields; status record byte 86 + i):
 --   0      b0 XADC results read since the last reset, b1 a counting gate done,
 --          b7 always 1: the board has these sensors
 --   1      the gate: 2^n clk cycles

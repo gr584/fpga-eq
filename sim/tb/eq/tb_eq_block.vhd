@@ -51,7 +51,7 @@ architecture tb of tb_eq_block is
   signal out_b     : sample_t;
   signal st_bypass, st_bank, st_open, st_change : std_logic;
   signal st_crc    : std_logic_vector(31 downto 0);
-  signal st_commits : unsigned(7 downto 0);
+  signal st_commits : unsigned(31 downto 0);
   signal done      : boolean := false;
 begin
   clk <= not clk after 5 ns when not done;
@@ -139,7 +139,7 @@ begin
           check_equal(st_open, c = 1, "status: upload open");
           check_equal(st_change, d = 1, "status: change");
           check_equal(st_crc, std_logic_vector(to_signed(e, 32)), "status: crc");
-          check_equal(st_commits, to_unsigned(g, 8), "status: commits");
+          check_equal(st_commits, to_unsigned(g, 32), "status: commits");
         when 6 =>
           read(l, a); read(l, b); read(l, c); read(l, d);
           while busy = '1' loop

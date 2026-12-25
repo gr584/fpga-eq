@@ -208,7 +208,7 @@ function render(s) {
   }
   if (!f) {
     for (const id of ["rx", "muted", "activity", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
-                      "commands", "errors"]) setText(id, "unknown");
+                      "frames", "commands", "errors"]) setText(id, "unknown");
     $("bypass").textContent = "Bypass: unknown";
     $("bypass").classList.remove("on");
     return;
@@ -232,9 +232,11 @@ function render(s) {
   setText("eq-crc", f.eq.crc === "00000000" ? "none since reset" : f.eq.crc);
   setText("eq-commits", String(f.eq.commits));
 
+  // Counted by the FPGA since its last reset: the command frames that came in whole on each
+  // port, and what became of the commands (a damaged frame counts as rejected).
   const c = f.commands;
-  setText("commands", `accepted ${c.accepted}, rejected ${c.rejected} ` +
-          `(frames: USB ${c.frames_usb}, XIAO ${c.frames_xiao}; mod 256)`);
+  setText("frames", `USB ${c.frames_usb}, XIAO ${c.frames_xiao}`);
+  setText("commands", `accepted ${c.accepted}, rejected ${c.rejected}`);
   const e = f.errors;
   setText("errors", `parity ${e.parity}, coding ${e.coding}, unlocks ${e.rx_unlocks}/${e.tracker_unlocks}`,
           e.parity || e.coding ? "warn" : "");

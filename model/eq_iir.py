@@ -86,7 +86,7 @@ IDENTITY = (ONE, 0, 0, 0, 0)        # a stage that passes its input unchanged
 K_GAIN = 5                  # word 5 of stage 0 = the channel's output gain
 STAGE_LOG2 = 5              # default: 32 stages per channel (generic G_STAGE_LOG2)
 
-EQ_KIND = 1                 # status byte 55 b3 (always 1; 0 was the retired MAX1000's EQ)
+EQ_KIND = 1                 # status byte 75 b3 (always 1; 0 was the retired MAX1000's EQ)
 
 
 def _sat(x: int, w: int) -> int:
@@ -506,7 +506,7 @@ class EqCtl:
         self.params = Request(True)
         self.words: list[int] = []
         self.crc = 0                # CRC of the active bank's upload (0: none since reset)
-        self.commits = 0            # mod 256
+        self.commits = 0            # 32 bits
 
     def reset(self) -> None:
         self.open = False
@@ -548,7 +548,7 @@ class EqCtl:
         if good:
             assert self.e.request(self.params)
             self.crc = crc & 0xFFFFFFFF
-            self.commits = (self.commits + 1) & 0xFF
+            self.commits = (self.commits + 1) & 0xFFFFFFFF
         return good
 
     def set_bypass(self, data: int) -> bool:

@@ -511,7 +511,7 @@ class Soak:
         st = stt.eq_wait(self.link)
         if self.reset_seen:
             return
-        if before is None or st is None or (st.eq_commits - before.eq_commits) % 256 != 1 \
+        if before is None or st is None or st.eq_commits - before.eq_commits != 1 \
                 or st.eq_bank == before.eq_bank:
             self.log.problem("upload", f"through {via}: not committed")
 

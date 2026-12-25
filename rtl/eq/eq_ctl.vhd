@@ -67,7 +67,7 @@ entity eq_ctl is
     -- status
     st_change  : out std_logic;                       -- a change is pending or running
     st_crc     : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
-    st_commits : out unsigned(7 downto 0);            -- accepted commits, mod 256
+    st_commits : out unsigned(31 downto 0);           -- accepted commits
     st_open    : out std_logic                        -- an upload is open
   );
 end entity;
@@ -101,7 +101,7 @@ architecture rtl of eq_ctl is
   signal wa_r    : unsigned(AW - 1 downto 0) := (others => '0');
   signal wd_r    : std_logic_vector(47 downto 0) := (others => '0');
   signal act_crc : std_logic_vector(31 downto 0) := (others => '0');
-  signal commits : unsigned(7 downto 0) := (others => '0');
+  signal commits : unsigned(31 downto 0) := (others => '0');
   signal ok_r    : std_logic := '0';
   signal bad_r   : std_logic := '0';
 begin

@@ -9,7 +9,7 @@ XIAO's C code must reproduce:
 
     uv run python -m model.eq_coef            # rewrites model/golden/eq_coef.json
 
-Engine ("kind" here, after the status record's byte 55 b3, which is 1 for it): "a7",
+Engine ("kind" here, after the status record's byte 75 b3, which is 1 for it): "a7",
 the Cmod A7's EQ (model/eq_iir.py: Q4.44, 32 biquads, gain word unity 2^44). The
 vectors keep one entry per engine under its kind, so the layout stays the same if
 another engine is added.

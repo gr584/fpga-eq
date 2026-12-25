@@ -49,12 +49,12 @@
 -- (docs/eq-iir-design.md), inside eq_rx_asrc.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 140 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 164 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). The whole payload is
 -- copied in one clock into a shift register that feeds the transmitter, so all its
 -- fields are from the same instant. A trigger or 'T' that comes while a record is being
--- sent (1.47 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
+-- sent (1.71 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
 -- no record is ever dropped, and several such requests share the one record. (The audio
 -- is checked on a recording of the S/PDIF output.)
 --
@@ -185,7 +185,7 @@ architecture rtl of eq_board_core is
   signal period       : unsigned(31 downto 0);
 
   -- EQ commands A D X Y (the EQ is in eq_rx_asrc)
-  -- status byte 55: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
+  -- status byte 75: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
   -- channel (the upload is 2^(n + 5) words)
   constant EQ_KIND    : natural := 1;
   constant EQ_SL      : natural := G_EQ_STAGE_LOG2;
@@ -196,7 +196,7 @@ architecture rtl of eq_board_core is
   signal eq_bypass    : std_logic;
   signal eq_change    : std_logic;
   signal eq_crc       : std_logic_vector(31 downto 0);
-  signal eq_commits   : unsigned(7 downto 0);
+  signal eq_commits   : unsigned(31 downto 0);
   signal eq_open      : std_logic;
 
   -- command ports and decoder
@@ -207,12 +207,12 @@ architecture rtl of eq_board_core is
   signal p1_take, p2_take : std_logic;
   signal dec_free  : std_logic;
   signal p1_bad, p2_bad   : std_logic;
-  signal n_fr1, n_fr2     : unsigned(7 downto 0) := (others => '0');  -- frames taken per port
+  signal n_fr1, n_fr2     : unsigned(31 downto 0) := (others => '0');  -- frames taken per port
   signal c_cmd     : byte_t := (others => '0');
   signal c_dat     : std_logic_vector(31 downto 0) := (others => '0');
   signal c_go      : std_logic := '0';
-  signal cmd_ok    : unsigned(7 downto 0) := (others => '0');
-  signal cmd_bad   : unsigned(7 downto 0) := (others => '0');
+  signal cmd_ok    : unsigned(31 downto 0) := (others => '0');
+  signal cmd_bad   : unsigned(31 downto 0) := (others => '0');
   signal clr       : std_logic := '0';
   signal st_req    : std_logic := '0';     -- strobe: 'T', a status record now
   signal tst_go_r  : std_logic := '0';     -- strobe: 'B', the lock test
@@ -225,10 +225,10 @@ architecture rtl of eq_board_core is
 
   -- monitor counters
   signal out_cnt   : unsigned(31 downto 0) := (others => '0');
-  signal n_par     : unsigned(15 downto 0) := (others => '0');
-  signal n_frm     : unsigned(15 downto 0) := (others => '0');
-  signal n_rxunl   : unsigned(15 downto 0) := (others => '0');
-  signal n_trkunl  : unsigned(15 downto 0) := (others => '0');
+  signal n_par     : unsigned(31 downto 0) := (others => '0');
+  signal n_frm     : unsigned(31 downto 0) := (others => '0');
+  signal n_rxunl   : unsigned(31 downto 0) := (others => '0');
+  signal n_trkunl  : unsigned(31 downto 0) := (others => '0');
   signal rxl_q     : std_logic := '0';
   signal trk_q     : std_logic := '0';
   signal cs_q      : std_logic_vector(39 downto 0) := (others => '0');
@@ -593,8 +593,8 @@ begin
     end if;
   end process;
 
-  -- Status record, format 7 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (7)
+  -- Status record, format 8 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (8)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command
   --   2      b2..0 rx rate code, b6..4 internal source rate code
@@ -602,24 +602,25 @@ begin
   --   4..7   G_CLK_HZ (nominal system clock, Hz)
   --   8..11  output sample counter
   --   12..15 tracker period (clocks per input sample, UQ16.16)
-  --   16..17 parity errors    18..19 coding (frame) errors
-  --   20..21 rx unlocks       22..23 tracker unlocks
-  --   24     frames taken from port 1 (USB)   25 from port 2 (XIAO); mod 256, checksum good
-  --   26     commands accepted   27 commands rejected (mod 256)
-  --   28..32 received channel status bits 0..39 (0 while unlocked)
-  --   33     generator: b2..0 waveform, b4 channel A on, b5 channel B on
-  --   34     generator attenuation, dB   35 sweeps started (mod 256)
-  --   36..39 internal source NCO increment (UI rate = inc / 2^32 * clk)
-  --   40..43 sine phase increment F
-  --   44..45 generator k_a   46..47 k_b  (dual sine: tone = k * fs / 4096)
-  --   48..49 sweep lo   50..51 sweep hi (Q5.11)   52..54 sweep step
-  --   55     EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
+  --   16..19 parity errors    20..23 coding (frame) errors
+  --   24..27 rx unlocks       28..31 tracker unlocks
+  --   32..35 frames taken from port 1 (USB)   36..39 from port 2 (XIAO); checksum good
+  --   40..43 commands accepted   44..47 commands rejected
+  --   48..52 received channel status bits 0..39 (0 while unlocked)
+  --   53     generator: b2..0 waveform, b4 channel A on, b5 channel B on
+  --   54     generator attenuation, dB   55 sweeps started (mod 256)
+  --   56..59 internal source NCO increment (UI rate = inc / 2^32 * clk)
+  --   60..63 sine phase increment F
+  --   64..65 generator k_a   66..67 k_b  (dual sine: tone = k * fs / 4096)
+  --   68..69 sweep lo   70..71 sweep hi (Q5.11)   72..74 sweep step
+  --   75     EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
   --          A7's EQ)
-  --   56..59 EQ: CRC-32 of the active bank's upload (0: none since reset)
-  --   60     EQ commits accepted (mod 256)
-  --   61     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
+  --   76..79 EQ: CRC-32 of the active bank's upload (0: none since reset)
+  --   80..83 EQ commits accepted
+  --   84     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
   --          is pending or running
-  --   62..139 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
+  --   85     0 (free)
+  --   86..163 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -632,39 +633,40 @@ begin
       a(4 + i)  := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
       a(8 + i)  := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));
       a(12 + i) := std_logic_vector(period(8 * i + 7 downto 8 * i));
-      a(36 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
-      a(40 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
-      a(56 + i) := eq_crc(8 * i + 7 downto 8 * i);
+      a(16 + i) := std_logic_vector(n_par(8 * i + 7 downto 8 * i));
+      a(20 + i) := std_logic_vector(n_frm(8 * i + 7 downto 8 * i));
+      a(24 + i) := std_logic_vector(n_rxunl(8 * i + 7 downto 8 * i));
+      a(28 + i) := std_logic_vector(n_trkunl(8 * i + 7 downto 8 * i));
+      a(32 + i) := std_logic_vector(n_fr1(8 * i + 7 downto 8 * i));
+      a(36 + i) := std_logic_vector(n_fr2(8 * i + 7 downto 8 * i));
+      a(40 + i) := std_logic_vector(cmd_ok(8 * i + 7 downto 8 * i));
+      a(44 + i) := std_logic_vector(cmd_bad(8 * i + 7 downto 8 * i));
+      a(56 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
+      a(60 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
+      a(76 + i) := eq_crc(8 * i + 7 downto 8 * i);
+      a(80 + i) := std_logic_vector(eq_commits(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 1 loop
-      a(16 + i) := std_logic_vector(n_par(8 * i + 7 downto 8 * i));
-      a(18 + i) := std_logic_vector(n_frm(8 * i + 7 downto 8 * i));
-      a(20 + i) := std_logic_vector(n_rxunl(8 * i + 7 downto 8 * i));
-      a(22 + i) := std_logic_vector(n_trkunl(8 * i + 7 downto 8 * i));
-      a(48 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
-      a(50 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
+      a(68 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
+      a(70 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
     end loop;
-    a(24) := std_logic_vector(n_fr1);
-    a(25) := std_logic_vector(n_fr2);
-    a(26) := std_logic_vector(cmd_ok);
-    a(27) := std_logic_vector(cmd_bad);
     for i in 0 to 4 loop
-      a(28 + i) := cs_q(8 * i + 7 downto 8 * i);
+      a(48 + i) := cs_q(8 * i + 7 downto 8 * i);
     end loop;
-    a(33) := "00" & g_route(1) & g_route(0) & '0' & std_logic_vector(g_wave);
-    a(34) := '0' & std_logic_vector(g_atten);
-    a(35) := std_logic_vector(g_count);
-    a(44) := std_logic_vector(g_k_a(7 downto 0));
-    a(45) := "0000" & std_logic_vector(g_k_a(11 downto 8));
-    a(46) := std_logic_vector(g_k_b(7 downto 0));
-    a(47) := "0000" & std_logic_vector(g_k_b(11 downto 8));
+    a(53) := "00" & g_route(1) & g_route(0) & '0' & std_logic_vector(g_wave);
+    a(54) := '0' & std_logic_vector(g_atten);
+    a(55) := std_logic_vector(g_count);
+    a(64) := std_logic_vector(g_k_a(7 downto 0));
+    a(65) := "0000" & std_logic_vector(g_k_a(11 downto 8));
+    a(66) := std_logic_vector(g_k_b(7 downto 0));
+    a(67) := "0000" & std_logic_vector(g_k_b(11 downto 8));
     for i in 0 to 2 loop
-      a(52 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
+      a(72 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
     end loop;
-    a(55) := "0000" & std_logic_vector(to_unsigned(EQ_KIND, 1))
+    a(75) := "0000" & std_logic_vector(to_unsigned(EQ_KIND, 1))
              & std_logic_vector(to_unsigned(EQ_SL, 3));
-    a(60) := std_logic_vector(eq_commits);
-    a(61) := "0000" & eq_change & eq_open & eq_bank & eq_bypass;
+    a(84) := "0000" & eq_change & eq_open & eq_bank & eq_bypass;
+    a(85) := (others => '0');
     for i in 0 to LEN_SENS - 1 loop
       a(LEN_STATUS - LEN_SENS + i) := sens(8 * i + 7 downto 8 * i);
     end loop;

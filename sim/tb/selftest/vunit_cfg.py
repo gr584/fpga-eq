@@ -8,7 +8,7 @@ parser (host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, o
 per output sample, written by the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    consecutive sequence numbers, at least two records, format version 7, and the board
+    consecutive sequence numbers, at least two records, format version 8, and the board
     sensor bytes of every record = the core's `sens` port (the testbench's pattern, and
     the count of `snap` strobes, one per record);
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
@@ -114,8 +114,8 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
           and p.wrong_format == 0 and all(s.clk_hz == clk_hz for s in st)
           and [s.seq for s in st] == [i % 256 for i in range(len(st))])
     # tb_selftest's sens port: SENS_TB, bytes 6 and 7 = the snap strobes before this record
-    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 62)]
-    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(61) + bytes(pat[:6])
+    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 86)]
+    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(85) + bytes(pat[:6])
                             + n.to_bytes(2, "little") + bytes(pat[8:])).sensors
             for n in range(len(st))]
     if None in want or [s.sensors for s in st] != want:
@@ -492,10 +492,10 @@ def _check_eq(root: Path, g: dict):
             "final: bypass on, bank 1, the same CRC, still 1 commit, no change": s.eq_bypass
             and s.eq_bank == 1 and s.eq_crc == crc and s.eq_commits == 1 and not s.eq_open
             and not s.eq_change,
-            f"commands {n_ok} ({n_ok % 256} mod 256) ok / {n_bad} bad":
-                s.cmd_ok == n_ok % 256 and s.cmd_bad == n_bad,
-            f"frames {nw + 9} ({(nw + 9) % 256} mod 256) on port 1":
-                s.frames_p1 == (nw + 9) % 256 and s.frames_p2 == 0,
+            f"commands {n_ok} ok / {n_bad} bad (more than 8 bits hold)":
+                s.cmd_ok == n_ok > 255 and s.cmd_bad == n_bad,
+            f"frames {nw + 9} on port 1":
+                s.frames_p1 == nw + 9 and s.frames_p2 == 0,
             "final: input 3, locked, unmuted": s.input_sel == 3 and s.rx_locked
             and s.track_locked and not s.muted,
         })
@@ -561,11 +561,14 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
-    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7400, G_RUN_US=10500)
+    # the second 'T' falls into the idle time between the third record (a periodic one, which
+    # waited for the requested one: out at 7.80 ms) and the next periodic one (8.00 ms)
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7850, G_RUN_US=10500)
     tb.test("records").add_config(
         name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
+    # the 'T' at T5 ends in the idle time between two periodic records (13.17 .. 13.33 ms)
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
-               G_P_T4_US=9700, G_P_T5_US=12900, G_RUN_US=16500, G_F_INC=194783098)
+               G_P_T4_US=9700, G_P_T5_US=13190, G_RUN_US=16500, G_F_INC=194783098)
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))

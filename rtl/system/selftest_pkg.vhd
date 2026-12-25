@@ -37,8 +37,8 @@ package selftest_pkg is
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 140;                        -- packet = 5 + 140 + 2 = 147 bytes
-  constant ST_VERSION : natural := 7;
+  constant LEN_STATUS : natural := 164;                        -- packet = 5 + 164 + 2 = 171 bytes
+  constant ST_VERSION : natural := 8;
   -- The record's last bytes: the board sensors, from the board top (cmoda7_sensors.vhd)
   constant LEN_SENS  : natural := 78;
 

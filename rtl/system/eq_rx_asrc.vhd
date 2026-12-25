@@ -98,7 +98,7 @@ entity eq_rx_asrc is
     eq_st_open   : out std_logic;                 -- an upload is open
     eq_st_change : out std_logic;                 -- a change is pending or running
     eq_st_crc    : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
-    eq_st_commits : out unsigned(7 downto 0);
+    eq_st_commits : out unsigned(31 downto 0);
     -- output stream after the EQ (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;

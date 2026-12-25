@@ -269,19 +269,19 @@ def check_upload(api: Api) -> None:
     check(code == 200, f"upload of a whole bank ({n} words) answered")
     if code == 200:
         ok1, bad1, com1 = counters(rec)
-        check(rec["eq"]["crc"] == f"{crc:08x}" and (com1 - com0) % 256 == 1
+        check(rec["eq"]["crc"] == f"{crc:08x}" and com1 - com0 == 1
               and rec["eq"]["bank"] != before["eq"]["bank"],
               f"  committed: active CRC {rec['eq']['crc']} = zlib {crc:08x}, bank switched")
-        check((bad1 - bad0) % 256 == 0 and (ok1 - ok0) % 256 == (n + 3) % 256,
+        check(bad1 == bad0 and ok1 - ok0 == n + 3,
               f"  all {n + 3} commands accepted (A, {n} D, X, T)")
 
     code, rec = upload(api, body + [("X", crc ^ 1)])
     check(code == 200 and rec["eq"]["crc"] == f"{crc:08x}"
-          and (rec["commands"]["rejected"] - bad1) % 256 == 1,
+          and rec["commands"]["rejected"] - bad1 == 1,
           "  a wrong CRC is rejected and the active bank stays")
     code, rec2 = upload(api, body[:11] + [("X", sp.eq_crc(words[:10]))])
     check(code == 200 and rec2["eq"]["crc"] == f"{crc:08x}" and not rec2["eq"]["upload_open"]
-          and (rec2["commands"]["rejected"] - rec["commands"]["rejected"]) % 256 == 1,
+          and rec2["commands"]["rejected"] - rec["commands"]["rejected"] == 1,
           "  a short upload (10 words) is rejected and closed")
 
 

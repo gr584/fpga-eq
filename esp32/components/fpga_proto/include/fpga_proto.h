@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 140, format 7;
+ * over type..payload. The only type is the status record (type 'T', len 164, format 8;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -16,12 +16,12 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     140
-#define FPGA_STATUS_VERSION 7
+#define FPGA_STATUS_LEN     164
+#define FPGA_STATUS_VERSION 8
 #define FPGA_STATUS_LEN_MAX 200     /* longer 'T' packets are garbage, not another format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
-/* Status byte 55 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
+/* Status byte 75 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
 enum { FPGA_EQ_KIND_A7 = 1 };
 /* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
 enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
@@ -62,13 +62,13 @@ typedef struct {
     bool requested;             /* this record answers a 'T' command */
     uint8_t rx_rate, src_rate;  /* rate codes: 0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz */
     uint32_t period;            /* tracker input period, clocks * 2^16 */
-    uint16_t parity_err, frame_err, rx_unlocks, track_unlocks;
-    uint8_t frames_p1, frames_p2; /* good command frames from port 1 (USB) / 2 (XIAO) */
+    uint32_t parity_err, frame_err, rx_unlocks, track_unlocks;
+    uint32_t frames_p1, frames_p2; /* good command frames from port 1 (USB) / 2 (XIAO) */
     uint64_t cs;                /* received channel status bits 0..39 */
     uint32_t ui_inc;
     uint16_t k_a, k_b;
     uint32_t out_count;
-    uint8_t cmd_ok, cmd_bad;
+    uint32_t cmd_ok, cmd_bad;   /* commands accepted, rejected (bad checksums too) */
     uint32_t clk_hz;
     uint8_t input_sel;          /* FPGA_INPUT_* */
     bool act1, act2;            /* activity on input 1 (optical, JA-1) / 2 (coax, DIP 21) */
@@ -82,7 +82,7 @@ typedef struct {
     uint8_t eq_bank;
     bool eq_open;               /* an EQ upload is open */
     uint32_t eq_crc;            /* CRC-32 of the active bank's upload (0: none since reset) */
-    uint8_t eq_commits;
+    uint32_t eq_commits;
     uint8_t eq_stage_log2;      /* log2 of the biquads per channel */
     uint8_t eq_kind;            /* FPGA_EQ_KIND_* */
     bool eq_change;             /* a crossfaded change is pending or running */

@@ -11,7 +11,7 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-The only type is the status record 'T' (0x54), format 7, len 140 (Status, Sensors; the
+The only type is the status record 'T' (0x54), format 8, len 164 (Status, Sensors; the
 layout is RECORD below), sent every 4096 outputs (85 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
@@ -73,32 +73,32 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-ST_VERSION = 7
+ST_VERSION = 8
 # The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
 # "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
 # cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
 RECORD = struct.Struct("<"
                        "4B"     # 0  version, flags, rates, input
                        "3I"     # 4  clk_hz, out_count, period
-                       "4H"     # 16 parity_err, frame_err, rx_unlocks, track_unlocks
-                       "4B"     # 24 frames_p1, frames_p2, cmd_ok, cmd_bad
-                       "5s"     # 28 channel status bits 0..39
-                       "3B"     # 33 generator: wave and routing, attenuation, sweep count
-                       "2I"     # 36 ui_inc, f_inc
-                       "4H"     # 44 k_a, k_b, sweep lo, hi
-                       "3s"     # 52 sweep step
-                       "B"      # 55 EQ size and kind
-                       "I"      # 56 EQ CRC-32
-                       "2B"     # 60 EQ commits, EQ state
-                       "2B"     # 62 sensors: flags, gate (log2)
-                       "4H"     # 64 temperature, DIP 16, lock tests, readings
-                       "8H"     # 72 lowest, highest: DIP 15, VCCINT, VCCAUX, VCCBRAM
-                       "4I"     # 88 sums, in the same order
-                       "2I"     # 104 cycles of the 12 MHz, of CFGMCLK
-                       "3I"     # 112 build, uptime, since reset
-                       "4I")    # 124 losses, watchdog, last and longest time unlocked
+                       "4I"     # 16 parity_err, frame_err, rx_unlocks, track_unlocks
+                       "4I"     # 32 frames_p1, frames_p2, cmd_ok, cmd_bad
+                       "5s"     # 48 channel status bits 0..39
+                       "3B"     # 53 generator: wave and routing, attenuation, sweep count
+                       "2I"     # 56 ui_inc, f_inc
+                       "4H"     # 64 k_a, k_b, sweep lo, hi
+                       "3s"     # 72 sweep step
+                       "B"      # 75 EQ size and kind
+                       "2I"     # 76 EQ CRC-32, EQ commits
+                       "Bx"     # 84 EQ state; 85 is free
+                       "2B"     # 86 sensors: flags, gate (log2)
+                       "4H"     # 88 temperature, DIP 16, lock tests, readings
+                       "8H"     # 96 lowest, highest: DIP 15, VCCINT, VCCAUX, VCCBRAM
+                       "4I"     # 112 sums, in the same order
+                       "2I"     # 128 cycles of the 12 MHz, of CFGMCLK
+                       "3I"     # 136 build, uptime, since reset
+                       "4I")    # 148 losses, watchdog, last and longest time unlocked
 LEN_STATUS = RECORD.size
-assert LEN_STATUS == 140
+assert LEN_STATUS == 164
 LEN_MAX = 200           # longer 'T' packets are taken for garbage, not for another format
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
@@ -199,15 +199,15 @@ class Status:
     frame_err: int         # coding errors
     rx_unlocks: int
     track_unlocks: int
-    frames_p1: int         # command frames taken from port 1 (USB), mod 256
-    frames_p2: int         # from port 2 (control port, XIAO), mod 256
+    frames_p1: int         # command frames taken from port 1 (USB)
+    frames_p2: int         # from port 2 (control port, XIAO)
     cs: int                # received channel status bits 0..39
     ui_inc: int
     k_a: int
     k_b: int
     out_count: int
-    cmd_ok: int
-    cmd_bad: int
+    cmd_ok: int            # commands accepted
+    cmd_bad: int           # rejected, and frames with a bad checksum
     version: int
     clk_hz: int
     input_sel: int         # 1 = JA-1 (optical), 2 = DIP 21 (coax), 3 = generator
@@ -226,7 +226,7 @@ class Status:
     eq_bank: int           # EQ active coefficient bank
     eq_open: bool          # an EQ upload is open
     eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
-    eq_commits: int        # EQ commits accepted, mod 256
+    eq_commits: int        # EQ commits accepted
     eq_stage_log2: int     # log2 of the EQ's biquads per channel
     eq_kind: int           # EQ_KIND_A7, the only one
     eq_change: bool        # a crossfaded change is pending or running
@@ -235,7 +235,7 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse the payload of a format 7 record."""
+        """Parse the payload of a format 8 record."""
         (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
          ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
          eq_size, eq_crc_, commits, eq, sflags, gate_log2, *sens) = RECORD.unpack(p)
@@ -363,7 +363,7 @@ class Reading:
 
 @dataclass
 class Sensors:
-    """The board sensors in a status record (bytes 62..139; cmoda7/rtl/cmoda7_sensors.vhd).
+    """The board sensors in a status record (bytes 86..163; cmoda7/rtl/cmoda7_sensors.vhd).
 
     Readings are XADC result registers, 65536 = full scale (AMD UG480: temperature = raw /
     65536 * 503.975 - 273.15 degC; volts: RAILS). For the four rails a record carries the

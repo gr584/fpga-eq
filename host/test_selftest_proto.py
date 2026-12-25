@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the board core's UART ports (status format 7, helpers).
+"""Tests of the host protocol of the board core's UART ports (status format 8, helpers).
 
     uv run pytest host/test_selftest_proto.py
 
@@ -28,7 +28,7 @@ def _packet(kind: int, seq: int, payload: bytes) -> bytes:
 
 
 def _record(**kw) -> bytearray:
-    """A format 7 payload of zeros, with bytes set by offset: b12=b".."."""
+    """A format 8 payload of zeros, with bytes set by offset: b12=b".."."""
     p = bytearray(pr.LEN_STATUS)
     p[0] = pr.ST_VERSION
     for k, v in kw.items():
@@ -51,12 +51,12 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN_STATUS == 140 and pr.ST_VERSION == 7
+    assert pr.LEN_STATUS == 164 and pr.ST_VERSION == 8
     st = _packet(pr.T_STATUS, 3, bytes(_record()))
     bad = bytearray(_packet(pr.T_STATUS, 4, bytes(_record())))
     bad[20] ^= 1
-    old = _packet(pr.T_STATUS, 5, bytes(100))               # format 6: another length
-    new = _packet(pr.T_STATUS, 6, bytes([8]) + bytes(139))  # a later one of the same length
+    old = _packet(pr.T_STATUS, 5, bytes(140))               # format 7: another length
+    new = _packet(pr.T_STATUS, 6, bytes([9]) + bytes(163))  # a later one of the same length
     sens = _packet(0x56, 7, bytes(28))                      # the old sensor packet: skipped
     stream = b"\x00\xA5\x13" + st + bytes(bad) + sens + old + new + st
     p = pr.Parser()
@@ -67,7 +67,7 @@ def test_parser_resync_and_crc():
     assert p.crc_errors == 1 and p.wrong_format == 2
     assert p.skipped == 3 + len(bad) + len(sens)
     assert p.n_packets == 4 and not p.buf
-    assert out[0].version == 7 and out[0].sensors is None    # flag clear: no sensors
+    assert out[0].version == 8 and out[0].sensors is None    # flag clear: no sensors
 
 
 def test_status_fields():
@@ -76,35 +76,39 @@ def test_status_fields():
         b1=bytes([0b0001_1011, (5 << 4) | 5, 0b0010_0011]),  # rx, tracker locked, source on,
                                                              # requested; 96k; input 3, act. 2
         b4=le(90_625_000, 4), b8=le(0x01020304, 4), b12=le(1888 << 16, 4),
-        b16=le(1000, 2), b18=le(2000, 2), b20=le(3000, 2), b22=le(4000, 2),
-        b24=bytes([17, 250, 11, 12]), b28=le(0b1010 << 24 | 4 | 1 << 39, 5),
-        b33=bytes([0b0001_0100, 20, 200]),                   # pink, channel A only; dB; sweeps
-        b36=le(1 << 30, 4), b40=le(0x89ABCDEF, 4), b44=le(43, 2), b46=le(65, 2),
-        b48=le(40491, 2), b50=le(60901, 2), b52=le(0xFEDCBA, 3), b55=bytes([0b1101]),
-        b56=le(0xCBF43926, 4), b60=bytes([7, 0b1000]))
+        b16=le(0x91000001, 4), b20=le(0x92000002, 4), b24=le(0x93000003, 4),
+        b28=le(0x94000004, 4),
+        b32=le(0x01020317, 4), b36=le(0x11223350, 4),
+        b40=le(0xA1B2C3D4, 4), b44=le(0xFFFFFFFF, 4), b48=le(0b1010 << 24 | 4 | 1 << 39, 5),
+        b53=bytes([0b0001_0100, 20, 200]),                   # pink, channel A only; dB; sweeps
+        b56=le(1 << 30, 4), b60=le(0x89ABCDEF, 4), b64=le(43, 2), b66=le(65, 2),
+        b68=le(40491, 2), b70=le(60901, 2), b72=le(0xFEDCBA, 3), b75=bytes([0b1101]),
+        b76=le(0xCBF43926, 4), b80=le(0x95000005, 4), b84=bytes([0b1000]))
     s = pr.Status.parse(9, bytes(p))
-    assert s.seq == 9 and s.version == 7 and s.sensors is None
+    assert s.seq == 9 and s.version == 8 and s.sensors is None
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
     assert s.cs == 0b1010 << 24 | 4 | 1 << 39
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
     assert s.out_count == 0x01020304 and s.period == 1888 << 16 and s.clk_hz == 90_625_000
-    assert (s.parity_err, s.frame_err, s.rx_unlocks, s.track_unlocks) == (1000, 2000, 3000, 4000)
-    assert (s.frames_p1, s.frames_p2, s.cmd_ok, s.cmd_bad) == (17, 250, 11, 12)
+    assert (s.parity_err, s.frame_err, s.rx_unlocks, s.track_unlocks) == \
+        (0x91000001, 0x92000002, 0x93000003, 0x94000004)
+    assert (s.frames_p1, s.frames_p2, s.cmd_ok, s.cmd_bad) == \
+        (0x01020317, 0x11223350, 0xA1B2C3D4, 0xFFFFFFFF)       # 32 bits each
     assert s.wave == pr.WAVE_PINK and s.route_a and not s.route_b and s.atten == 20
     assert s.f_inc == 0x89ABCDEF and s.sw_step == 0xFEDCBA and s.k_a == 43 and s.k_b == 65
     assert s.sw_lo == 40491 and s.sw_hi == 60901 and s.sw_count == 200
     assert (s.eq_kind, s.eq_stage_log2, s.eq_change) == (pr.EQ_KIND_A7, 5, True)
-    assert s.eq_crc == 0xCBF43926 and s.eq_commits == 7
+    assert s.eq_crc == 0xCBF43926 and s.eq_commits == 0x95000005
     for bits, want in ((0, (False, 0, False, False)), (1, (True, 0, False, False)),
                        (2, (False, 1, False, False)), (4, (False, 0, True, False)),
                        (8, (False, 0, False, True))):
-        p[61] = bits
+        p[84] = bits
         x = pr.Status.parse(0, bytes(p))
         assert (x.eq_bypass, x.eq_bank, x.eq_open, x.eq_change) == want
     assert "eq A7/32" in s.line() and "CHANGE" in s.line()
     assert "in 3" in s.line() and "pink" in s.line() and "requested" in s.line()
-    assert "crc cbf43926" in s.line() and "commits 7" in s.line()
+    assert "crc cbf43926" in s.line() and f"commits {0x95000005}" in s.line()
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
     # clock plan D: 90.625 MHz, 1888 clocks per output sample
@@ -123,12 +127,12 @@ def test_sensors():
     ref, mon = round(12e6 * (1 + 10e-6) * gate_s), round(66e6 * gate_s)
     lohi = [4040, 4051, 1364, 1366, 2450, 2460, 1360, 1370]
     sums = [600 * 4048 * 16, 600 * 1365 * 16, 600 * 2455 * 16 + 300 * 16, 600 * 1365 * 16]
-    p = _record(b62=bytes([0b1000_0011, 26]), b64=le(2553 << 4, 2), b66=le(1234 << 4, 2),
-                b68=le(3, 2), b70=le(600, 2), b72=b"".join(le(v << 4, 2) for v in lohi),
-                b88=b"".join(le(v, 4) for v in sums), b104=le(ref, 4), b108=le(mon, 4),
-                b112=le(0xD0EC0E0E, 4), b116=le(100_000, 4), b120=le(70, 4),
-                b124=le(0x01020301, 4), b128=le(0x0A0B0C02, 4), b132=le(66_000, 4),
-                b136=le(0xFFFFFFFF, 4))
+    p = _record(b86=bytes([0b1000_0011, 26]), b88=le(2553 << 4, 2), b90=le(1234 << 4, 2),
+                b92=le(3, 2), b94=le(600, 2), b96=b"".join(le(v << 4, 2) for v in lohi),
+                b112=b"".join(le(v, 4) for v in sums), b128=le(ref, 4), b132=le(mon, 4),
+                b136=le(0xD0EC0E0E, 4), b140=le(100_000, 4), b144=le(70, 4),
+                b148=le(0x01020301, 4), b152=le(0x0A0B0C02, 4), b156=le(66_000, 4),
+                b160=le(0xFFFFFFFF, 4))
     sn = pr.Status.parse(0, bytes(p)).sensors
     assert sn.xadc_ok and sn.count_ok and sn.gate_log2 == 26
     assert (sn.ref_count, sn.mon_count) == (ref, mon)
@@ -153,23 +157,23 @@ def test_sensors():
     assert "build 0ec0e0e-dirty" in line and "70 s since the last reset" in line
     assert f"{0x01020301} lock losses" in line
 
-    p[74:76] = le(4095 << 4, 2)                      # the highest reading at the range's end
+    p[98:100] = le(4095 << 4, 2)                      # the highest reading at the range's end
     assert pr.Status.parse(0, bytes(p)).sensors.rail("dip15").full_scale
-    p[104:108] = bytes(4)                            # the 12 MHz stands still
+    p[128:132] = bytes(4)                            # the 12 MHz stands still
     x = pr.Status.parse(0, bytes(p)).sensors
     assert x.ref_hz(clk_hz) == 0 and x.ref_ppm(clk_hz) is None
-    p[70:72] = bytes(2)                              # no reading since the record before
+    p[94:96] = bytes(2)                              # no reading since the record before
     assert pr.Status.parse(0, bytes(p)).sensors.rail("vccint") is None
     # each flag alone; not counted yet
     for bit, name in ((0, "xadc_ok"), (1, "count_ok")):
-        p[62] = 0x80 | 1 << bit
+        p[86] = 0x80 | 1 << bit
         x = pr.Status.parse(0, bytes(p)).sensors
         assert [n for n in ("xadc_ok", "count_ok") if getattr(x, n)] == [name]
-    p[62] = 0x81
+    p[86] = 0x81
     x = pr.Status.parse(0, bytes(p)).sensors
     assert x.ref_hz(clk_hz) is None and x.mon_hz(clk_hz) is None
     assert x.outage_s(5, clk_hz) is None and "not counted yet" in x.line(clk_hz)
-    p[62] = 0b0000_0011                              # b7 clear: the board has no sensors
+    p[86] = 0b0000_0011                              # b7 clear: the board has no sensors
     assert pr.Status.parse(0, bytes(p)).sensors is None
 
 

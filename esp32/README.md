@@ -9,14 +9,15 @@ records: [docs/uart-link.md](../docs/uart-link.md#commands).
 (reconnecting after any loss), announces itself as `eq.local`, talks to the FPGA over
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
 bypass, the S/PDIF errors, a XIAO card (whether it can be reached, firmware version,
-uptime, chip temperature, supply rails: 5 V on D1, 3.3 V on D2, Wi-Fi, the link's
-counters), an FPGA card: whether it runs and if not why, its build and uptime, the Cmod
-A7's sensors (temperature, supplies, the USB chip's 12 MHz, the PLL's losses), and, on a
-page of its own (`/events`), a list of what happened. Values that are no longer current
-are greyed out with their age (2026-12-24). Since 2026-12-14 the build uses the **UART
-link** (D9 TX, D10 RX) by default and runs on the XIAO, which sits on the breadboard
-with the Cmod A7, powered from its VU, with no USB cable: updates go over Wi-Fi only.
-The link to the real FPGA works: `host/check_api.py` passed over it the same day
+uptime, chip temperature, supply rails: 5 V on D1, 3.3 V on D2, Wi-Fi, the status
+records received), an FPGA card: whether it runs and if not why, its build and uptime,
+the Cmod A7's sensors (temperature, supplies, the USB chip's 12 MHz, the PLL's losses),
+the command frames and commands it counted, and, on a page of its own (`/events`), a
+list of what happened. Values that are no longer current are greyed out with their age
+(2026-12-24). Since 2026-12-14 the build uses the **UART link** (D9 TX, D10 RX) by
+default and runs on the XIAO, which sits on the breadboard with the Cmod A7, powered
+from its VU, with no USB cable: updates go over Wi-Fi only. The link to the real FPGA
+works: `host/check_api.py` passed over it the same day
 ([control-board.md](../docs/control-board.md#checks-and-tests)). Until then the FPGA was
 the **mock** (in software), still available in menuconfig. Not yet: EQ settings and
 filter design, presets, WebSocket, the password on the other changing requests.
@@ -117,7 +118,7 @@ uv run python esp32/host/check_api.py --host eq.local --lock-test   # also drops
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match); `uart_output_on`; `lock_wire`: `high`, `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total` and `events`, the last 12, newest first: `kind` (`lock_lost`, `configured`, `records_stopped`, `records_back`), `ago_s`, and what belongs to it (outage, watchdog resets, the rails' lowest values around it) |
 | `link` | transport, records, CRC errors, `records_lost` (gaps in the sequence numbers), `age_ms` of the last record; **`stale`: true if that is more than 0.5 s old: `fpga` and `fpga_sensors` are then the last known values, not the present ones** |
-| `fpga` | the latest record: input, lock and rate, mute, errors, command counters, EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
+| `fpga` | the latest record: input, lock and rate, mute, errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
 | `fpga_sensors` | `build`: the git commit of the FPGA's bitstream, written like the firmware's version (`"0ec0e0e"`, `"0ec0e0e-dirty"`), `null` if it has none; `uptime_s` since configuration, `since_reset_s` since the last lock loss; `temperature_c`; `dip15_v` (the 3.3 V rail), `vccint_v`, `vccaux_v`, `vccbram_v` as `{min, avg, max}` over the last second, from about 5,000 readings; `dip15_full_scale`: a reading reached the end of the range (3.32 V), so `avg` and `max` may be too low; `dip16_v`; `ref_12mhz_hz`, `ref_12mhz_ppm`: the USB chip's 12 MHz measured against the 50 MHz oscillator X501, which is the reference (0 Hz: it does not run); `watchdog_clock_hz`; `pll_lock_losses`, `watchdog_resets`, `lock_tests`, `last_outage_cycles`, `longest_outage_cycles`; `null` before the first record or without sensors |
 
 ## Updates over Wi-Fi

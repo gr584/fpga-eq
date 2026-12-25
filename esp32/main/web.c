@@ -51,7 +51,7 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
                "EQ_PASSWORD in wifi_secrets.h must be 8 to 64 characters");
 #endif
 
-#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes about 1 ms; periodic records 85 ms */
+#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.7 to 3.4 ms; periodic records 85 ms */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
 #define OTA_CHUNK      4096

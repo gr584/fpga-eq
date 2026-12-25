@@ -125,7 +125,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 147 bytes every 85 ms (about 1.7 kB/s), a full biquad bank for both channels
+  record is 171 bytes every 85 ms (about 2.0 kB/s), a full biquad bank for both channels
   4 KB as data (1026 frames: 72 ms), a 4096-tap stereo FIR about 24 KB as data, about
   42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
@@ -135,13 +135,13 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 7),
+  status records only (format 8),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 85 ms anyway (so the XIAO sees
   changes made over USB or with the button), and one right away for a `T` command,
   flagged as requested (byte 1 b4). After a command the XIAO sends `T` and waits for the
-  next flagged record: about 1.5 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
+  next flagged record: about 1.7 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
   at the XIAO, on the Cmod A7's DIP pins 4 (`ctl_txd`) and 5 (`ctl_rxd`), which have
@@ -166,7 +166,7 @@ its example of a rejected letter, so `Q` stays unused.
   port until the decoder is free (no frame being decoded, no command waiting for the
   generator), port 1 first. A port's next frame is at least 20 µs away, so nothing is
   lost when both send at once. Checksum errors count in the rejected counter; good
-  frames count per port (status bytes 24, 25), so the PC can see the XIAO's traffic.
+  frames count per port (status bytes 32..39), so the PC can see the XIAO's traffic.
 - To save logic, all UART parts share one 16 × baud tick, and **one transmitter feeds
   both TX pins** (each through its own output register): both hosts get every status
   record.
@@ -179,7 +179,7 @@ its example of a rejected letter, so `Q` stays unused.
 **Coefficient banks (built).** Two banks in block RAM: **active** (the EQ reads it) and
 **shadow** (commands write it), in the Cmod A7's EQ
 ([eq-iir-design.md](eq-iir-design.md#4-commands): 32 biquads, 48-bit coefficients,
-crossfaded changes). Status byte 55 gives the EQ's kind and size: kind 1 is this EQ and
+crossfaded changes). Status byte 75 gives the EQ's kind and size: kind 1 is this EQ and
 the only one the XIAO's protocol code (`fpga_eq_bank_words()`, twin of
 `selftest_proto.eq_bank_words()`) gives a bank size; for any other kind it gives 0
 words, and no upload may go to such a board (0 was the retired MAX1000's smaller EQ and
@@ -207,13 +207,13 @@ no longer occurs). The frame formats are in
   crossfades too. The XIAO picks the warm-up from the new filters' slowest pole
   (`model.eq_iir.warm_code()`) and a fade of about 20 ms: a preset switch then deviates
   by −104 dBFS from the ideal transition, against −19 dBFS for a switch with clear and
-  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 61 b3):
+  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 84 b3):
   the XIAO waits for it to end.
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format 7): bypass, active bank, "upload open", the active
-  bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 55..61),
+- **Status record** (format 8): bypass, active bank, "upload open", the active
+  bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 75..84),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
   reloads).
@@ -414,7 +414,7 @@ page, read 2026-12-07). The web page imports that file:
   stages (b0 = 1, the rest 0, as REW writes unused filters, **unverified**) are dropped;
   each stage is stable (|a2| < 1 and |a1| < 1 + a2); every coefficient is in the EQ's
   range (±8, enough for single bands up to about +18 dB); the stages fit next to the
-  channel's other bands (32 per channel, from status byte 55). A file that fails one is
+  channel's other bands (32 per channel, from status byte 75). A file that fails one is
   refused whole, with the reason.
 - **What it does not carry:** REW's preamp or overall gain; the page's preamp stays as
   it is, and its clipping warning covers the imported boosts too.

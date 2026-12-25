@@ -14,7 +14,7 @@
 #define PIN_TX     GPIO_NUM_20   /* D9 */
 #define PIN_RX     GPIO_NUM_18   /* D10 */
 #define RX_BUF     2048
-/* The receiver's interrupt at 32 of its 128 bytes: a record (147) is longer than the FIFO, so
+/* The receiver's interrupt at 32 of its 128 bytes: a record (171) is longer than the FIFO, so
  * it must be emptied while the record arrives; this leaves 0.96 ms for it. The driver's own
  * value, 120, leaves 80 us. The interrupt is in IRAM (sdkconfig.defaults), so it also runs
  * while an update writes the flash. */

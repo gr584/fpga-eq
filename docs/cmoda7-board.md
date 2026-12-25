@@ -88,7 +88,7 @@ Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.6
   holds no vendor primitives; the Cmod's top level wraps it.
 - **The IIR EQ** (`rtl/eq/`, [eq-iir-design.md](eq-iir-design.md)): 32 biquads per
   channel, 48-bit coefficients, +24 dB node headroom, crossfaded changes, 1024-word
-  uploads. The status record's byte 55 reports it (kind 1, the Cmod A7's EQ, and its
+  uploads. The status record's byte 75 reports it (kind 1, the Cmod A7's EQ, and its
   size).
 - **The Python models and tests** (`model/`) and the **VUnit testbenches** (`sim/`).
 - **The command protocol, status records and host tools**

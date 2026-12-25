@@ -39,7 +39,7 @@ entity eq_block is
     st_open    : out std_logic;
     st_change  : out std_logic;
     st_crc     : out std_logic_vector(31 downto 0);
-    st_commits : out unsigned(7 downto 0)
+    st_commits : out unsigned(31 downto 0)
   );
 end entity;
 
