@@ -13,8 +13,10 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
   board sensors in units match selftest_proto.Sensors for the same record;
 - the monitor: the FPGA runs, its lock wire, its supplies over the last second.
-On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ;
-the input and bypass are restored at the end, the uploaded EQ bank is not.
+On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ.
+The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
+on, and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input and
+bypass are set back. The EQ from before the run is lost (the FPGA can't be asked for it).
 --lock-test also drops the PLL's lock on purpose (three times), which stops the audio and
 resets every setting.
 """
@@ -30,8 +32,10 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "host"))
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT / "host"), str(ROOT)]
 import selftest_proto as sp  # noqa: E402
+from model import eq_iir  # noqa: E402
 
 failures = 0
 
@@ -207,9 +211,7 @@ def last_commands(api: Api) -> list[str]:
     return api.call("GET", "/api/debug/record")[1]["commands"]
 
 
-def check_input(api: Api) -> int:
-    _, st = api.call("GET", "/api/status")
-    original = st["fpga"]["input"]
+def check_input(api: Api) -> None:
     for n in (3, 1, 2):
         code, st = api.call("PUT", "/api/input", {"input": n})
         check(code == 200 and st["fpga"]["input"] == n, f"PUT /api/input {n}")
@@ -225,12 +227,9 @@ def check_input(api: Api) -> int:
         check(code == 400 and "error" in ans, f"PUT /api/input {bad!r} refused (400)")
     code, _ = api.call("PUT", "/api/input", raw=b"{not json")
     check(code == 400, "PUT /api/input with broken JSON refused (400)")
-    return original
 
 
-def check_bypass(api: Api) -> bool:
-    _, st = api.call("GET", "/api/status")
-    original = st["fpga"]["eq"]["bypass"]
+def check_bypass(api: Api) -> None:
     for on in (False, True, False):
         code, st = api.call("PUT", "/api/bypass", {"bypass": on})
         check(code == 200 and st["fpga"]["eq"]["bypass"] == on, f"PUT /api/bypass {on}")
@@ -238,7 +237,6 @@ def check_bypass(api: Api) -> bool:
           "  frames sent equal selftest_proto.command('Y', 0), command('T')")
     code, _ = api.call("PUT", "/api/bypass", {"bypass": 1})
     check(code == 400, "PUT /api/bypass 1 (not a boolean) refused (400)")
-    return original
 
 
 def upload(api: Api, cmds):
@@ -254,6 +252,10 @@ def check_upload(api: Api) -> None:
     check(n > 0, f"EQ kind {eq['kind']}: {n} words per bank upload")
     if n == 0:
         return          # not a Cmod A7: no upload goes to it
+    code, st = api.call("PUT", "/api/bypass", {"bypass": True})
+    if code != 200 or not st["fpga"]["eq"]["bypass"]:
+        check(False, "bypass on before the random EQ: not set, so no upload")
+        return
     rng = random.Random(1)
     words = [rng.getrandbits(32) for _ in range(n)]
     crc = sp.eq_crc(words)
@@ -285,6 +287,44 @@ def check_upload(api: Api) -> None:
           "  a short upload (10 words) is rejected and closed")
 
 
+def restore(api: Api, before: dict) -> None:
+    """A flat EQ, then the input and the bypass from `before` (a status's `fpga`). Every step is
+    tried again for a while: the run may have ended because the network failed."""
+    def step(what: str, method: str, path: str, body: dict, done) -> bool:
+        why = ""
+        for _ in range(6):
+            try:
+                code, ans = api.call(method, path, body)
+                if code == 200 and done(api.call("GET", "/api/status")[1]["fpga"]):
+                    check(True, f"restored: {what}")
+                    return True
+                why = f"HTTP {code}: {ans.get('error', 'not taken over')}"
+            except (OSError, ValueError, TypeError) as e:   # network, half an answer, no record
+                why = f"{type(e).__name__}: {e}"
+            time.sleep(1.0)
+        check(False, f"NOT restored: {what} ({why})")
+        return False
+
+    n = before["eq"]["bank_words"]
+    flat = True
+    if n:
+        step("bypass on", "PUT", "/api/bypass", {"bypass": True}, lambda f: f["eq"]["bypass"])
+        flat_ch = eq_iir.ChannelEq()
+        img = eq_iir.bank_image(flat_ch, flat_ch, n.bit_length() - 6)       # 2^(n + 5) words
+        crc = sp.eq_crc(img)
+        cmds = [["A", 1]] + [["D", w] for w in img] + [["X", crc]]
+        flat = step("a flat EQ", "POST", "/api/debug/commands", {"commands": cmds},
+                    lambda f: f["eq"]["crc"] == f"{crc:08x}")
+    step(f"input {before['input']}", "PUT", "/api/input", {"input": before["input"]},
+         lambda f: f["input"] == before["input"])
+    if not flat:
+        print("      The EQ may hold random numbers: leave the bypass on until another EQ is "
+              "loaded or the FPGA restarted.")
+    elif not before["eq"]["bypass"]:
+        step("bypass off", "PUT", "/api/bypass", {"bypass": False},
+             lambda f: not f["eq"]["bypass"])
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", default="eq.local")
@@ -304,18 +344,17 @@ def main() -> int:
     compare_record(api)
     check_xiao(st)
     check_monitor(st)
-    original_input = check_input(api)
-    original_bypass = check_bypass(api)
-    check_upload(api)
-    compare_record(api)   # again, with non-zero counters, CRC and bank
-
-    if args.lock_test:
-        for cycles in (100, 100_000, 7_000_000):
-            lock_test(api, cycles)
-            time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
-
-    api.call("PUT", "/api/input", {"input": original_input})
-    api.call("PUT", "/api/bypass", {"bypass": original_bypass})
+    try:
+        check_input(api)
+        check_bypass(api)
+        check_upload(api)
+        compare_record(api)   # again, with non-zero counters, CRC and bank
+        if args.lock_test:
+            for cycles in (100, 100_000, 7_000_000):
+                lock_test(api, cycles)
+                time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
+    finally:
+        restore(api, st["fpga"])
     print(f"\n{'all checks passed' if not failures else f'{failures} check(s) FAILED'}")
     return 1 if failures else 0
 

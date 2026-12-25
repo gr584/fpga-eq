@@ -134,6 +134,9 @@ uv run python esp32/host/check_api.py --host eq.local
 uv run python esp32/host/check_api.py --host eq.local --lock-test   # also drops the PLL's lock
 ```
 
+It uploads random numbers as an EQ (with the bypass on), so at the end, also after an error,
+it loads a flat EQ and sets the input and bypass back. An EQ that was loaded before is gone.
+
 ### The status
 
 | Field | What |
