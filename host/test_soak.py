@@ -4,6 +4,7 @@
 """
 
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -79,7 +80,8 @@ def test_tail_after_a_reset(signal):
 class _Quiet(soak.Soak):
     """A Soak with no hardware: only the parts that judge what was read."""
 
-    def __init__(self):
+    def __init__(self, wifi=False):
+        self.args, self.offline = types.SimpleNamespace(wifi=wifi), False
         self.log = soak.Log()
         self.xiao = type("X", (), {"recent": []})()
         self.last, self.last_t, self.n_rec, self.n_api = None, 0.0, 0, 0
@@ -136,6 +138,27 @@ def _answer(events=(), total=0, state="running", ref=(12e6, 0.5), **kw):
 
 
 LOST = {"kind": "lock_lost", "ago_s": 0, "losses": 1, "wire_us": None}
+
+
+def test_wifi_records():
+    """Through the XIAO only some records are seen: gaps in their numbers mean nothing, a lost
+    lock is still found, and an outage is one problem however long it lasts."""
+    s = _Quiet(wifi=True)
+    s.on_record(_status(1))
+    s.on_record(_status(5))
+    assert not s.log.problems
+    s.on_record(_status(9, loss=1, since=0))
+    assert s.log.problems == {"fpga reset": 1} and s.reset_seen
+
+    def down():
+        raise OSError("gone")
+    s.link = types.SimpleNamespace(poll=down)
+    s.fetch(0)
+    s.fetch(0)
+    assert s.log.problems["wifi"] == 1 and s.offline
+    s.link.poll = lambda: True
+    s.fetch(0)
+    assert not s.offline
 
 
 def test_xiao_judged():

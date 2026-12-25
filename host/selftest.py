@@ -14,10 +14,16 @@
     uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
     uv run python host/selftest.py --sensors           # supplies, clocks, PLL
     uv run python host/selftest.py --lock-test         # drop the PLL's lock on purpose
+    uv run python host/selftest.py --wifi --rates 48k  # the board without USB: through the XIAO
 
 The board must run its one bitstream, cmoda7/build/cmoda7_top.bit (cmoda7/build.sh,
 cmoda7/program.sh); its USB UART is found by the FTDI serial number (--port overrides).
 Record format and commands: selftest_proto.py and docs/uart-link.md.
+
+--wifi [HOST]: everything above without the USB cable. The XIAO passes the commands on and
+hands out its latest status record (POST /api/debug/commands, GET /api/debug/record). It
+answers slower than the records come, so this side sees some of them; whether any was lost
+or damaged on the UART comes from the XIAO's own counters.
 
 Audio: since status format 3 the UART carries only status records. The 48 kHz output is
 recorded by the test bed's Juli@ from the coax output (DIP pin 43 -> T301 -> panel RCA
@@ -81,6 +87,8 @@ Exit status 0 only if every check passes.
 from __future__ import annotations
 
 import argparse
+import http.client
+import json
 import sys
 import time
 from dataclasses import dataclass, field
@@ -119,12 +127,15 @@ def find_port() -> str:
 
 class Link:
     def __init__(self, port: str, baud: int, verbose: bool):
+        self.start(verbose)
         self.ser = serial.Serial(port, baud, timeout=0.02)
         try:
             self.ser.set_buffer_size(rx_size=1 << 16, tx_size=4096)
         except (AttributeError, serial.SerialException):
             pass
         self.ser.reset_input_buffer()
+
+    def start(self, verbose: bool) -> None:
         self.parser = pr.Parser()
         self.status: pr.Status | None = None
         self.n_status = 0
@@ -147,17 +158,25 @@ class Link:
             data = self.ser.read(min(n, 1 << 16) if n else 1)
             if not data:
                 continue
-            for st in self.parser.feed(data):
-                self.status = st
-                self.n_status += 1
-                self.recent.append(st)
-                del self.recent[:-256]
-                if self.status_sink is not None:
-                    self.status_sink(st)
-                now = time.monotonic()
-                if self.verbose and now - self._last_print >= 0.5:
-                    print("  " + st.line())
-                    self._last_print = now
+            self.take(data)
+
+    def take(self, data: bytes) -> None:
+        for st in self.parser.feed(data):
+            self.status = st
+            self.n_status += 1
+            self.recent.append(st)
+            del self.recent[:-256]
+            if self.status_sink is not None:
+                self.status_sink(st)
+            now = time.monotonic()
+            if self.verbose and now - self._last_print >= 0.5:
+                print("  " + st.line())
+                self._last_print = now
+
+    def lost(self, stats: list) -> int:
+        """Records lost on the way among these consecutive ones: gaps in their numbers."""
+        seqs = [s.seq for s in stats]
+        return sum((b - a - 1) % 256 for a, b in zip(seqs, seqs[1:]))
 
     def wait_status(self, pred, timeout: float) -> pr.Status | None:
         """The first record arriving from now on for which pred is true."""
@@ -178,6 +197,74 @@ class Link:
         return self.wait_status(lambda s: s.requested, timeout)
 
 
+class WifiLink(Link):
+    """The same through the XIAO's debug API, for a board without USB."""
+
+    def __init__(self, host: str, verbose: bool):
+        self.start(verbose)
+        self.http = http.client.HTTPConnection(host, timeout=8.0)
+        self.packet = b""                   # the last one taken
+        self.uart = self.uart_errors()
+
+    def api(self, method: str, path: str, body=None) -> tuple[int, dict]:
+        data = None if body is None else json.dumps(body)
+        if method != "GET":
+            self.http.close()       # a command must not meet a connection dropped while idle
+        for last in (False, True):
+            try:
+                self.http.request(method, path, data,
+                                  {"Content-Type": "application/json"} if data else {})
+                rs = self.http.getresponse()
+                return rs.status, json.loads(rs.read())
+            except (OSError, http.client.HTTPException):
+                self.http.close()           # once more on a new connection, but
+                if last or method != "GET":  # a command must not go twice
+                    raise
+        raise AssertionError
+
+    def uart_errors(self) -> tuple[int, int]:
+        k = self.api("GET", "/api/status")[1]["link"]
+        return k["records_lost"], k["crc_errors"] + k["wrong_format"]
+
+    def send_raw(self, frames: bytes) -> None:
+        cmds = [[chr(f[1]), int.from_bytes(f[2:6], "little")]
+                for f in (frames[i:i + 7] for i in range(0, len(frames), 7))]
+        code, answer = self.api("POST", "/api/debug/commands", {"commands": cmds})
+        if code != 200 and cmds[0][0] != "B":   # after 'B' no record comes for a while
+            raise RuntimeError(f"the XIAO answered {code} to {cmds[0]}: {answer}")
+
+    def poll(self) -> bool:
+        """Fetch the XIAO's latest record; False if it is not a new one."""
+        packet = bytes.fromhex(self.api("GET", "/api/debug/record")[1]["packet"] or "")
+        if packet == self.packet:
+            return False
+        self.packet = packet
+        self.take(packet)
+        return True
+
+    def pump(self, seconds: float) -> None:
+        end = time.monotonic() + seconds
+        while True:
+            if not self.poll():
+                time.sleep(max(0.0, min(0.01, end - time.monotonic())))
+            if time.monotonic() >= end:
+                return
+
+    def request(self, timeout: float = 1.0) -> pr.Status | None:
+        # The answer to these commands comes after a record that is newer than them. The one
+        # fetched next is that or a later one.
+        self.send("T")
+        end = time.monotonic() + timeout
+        while not self.poll():
+            if time.monotonic() >= end:
+                return None
+        return self.status
+
+    def lost(self, stats: list) -> int:
+        before, self.uart = self.uart, self.uart_errors()
+        return sum(b - a for a, b in zip(before, self.uart))
+
+
 def ui_increment(fs: int, ppm: float, clk_hz: int) -> int:
     return int(round(128 * fs * (1 + ppm * 1e-6) / clk_hz * 2 ** 32))
 
@@ -189,6 +276,7 @@ class Capture:
     seconds: float
     st: pr.Status                # requested right after the capture
     crc: int                     # CRC errors during the capture
+    lost: int                    # records lost on the way meanwhile
     stats: list = field(default_factory=list)   # every record from the capture's start to st
 
     def muted_records(self) -> int:
@@ -217,18 +305,14 @@ def capture(link: Link, rec: juli.JuliRec | None, seconds: float, clear: bool = 
         a, b = rec.get(f0, f1)
     else:
         a = b = np.zeros(0, dtype=np.int32)
-    return Capture(a, b, seconds, st, link.parser.crc_errors - crc0, stats)
+    return Capture(a, b, seconds, st, link.parser.crc_errors - crc0, link.lost(stats + [st]), stats)
 
 
 def link_ok(check, cap: Capture, rec: juli.JuliRec | None) -> None:
-    st = cap.st
     n_rec = len(cap.a)
     rec_ok = rec is None or (n_rec >= 0.95 * cap.seconds * FS_OUT and not rec.problems())
-    # the records' own counter: a gap means records lost on the way (USB, the driver)
-    seqs = [s.seq for s in cap.stats + [st]]
-    lost = sum((b - a - 1) % 256 for a, b in zip(seqs, seqs[1:]))
-    check(cap.crc == 0 and lost == 0 and rec_ok,
-          f"link: {len(cap.stats)} status records, CRC errors {cap.crc}, records lost {lost}"
+    check(cap.crc == 0 and cap.lost == 0 and rec_ok,
+          f"link: {len(cap.stats)} status records, CRC errors {cap.crc}, records lost {cap.lost}"
           + ("" if rec is None else
              f"; Juli@ {n_rec} samples in {cap.seconds:g} s"
              + (f", arecord: {'; '.join(rec.problems())}" if rec.problems() else "")))
@@ -983,6 +1067,8 @@ def main() -> int:
     ap.add_argument("--port", default=None,
                     help="serial port (default: found by the board's FTDI serial number)")
     ap.add_argument("--baud", type=int, default=pr.BAUD)
+    ap.add_argument("--wifi", nargs="?", const="eq.local", default=None, metavar="HOST",
+                    help="no USB: commands and status records through the XIAO (default eq.local)")
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
                      help="test this input: 1 = JA-1 (optical board), 2 = DIP 21 (coax "
@@ -1039,9 +1125,13 @@ def main() -> int:
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
 
-    port = args.port or find_port()
-    print(f"port {port} at {args.baud} baud")
-    link = Link(port, args.baud, verbose=not args.quiet)
+    if args.wifi:
+        print(f"through the XIAO at {args.wifi}")
+        link = WifiLink(args.wifi, verbose=not args.quiet)
+    else:
+        port = args.port or find_port()
+        print(f"port {port} at {args.baud} baud")
+        link = Link(port, args.baud, verbose=not args.quiet)
     if link.wait_status(lambda s: True, 2.0) is None:
         if link.parser.wrong_format:
             print(f"FAIL: {link.parser.wrong_format} status records of another format than "

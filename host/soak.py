@@ -4,7 +4,8 @@ and the PLL's lock.
 
     uv run python host/soak.py                  # 2 h: half steady, half under load
     uv run python host/soak.py --hours 0.1      # a short trial
-    uv run python host/soak.py --xiao-only      # over Wi-Fi alone: the board on another supply
+    uv run python host/soak.py --wifi           # the same with no USB: the board on another supply
+    uv run python host/soak.py --xiao-only      # over Wi-Fi alone, no audio, nothing changed
 
 Needs the board on USB, the XIAO on Wi-Fi and the coax output on the test bed's Juli@
 (docs/test-rig.md). It selects the generator (input 3) and uploads an EQ; a PLL lock loss
@@ -26,6 +27,12 @@ Second half ("load"), on top of it: two threads fetch the web page without pause
 bursts, which pull current from VU), and every UPLOAD_S seconds the same EQ is uploaded
 again and crossfaded in, in turn over USB and through the XIAO. The filters are
 identical, so the audio must not show it.
+
+--wifi: the commands and the status records go through the XIAO (selftest.WifiLink), which
+shows some of the records, about four a second, instead of all; whether any was lost on the
+UART comes
+from the XIAO's counters. The audio check is the same. A Wi-Fi outage is a problem of its own
+and does not stop the audio check.
 
 --xiao-only: nothing is connected to the board but its supply; only the XIAO's status is
 watched (the FPGA's state and events, the rails, the 12 MHz) and nothing is changed.
@@ -215,8 +222,9 @@ class Load:
 class Soak:
     def __init__(self, args):
         self.args, self.log = args, Log()
-        self.link = None if args.xiao_only else stt.Link(args.port or stt.find_port(), pr.BAUD,
-                                                         False)
+        self.link = (None if args.xiao_only else stt.WifiLink(args.host, False) if args.wifi
+                     else stt.Link(args.port or stt.find_port(), pr.BAUD, False))
+        self.offline = False                # --wifi: the last fetch failed
         self.xiao = Xiao(args.host)
         self.rec: juli.JuliRec | None = None
         self.last: pr.Status | None = None
@@ -248,7 +256,7 @@ class Soak:
             self.outside.add(name)
             self.log.problem("reading", f"{name} = {v} (limits {lo}..{hi})")
 
-    # --- status records over USB --------------------------------------------------------
+    # --- status records (over USB, or some of them through the XIAO) --------------------------------------------------------
     def on_record(self, s: pr.Status) -> None:
         now, p, n = time.monotonic(), self.last, s.sensors
         self.last, self.last_t, t_prev = s, now, self.last_t
@@ -286,7 +294,7 @@ class Soak:
                                 f"the reset {dip.lo:.4f}..{dip.hi:.4f} V" if v and dip else "unknown")
                              + f"; XIAO VU/3.3 V: {api}")
             return
-        lost = (s.seq - p.seq - 1) % 256
+        lost = 0 if self.args.wifi else (s.seq - p.seq - 1) % 256
         if lost:
             self.log.problem("usb records lost", f"{lost}")
         if self.expect_ok:
@@ -297,8 +305,23 @@ class Soak:
                     self.log.problem("receiver or commands",
                                      f"{f} {getattr(p, f)} -> {getattr(s, f)}")
 
+    def fetch(self, seconds: float) -> None:
+        """--wifi: one record after `seconds`, so that the steady half stays quiet."""
+        time.sleep(seconds)
+        try:
+            self.link.poll()
+            self.offline = False
+        except (*NET_ERRORS, ValueError) as e:
+            self.last_t = time.monotonic()
+            if not self.offline:
+                self.log.problem("wifi", f"no record: {type(e).__name__}: {e}")
+            self.offline = True
+
     def pump(self, seconds: float) -> None:
-        self.link.pump(seconds)
+        if self.args.wifi:
+            self.fetch(seconds)
+        else:
+            self.link.pump(seconds)
         ps = self.link.parser
         if ps.crc_errors != self.crc:
             text = f"{self.crc} -> {ps.crc_errors}"
@@ -307,8 +330,9 @@ class Soak:
             else:
                 self.log.problem("usb crc errors", text)
             self.crc = ps.crc_errors
-        if time.monotonic() - self.last_t > 1.0:
-            self.log.problem("usb silent", "no status record for 1 s")
+        silent = 5.0 if self.args.wifi else 1.0
+        if time.monotonic() - self.last_t > silent:
+            self.log.problem("no records", f"no new status record for {silent:g} s")
             self.last_t = time.monotonic()
         for a in self.xiao.take():
             self.api_t = time.monotonic()
@@ -473,7 +497,7 @@ class Soak:
         before = stt.eq_wait(self.link)
         img = self.eq.m.bank_image(*self.ch, self.eq.sl)
         start = self.eq.m.start_data(clear=False, fade=self.eq.CHANGE_FADE)
-        via = "USB" if self.n_uploads % 2 == 0 else "the XIAO"
+        via = "USB" if self.n_uploads % 2 == 0 and not self.args.wifi else "the XIAO"
         self.n_uploads += 1
         if via == "USB":
             self.link.send_raw(pr.eq_upload(img, start, self.eq.nw))
@@ -614,6 +638,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hours", type=float, default=2.0)
     ap.add_argument("--host", default="eq.local", help="the XIAO")
+    ap.add_argument("--wifi", action="store_true",
+                    help="no USB: commands and status records through the XIAO, audio as always")
     ap.add_argument("--xiao-only", action="store_true",
                     help="watch the XIAO's status over Wi-Fi alone: no USB, no audio")
     ap.add_argument("--port", help="serial port (default: found by the board's FTDI serial)")

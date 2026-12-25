@@ -343,8 +343,8 @@ MMCM for the same frequencies.
     the same, but a 32 kHz input would be 5664 clocks per sample, outside the
     tracker's start-up window, and timing closure would be harder.
 - **Nothing depends on the 12 MHz (user decision, 2026-12-12).** Whether the board's
-  12 MHz (the FT2232HQ's) keeps running when the board is powered on VU without a USB
-  host can't be tested here, so there is no 12 MHz fallback clock and no supervisor on
+  12 MHz (the FT2232HQ's) keeps running without a USB host was not known then (it does on a
+  USB power supply: 11.999978 MHz, tested 2026-12-24; not tested with a supply on VU), so there is no 12 MHz fallback clock and no supervisor on
   it, and no "clock source as a build setting": without X501 the design does not run.
   What is left for a missing oscillator:
   - **LD2 = the PLL's LOCKED**, wired to the pin with no register, so it works with no

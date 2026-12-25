@@ -110,8 +110,7 @@ Vivado's jitter estimate for these settings: 0.032 / 0.041 ns (the 12 MHz MMCM b
 0.511 ns).
 
 The reset is held until the PLL locks, plus 256 clocks. Nothing depends on the board's
-12 MHz (user decision, 2026-12-12: whether it runs on VU power without a USB host can't
-be tested here), so without X501 nothing runs: no UART, no status; LD2 (LOCKED, no
+12 MHz (user decision, 2026-12-12), so without X501 nothing runs: no UART, no status; LD2 (LOCKED, no
 register) is then dark. A watchdog on CFGMCLK, the FPGA's configuration oscillator
 (65 MHz ± 50 %, through STARTUPE2), resets the PLL whenever it has stayed unlocked for
 2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts or comes
@@ -317,3 +316,7 @@ the full `host/selftest.py` with audio at every rate, `esp32/host/check_api.py`,
 from both sides pass. In the lock test the PLL locked again 12 to 14 µs after its reset ended;
 100 ms set off the watchdog 6 times, as calculated. CFGMCLK runs at 65.9 MHz, the USB chip's
 12 MHz reads 1.7 to 2.2 ppm low against X501. Not checked yet: the wire from DIP pin 6.
+
+2026-12-24, **on a USB power supply, no PC on the USB port:** the USB chip's 12 MHz runs
+(11.999978 MHz), and `host/selftest.py --wifi` with audio passes at every rate, THD+N -107.5 to
+-108.1 dB, no record lost.

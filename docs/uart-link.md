@@ -54,13 +54,16 @@ uv run python host/selftest.py --input 1                      # external source 
 uv run python host/selftest.py --input 2 --seconds 5          # external source on input 2 (DIP 21)
 uv run python host/selftest.py --sensors                      # only the board sensors
 uv run python host/selftest.py --lock-test                    # drop the PLL's lock on purpose
+uv run python host/selftest.py --wifi --rates 48k             # the board without USB, through the XIAO
 uv run python host/selftest.py --monitor 10                   # status lines only
 uv run python host/selftest.py --select 2                     # only select input 2, no checks
 uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # generator sweep, watch
 ```
 
 The host finds the Cmod's USB UART by its FTDI serial number; `--port COMx` overrides
-it. `--juli-host` and `--juli-user` override the test bed's address and login
+it. With `--wifi [HOST]` it needs no USB: the XIAO passes the commands on and hands out its
+latest record (its debug API), which shows some of the records instead of all; the XIAO's own
+counters tell whether any was lost. `--juli-host` and `--juli-user` override the test bed's address and login
 ([test-rig.md](test-rig.md)).
 
 `--select N` only sends `I` N, asks for a status record (`T`) and checks that it shows

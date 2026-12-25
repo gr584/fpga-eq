@@ -130,6 +130,7 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
       uv run python host/selftest.py --rates off,32k,44.1k,48k,88.2k,96k   # input 3, with audio
       uv run python host/selftest.py --sensors                 # board sensors only
       uv run python host/selftest.py --lock-test               # drop the PLL's lock on purpose
+      uv run python host/selftest.py --wifi --rates 48k        # no USB: commands through the XIAO, audio as always
       uv run python host/selftest.py --eq                      # input 3 incl. the EQ checks (on by default; --no-eq skips them)
       uv run python host/selftest.py --input 1 --seconds 5     # an external source on JA-1
       uv run python host/selftest.py --input 2 --seconds 5     # an external source on DIP 21
@@ -148,6 +149,7 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
 
       uv run python host/soak.py
       uv run python host/soak.py --hours 0.05      # a three-minute trial
+      uv run python host/soak.py --wifi --hours 8  # no USB: through the XIAO, the audio check as always
       uv run python host/soak.py --xiao-only       # only the XIAO's status over Wi-Fi: no USB, no audio
 
 - **`host/juli.py`** streams the recording live over ssh: it starts `arecord -D hw:2,1
