@@ -202,7 +202,7 @@ corrected against a multimeter ([results](#rail-results)). The XIAO's own ADC re
 5 V rail (VU) on D1 and the breadboard's 3.3 V rail on D2, each through a 1:1 divider
 (user's choice of pins and ratio). The readings (minimum, average and maximum of the last
 second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.rail_5v_v`,
-`xiao.rail_3v3_v`, `…_lowest_v`) and on the page's Status card.
+`xiao.rail_3v3_v`, `…_lowest_v`) and on the page's XIAO card.
 
     VU (DIP pin 24) ── R403 10 kΩ ──┬── D1 (GPIO1)        3.3 V (row 15) ── R405 10 kΩ ──┬── D2 (GPIO2)
                                     ├── R404 10 kΩ ── GND                                ├── R406 10 kΩ ── GND

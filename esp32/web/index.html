@@ -4,29 +4,29 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FPGA EQ</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="/style.css">
 </head>
 <body>
 <header>
   <h1>FPGA EQ</h1>
-  <span id="link-badge" class="badge">connecting…</span>
 </header>
 
 <p id="message" class="message" hidden></p>
 
-<main>
+<main id="status-page">
   <section class="fpga">
     <h2>Input</h2>
     <p class="note stale-note" hidden></p>
     <div class="choices" id="inputs">
-      <button type="button" data-input="1">Optical <small>JA-1</small></button>
-      <button type="button" data-input="2">Coax <small>DIP 21</small></button>
-      <button type="button" data-input="3">Test generator</button>
+      <button type="button" data-input="1">Optical</button>
+      <button type="button" data-input="2">Coax</button>
+      <button type="button" data-input="3">Test source</button>
     </div>
     <dl>
       <dt>Receiver</dt><dd id="rx">–</dd>
       <dt>Output</dt><dd id="muted">–</dd>
       <dt>Activity</dt><dd id="activity">–</dd>
+      <dt>S/PDIF errors</dt><dd id="errors">–</dd>
     </dl>
   </section>
 
@@ -45,58 +45,67 @@
   </section>
 
   <section>
-    <h2>Link and errors</h2>
-    <dl>
-      <dt>Wi-Fi</dt><dd id="wifi">–</dd>
-      <dt>Status records</dt><dd id="records">–</dd>
-    </dl>
-    <p class="note stale-note" hidden></p>
-    <dl class="fpga">
-      <dt>Commands</dt><dd id="commands">–</dd>
-      <dt>S/PDIF errors</dt><dd id="errors">–</dd>
-    </dl>
+    <h2>XIAO</h2>
+    <div class="lists">
+      <dl>
+        <dt>Status</dt><dd id="xiao-status">–</dd>
+        <dt>Firmware</dt><dd id="firmware">–</dd>
+        <dt>Uptime</dt><dd id="xiao-uptime">–</dd>
+        <dt>Temperature</dt><dd id="xiao-temp">–</dd>
+        <dt>5 V rail (VU)</dt><dd id="xiao-5v">–</dd>
+        <dt>3.3 V rail</dt><dd id="xiao-3v3">–</dd>
+        <dt>Wi-Fi</dt><dd id="wifi">–</dd>
+        <dt>Status records</dt><dd id="records">–</dd>
+      </dl>
+      <p class="note stale-note" hidden></p>
+      <dl class="fpga">
+        <dt>Commands</dt><dd id="commands">–</dd>
+      </dl>
+      <dl>
+        <dt>Events</dt><dd><a id="events-link" href="/events">View</a></dd>
+      </dl>
+    </div>
+    <p class="note footer">Rails: average of the last second (lowest–highest), then the lowest
+      since the XIAO started.</p>
   </section>
 
   <section>
-    <h2>Status</h2>
-    <h3>XIAO</h3>
-    <dl>
-      <dt>Firmware</dt><dd id="firmware">–</dd>
-      <dt>Uptime</dt><dd id="xiao-uptime">–</dd>
-      <dt>Temperature</dt><dd id="xiao-temp">–</dd>
-      <dt>5 V rail (VU)</dt><dd id="xiao-5v">–</dd>
-      <dt>3.3 V rail</dt><dd id="xiao-3v3">–</dd>
-    </dl>
-    <h3>FPGA</h3>
-    <dl>
-      <dt>State</dt><dd id="fpga-state">–</dd>
-      <dt>PLL lock</dt><dd id="pll-lock">–</dd>
-    </dl>
-    <p id="sens-none" class="note" hidden></p>
-    <p class="note stale-note" hidden></p>
-    <dl id="sens-list" class="fpga">
-      <dt>Build</dt><dd id="fpga-build">–</dd>
-      <dt>Uptime</dt><dd id="fpga-uptime">–</dd>
-      <dt>Temperature</dt><dd id="sens-temp">–</dd>
-      <dt>3.3 V rail (DIP 15)</dt><dd id="sens-3v3">–</dd>
-      <dt>VCCINT</dt><dd id="sens-vccint">–</dd>
-      <dt>VCCAUX</dt><dd id="sens-vccaux">–</dd>
-      <dt>VCCBRAM</dt><dd id="sens-vccbram">–</dd>
-      <dt>USB chip's 12 MHz</dt><dd id="sens-ref">–</dd>
-      <dt>Watchdog clock</dt><dd id="sens-wd">–</dd>
-      <dt>PLL</dt><dd id="sens-pll">–</dd>
-    </dl>
-    <p class="note">Rails: average of the last second (lowest–highest). The USB chip's
-      12 MHz is measured against the external 50 MHz oscillator, which clocks the FPGA.</p>
-  </section>
-
-  <section>
-    <h2>Events</h2>
-    <p id="events-none" class="note">None since the XIAO started.</p>
-    <ul id="events"></ul>
+    <h2>FPGA</h2>
+    <div class="lists">
+      <dl>
+        <dt>Status</dt><dd id="fpga-status">–</dd>
+        <dt>PLL lock</dt><dd id="pll-lock">–</dd>
+      </dl>
+      <p id="sens-none" class="note" hidden></p>
+      <p class="note stale-note" hidden></p>
+      <dl id="sens-list" class="fpga">
+        <dt>Build</dt><dd id="fpga-build">–</dd>
+        <dt>Uptime</dt><dd id="fpga-uptime">–</dd>
+        <dt>Temperature</dt><dd id="sens-temp">–</dd>
+        <dt>3.3 V rail (DIP 15)</dt><dd id="sens-3v3">–</dd>
+        <dt>VCCINT</dt><dd id="sens-vccint">–</dd>
+        <dt>VCCAUX</dt><dd id="sens-vccaux">–</dd>
+        <dt>VCCBRAM</dt><dd id="sens-vccbram">–</dd>
+        <dt>Onboard clock</dt><dd id="sens-ref">–</dd>
+        <dt>Watchdog clock</dt><dd id="sens-wd">–</dd>
+        <dt>PLL</dt><dd id="sens-pll">–</dd>
+      </dl>
+    </div>
+    <p class="note footer">Rails: average of the last second (lowest–highest). The onboard
+      clock (the USB chip's) is measured against the external 50 MHz oscillator, which
+      clocks the FPGA.</p>
   </section>
 </main>
 
-<script src="app.js"></script>
+<main id="events-page" hidden>
+  <section>
+    <div class="choices"><a class="button" href="/">‹ Back</a></div>
+    <h2>Events</h2>
+    <p id="events-note" class="note"></p>
+    <ul id="event-list"></ul>
+  </section>
+</main>
+
+<script src="/app.js"></script>
 </body>
 </html>

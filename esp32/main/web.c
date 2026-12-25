@@ -13,7 +13,8 @@
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
  *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
- *   GET  /, /app.js, /style.css
+ *   GET  /, /events            the page; its script shows the part for the address
+ *   GET  /app.js, /style.css
  *
  * A changing request answers with the status once a record newer than the command
  * shows the change: 200; 409 if the FPGA did not apply it; 504 if no record came.
@@ -722,6 +723,7 @@ static const struct {
 } FILES[] = {
     {"/", "text/html; charset=utf-8", index_html_start, index_html_end},
     {"/index.html", "text/html; charset=utf-8", index_html_start, index_html_end},
+    {"/events", "text/html; charset=utf-8", index_html_start, index_html_end},
     {"/app.js", "text/javascript; charset=utf-8", app_js_start, app_js_end},
     {"/style.css", "text/css; charset=utf-8", style_css_start, style_css_end},
 };

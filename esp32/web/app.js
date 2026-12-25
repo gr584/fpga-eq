@@ -2,6 +2,7 @@
 "use strict";
 
 const POLL_MS = 1000;
+const POLL_TIMEOUT_MS = 4000;   // a XIAO without power never answers
 const $ = (id) => document.getElementById(id);
 
 function setText(id, text, cls) {
@@ -60,12 +61,13 @@ function rail(id, w, key, digits, note) {
 }
 
 function renderXiao(x) {
+  setText("xiao-status", "running", "ok");
   setText("xiao-uptime", `${uptime(x.uptime_s)}, last start: ${x.last_reset}`,
           ["power-on", "software"].includes(x.last_reset) ? "" : "warn");
   setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
           x.temperature_c > 80 ? "warn" : "");
   // good to about 0.1 V: two decimals
-  const low = (v) => (v === null ? "" : `, lowest since start ${v.toFixed(2)}`);
+  const low = (v) => (v === null ? "" : `, lowest ${v.toFixed(2)}`);
   rail("xiao-5v", x.rail_5v_v, "rail_5v_v", 2, low(x.rail_5v_lowest_v));
   rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v", 2, low(x.rail_3v3_lowest_v));
 }
@@ -84,7 +86,8 @@ const STATES = {
 function renderMonitor(s) {
   const m = s.monitor, w = m.lock_wire, n = s.fpga_sensors;
   const [text, cls] = STATES[m.state] || [m.state, "bad"];
-  setText("fpga-state", text + (m.uart_output_on ? "" : "; UART output off"), cls);
+  setText("fpga-status", (s.link.transport === "mock" ? "mock FPGA, " : "") + text +
+          (m.uart_output_on ? "" : "; UART output off"), cls);
 
   // The PLL's lock on its own wire. Nothing drives the wire if it is open or the FPGA is not
   // configured; without power the FPGA's pin reads low and means nothing either.
@@ -109,7 +112,7 @@ function renderMonitor(s) {
 
   const KINDS = { lock_lost: "PLL lost its lock", configured: "FPGA configured again",
                   records_stopped: "records stopped", records_back: "records back" };
-  const list = $("events");
+  const list = $("event-list");
   list.replaceChildren(...m.events.map((e) => {
     const li = document.createElement("li");
     const parts = [];
@@ -129,7 +132,12 @@ function renderMonitor(s) {
     li.textContent = `${uptime(e.ago_s)} ago: ${KINDS[e.kind] || e.kind}; ${parts.join("; ")}`;
     return li;
   }));
-  $("events-none").hidden = m.events.length > 0;
+  // The XIAO keeps the latest few only.
+  const total = m.events_total, shown = m.events.length;
+  $("events-link").textContent = `View (${total})`;
+  $("events-note").textContent = !total ? "None since the XIAO started."
+    : total > shown ? `The last ${shown} of ${total} since the XIAO started, newest first.`
+    : "Since the XIAO started, newest first.";
 }
 
 function renderSensors(s) {
@@ -165,34 +173,16 @@ function renderSensors(s) {
   } else if (ppm === null) {
     setText("sens-ref", "not running", "warn");
   } else {
-    setText("sens-ref", `${(n.ref_12mhz_hz / 1e6).toFixed(6)} MHz (${ppm >= 0 ? "+" : "−"}${Math.abs(ppm).toFixed(1)} ppm)`,
+    setText("sens-ref", `${(n.ref_12mhz_hz / 1e6).toFixed(3)} MHz`,
             Math.abs(ppm) <= 100 ? "" : "warn");
   }
   const wd = n.watchdog_clock_hz;
-  setText("sens-wd", wd === null ? "not measured yet" : `${(wd / 1e6).toFixed(1)} MHz`,
+  setText("sens-wd", wd === null ? "not measured yet" : `${(wd / 1e6).toFixed(3)} MHz`,
           wd === null || (wd >= 32.5e6 && wd <= 97.5e6) ? "" : "bad");
 }
 
 function render(s) {
-  const badge = $("link-badge");
   const f = s.fpga;
-  if (s.monitor.state === "wrong_format") {
-    badge.textContent = "FPGA and XIAO don't match: update one of them";
-    badge.className = "badge bad";
-  } else if (!f) {
-    badge.textContent = `${s.link.transport}: no status from the FPGA`;
-    badge.className = "badge bad";
-  } else if (s.link.stale) {
-    badge.textContent = `no status from the FPGA for ${duration(s.link.age_ms * 1000)}`;
-    badge.className = "badge bad";
-  } else if (s.link.transport === "mock") {
-    badge.textContent = "mock FPGA";
-    badge.className = "badge warn";
-  } else {
-    badge.textContent = "FPGA connected";
-    badge.className = "badge ok";
-  }
-
   setText("firmware", s.firmware);
   setText("wifi", s.wifi.connected ? `${s.wifi.ip}, ${s.wifi.rssi_dbm} dBm` : "not connected",
           s.wifi.rssi_dbm < -80 ? "warn" : "");
@@ -250,15 +240,36 @@ function render(s) {
           e.parity || e.coding ? "warn" : "");
 }
 
+// While the XIAO can't be reached the page is greyed out and its buttons are off. A button
+// whose command is still running stays off too.
+let reachable = true;
+let busy = null;
+
+function updateButtons() {
+  for (const b of document.querySelectorAll("button")) b.disabled = !reachable || b === busy;
+}
+
+function setReachable(on) {
+  reachable = on;
+  document.body.classList.toggle("unreachable", !on);
+  updateButtons();
+}
+
 async function poll() {
   try {
-    const r = await fetch("/api/status", { cache: "no-store" });
+    const r = await fetch("/api/status", {
+      cache: "no-store",
+      signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+    });
     if (!r.ok) throw new Error(`status: HTTP ${r.status}`);
     render(await r.json());
+    setReachable(true);
     if ($("message").dataset.source === "poll") showMessage("");
   } catch (err) {
-    $("link-badge").textContent = "XIAO not reachable";
-    $("link-badge").className = "badge bad";
+    setReachable(false);
+    setText("xiao-status", "not reachable", "bad");
+    setText("fpga-status", "unknown");
+    setText("pll-lock", "unknown");
     showMessage(`Cannot reach the controller: ${err.message}`);
     $("message").dataset.source = "poll";
   } finally {
@@ -267,7 +278,8 @@ async function poll() {
 }
 
 async function put(path, body, button) {
-  button.disabled = true;
+  busy = button;
+  updateButtons();
   try {
     const r = await fetch(path, {
       method: "PUT",
@@ -282,7 +294,8 @@ async function put(path, body, button) {
     showMessage(`Not applied: ${err.message}`);
     $("message").dataset.source = "command";
   } finally {
-    button.disabled = false;
+    if (busy === button) busy = null;
+    updateButtons();
   }
 }
 
@@ -292,5 +305,26 @@ for (const b of document.querySelectorAll("#inputs button")) {
 $("bypass").addEventListener("click", (ev) => {
   put("/api/bypass", { bypass: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
+
+// The pages are all in index.html, which the firmware serves at each of their addresses
+// (FILES in main/web.c): the status at /, the events at /events. Links between them switch
+// without loading anything, so they work while the XIAO can't be reached too.
+function showPage() {
+  const events = location.pathname === "/events";
+  $("status-page").hidden = events;
+  $("events-page").hidden = !events;
+  document.title = events ? "FPGA EQ: events" : "FPGA EQ";
+  window.scrollTo(0, 0);
+}
+for (const a of document.querySelectorAll('a[href^="/"]')) {
+  a.addEventListener("click", (ev) => {
+    if (ev.ctrlKey || ev.shiftKey || ev.metaKey || ev.altKey) return;   // a new tab or window
+    ev.preventDefault();
+    history.pushState(null, "", a.href);
+    showPage();
+  });
+}
+window.addEventListener("popstate", showPage);
+showPage();
 
 poll();

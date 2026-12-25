@@ -1,4 +1,5 @@
 :root {
+  --page: 107rem; /* four cards of 26rem */
   --bg: #f6f7f9;
   --card: #ffffff;
   --text: #1d2330;
@@ -41,44 +42,34 @@ header {
   display: flex;
   align-items: center;
   gap: 0.75rem;
-  max-width: 72rem;
+  max-width: var(--page);
   margin: 0 auto 1rem;
 }
 
 h1 { font-size: 1.4rem; margin: 0; }
 h2 { font-size: 1rem; margin: 0 0 0.75rem; }
-h3 { font-size: 0.85rem; margin: 0.9rem 0 0.4rem; color: var(--muted); font-weight: 600; }
-h2 + h3 { margin-top: 0; }
 .note { margin: 0; color: var(--muted); }
+.footer { margin-top: auto; padding-top: 0.75rem; } /* any card's: at its bottom */
 
 main {
   display: grid;
   gap: 1rem;
-  grid-template-columns: repeat(auto-fit, minmax(17rem, 1fr));
-  max-width: 72rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(25rem, 100%), 1fr));
+  max-width: var(--page);
   margin: 0 auto;
 }
 
 section {
+  display: flex;
+  flex-direction: column;
   background: var(--card);
   border: 1px solid var(--line);
   border-radius: 8px;
   padding: 1rem;
 }
 
-.badge {
-  border: 1px solid var(--line);
-  border-radius: 999px;
-  padding: 0.1rem 0.6rem;
-  font-size: 0.8rem;
-  color: var(--muted);
-}
-.badge.ok { color: var(--ok); border-color: var(--ok); }
-.badge.warn { color: var(--warn); border-color: var(--warn); }
-.badge.bad { color: var(--bad); border-color: var(--bad); }
-
 .message {
-  max-width: 72rem;
+  max-width: var(--page);
   margin: 0 auto 1rem;
   padding: 0.6rem 0.8rem;
   border: 1px solid var(--bad);
@@ -87,8 +78,13 @@ section {
 }
 
 .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
+/* equal widths, filling the card */
+#inputs { display: grid; grid-template-columns: repeat(3, 1fr); }
+#inputs button { padding-inline: 0.25rem; } /* the longest label on one line on a phone */
 
-button {
+a { color: var(--accent); }
+
+button, .button {
   font: inherit;
   padding: 0.45rem 0.8rem;
   border: 1px solid var(--line);
@@ -97,11 +93,10 @@ button {
   color: var(--text);
   cursor: pointer;
 }
-button small { color: var(--muted); }
-button:hover { border-color: var(--accent); }
+.button { display: inline-block; text-decoration: none; }
+button:hover, .button:hover { border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: wait; }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
-button.on small { color: inherit; opacity: 0.8; }
 
 dl {
   display: grid;
@@ -109,7 +104,10 @@ dl {
   gap: 0.25rem 0.9rem;
   margin: 0;
 }
-dl + dl { margin-top: 0.25rem; }
+/* several lists in one card, with notes between them: they share the columns */
+.lists { display: grid; grid-template-columns: max-content 1fr; gap: 0.25rem 0.9rem; }
+.lists > * { grid-column: 1 / -1; }
+.lists > dl { grid-template-columns: subgrid; }
 dt { color: var(--muted); max-width: 11rem; }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
 
@@ -119,5 +117,13 @@ dd { margin: 0; font-variant-numeric: tabular-nums; }
 /* values of an old record: no colour says "fine" or "wrong" */
 .stale dd { color: var(--muted); font-style: italic; }
 
-#events { margin: 0; padding-left: 1.1rem; }
-#events li { margin-bottom: 0.35rem; }
+/* the XIAO can't be reached: everything but its status and the banner is old */
+.unreachable :is(h2, dd:not(#xiao-status), #event-list li) { color: var(--muted); }
+.unreachable :is(dd:not(#xiao-status), #event-list li) { font-style: italic; }
+.unreachable dd a { color: inherit; }
+.unreachable button { cursor: not-allowed; }
+.unreachable button:hover { border-color: var(--line); }
+.unreachable button.on { background: var(--muted); border-color: var(--muted); color: var(--card); }
+
+#event-list { margin: 0.5rem 0 0; padding-left: 1.1rem; }
+#event-list li { margin-bottom: 0.35rem; }
