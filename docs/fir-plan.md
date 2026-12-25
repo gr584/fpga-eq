@@ -69,7 +69,7 @@ Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on f
 - **Control:**
   - New commands: `H` (FIR upload open), `J` (FIR words, 18-bit taps **packed**, 16 taps in 9 words) and `Z` (seal: CRC-32 plus the Σ|h| check).
   - `A` gains a FIR-source field, so one `X` commits IIR + FIR + preamp + D_c atomically. `Y` gains a tap code (chain / dry / FIR only).
-  - Status format 7: the FIR's and the generator's fields after format 6's (§8.3). Format 6, with the board sensors in the record and no `V` command, was built ahead of the FIR on 2026-12-24.
+  - Status format 8: the FIR's and the generator's fields after format 7's (§8.3). Formats 6 (the board sensors in the record, no `V` command) and 7 (their minimum, average and maximum, the PLL's lock) were built ahead of the FIR on 2026-12-24.
   - A FIR upload is 9,218 frames = **0.645 s** at 1 Mbaud. It goes into the inactive bank while audio plays.
   - Switching costs an IIR re-upload (72 ms), a warm-up from the slowest new pole (0.41–2.1 s, §8.1), and a 21 ms fade.
 - **Measurement:**
@@ -754,7 +754,7 @@ External FIRs know nothing about our IIR calibration stages: leave those empty. 
 
 ### 8.1 Commands
 
-**Letters.** In use: `I R U T C N G W F L S E K A D X Y`. `Q` is reserved. `M` (the removed stream mode) is not reused. New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` stays free. `V` (the sensor packet's, until 2026-12-24) is rejected like any unknown letter.
+**Letters.** In use: `I R U T B C N G W F L S E K A D X Y`. `Q` is reserved. `M` (the removed stream mode) is not reused. New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` is the lock test (since 2026-12-24). `V` (the sensor packet's, until 2026-12-24) is rejected like any unknown letter.
 
 The core's decoder ([eq_board_core.vhd](../rtl/system/eq_board_core.vhd)) routes A, D, X and Y to the EQ and everything else to the generator, so it gains H, J and Z. There is one FIR upload pointer for both ports, as for the IIR: `H` from either port restarts it, and interleaved `J` words from two ports fail the CRC.
 
@@ -799,27 +799,27 @@ Host sequence for a preset with a new FIR:
 
 **One `X` switches FIR, IIR, preamp and latency together.** An IIR-only edit (a slider) is `A` with source = keep: no FIR traffic.
 
-### 8.3 Status format 7
+### 8.3 Status format 8
 
-Format 6, built 2026-12-24, is the base ([uart-link.md](uart-link.md#record-format)): 100 payload bytes with the board sensors in them, one packet type, no `V`, no FIFO (the record is a shift register, so its length costs flip-flops, not buffer space, and every record is one snapshot). The FIR adds its fields; `ST_VERSION` 7, `LEN_STATUS` 129 (packet 136 bytes, 1.36 ms at 1 Mbaud, about 1.6 kB/s at one record per 85 ms). Nothing has to stay compatible with format 6 (user decision, 2026-12-24), so F0 may still rearrange the layout, for example to put these fields before the sensors.
+Format 7, built 2026-12-24, is the base ([uart-link.md](uart-link.md#record-format)): 140 payload bytes with the board sensors in them, one packet type, no `V`, no FIFO (the record is a shift register, so its length costs flip-flops, not buffer space, and every record is one snapshot). The FIR adds its fields; `ST_VERSION` 8, `LEN_STATUS` 169 (packet 176 bytes, 1.76 ms at 1 Mbaud, about 2.1 kB/s at one record per 85 ms). Nothing has to stay compatible with format 7 (user decision, 2026-12-24), so F0 may still rearrange the layout, for example to put these fields before the sensors.
 
 | Bytes | Content |
 |---|---|
-| 0..99 | as format 6, except: byte 0 = 7; byte 3 b2..0 = selected input (1–4); byte 33 b3..0 = waveform; byte 61 b3 = any change (IIR, chain or tap) pending or running |
-| 100 | b0 FIR present; b2..1 tap of the current path; b4..3 FIR source of the current path; b5 FIR upload open; b6 its target bank; b7 late ASRC sample seen (sticky) |
-| 101 | b0 F0 valid, b1 F1 valid; b7..4 segments per channel (8) |
-| 102..103, 104..105 | D_A, D_B of the current path (samples) |
-| 106 | processing latency in output periods (2) |
-| 107..110, 111..114 | CRC-32 of F0, of F1 (0 = invalid) |
-| 115 | FIR seals mod 256 |
-| 116..119 | peaks, 0.5 dB steps: ASRC out L/R, EQ out L/R |
-| 120..121 | output saturation count |
-| 122 | node saturation count (mod 256) |
-| 123 | generator: b0 direct, b4..1 segment index |
-| 124 | sequence count |
-| 125..128 | `out_count` latched at sequence start |
+| 0..139 | as format 7, except: byte 0 = 8; byte 3 b2..0 = selected input (1–4); byte 33 b3..0 = waveform; byte 61 b3 = any change (IIR, chain or tap) pending or running |
+| 140 | b0 FIR present; b2..1 tap of the current path; b4..3 FIR source of the current path; b5 FIR upload open; b6 its target bank; b7 late ASRC sample seen (sticky) |
+| 141 | b0 F0 valid, b1 F1 valid; b7..4 segments per channel (8) |
+| 142..143, 144..145 | D_A, D_B of the current path (samples) |
+| 146 | processing latency in output periods (2) |
+| 147..150, 151..154 | CRC-32 of F0, of F1 (0 = invalid) |
+| 155 | FIR seals mod 256 |
+| 156..159 | peaks, 0.5 dB steps: ASRC out L/R, EQ out L/R |
+| 160..161 | output saturation count |
+| 162 | node saturation count (mod 256) |
+| 163 | generator: b0 direct, b4..1 segment index |
+| 164 | sequence count |
+| 165..168 | `out_count` latched at sequence start |
 
-The layout is frozen in F0 and implemented whole in F2: the FIR bytes read 0 until F9, and byte 100 b0 = 0 means "no FIR".
+The layout is frozen in F0 and implemented whole in F2: the FIR bytes read 0 until F9, and byte 140 b0 = 0 means "no FIR".
 
 Updates come **in F2**: `selftest_proto` (`RECORD`, `Status`), `esp32/components/fpga_proto`, `web.c` and the page, `fpga_mock.c`, `check_api.py`, `selftest.py`, and the command and record tables in [uart-link.md](uart-link.md#commands). The XIAO's new firmware goes on first, then the FPGA build; in between the page says that the two don't match (`wrong_format`). The XIAO's update runs over Wi-Fi and doesn't need the FPGA link.
 
@@ -893,7 +893,7 @@ Updates come **in F2**: `selftest_proto` (`RECORD`, `Status`), `esp32/components
 - **`tb_eq_block`** (`small`, `full`): command sequences against `EqCtl` + `Chain`.
 - **`tb_eq_system`**, a `_fir` configuration: tones through a known FIR × IIR; latency constant at 2 periods + D_c for every tap, source and fade.
 - **`tb_selftest`:**
-  - `fir`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 7, `I 4`.
+  - `fir`: a small-generic UART upload (a full bank would be 0.645 s = 58 M clocks), a chain commit, status format 8, `I 4`.
   - The "must be rejected" list changes to `I` 5 and `W` 8 (or another code that stays invalid).
 - **`tb_testgen`:** W 6, W 7, `O`, `P`, safety.
 - The whole existing suite still passes, including the IIR-only `--eq` paths.
@@ -968,9 +968,9 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 
 | Step | Deliverables | Acceptance | User |
 |---|---|---|---|
-| **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 7 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmoda7-board.md](cmoda7-board.md) §1 (its summary of this plan's FIR budget), [control-design.md](control-design.md) (§3 upload figures; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [uart-link.md](uart-link.md#commands); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
+| **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 8 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmoda7-board.md](cmoda7-board.md) §1 (its summary of this plan's FIR budget), [control-design.md](control-design.md) (§3 upload figures; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [uart-link.md](uart-link.md#commands); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
 | **F1 Bench latency rig and input 2** | J305 wired from the Juli@ coax out; first test of input 2; `juli.py` play-and-record; cross-correlation latency script | input 2 passes the status and audio checks at 48 kHz; latency equal within ±0.1 sample across today's IIR presets, bypass and relocks; absolute total reported | **yes (wiring)** |
-| **F2 Generator measurement features and status 7** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 7 with FIR bytes 0); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`); `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact**; `selftest.py --sensors` and `check_api.py` pass on the board | no |
+| **F2 Generator measurement features and status 8** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 8 with FIR bytes 0); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`); `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact**; `selftest.py --sensors` and `check_api.py` pass on the board | no |
 | **F3 Measurement tool** | `measure.py` (WASAPI exclusive), `model/meas.py`, `fdw.py`; pytest (§9.1); REW IR import | synthetic tests pass; electrical loopback (direct sequence → Juli@ as a "perfect mic") recovers an uploaded IIR's response within 0.01 dB and its group delay within 1 µs; at ±100 ppm resampling, GD error < 10 µs | no |
 | **F4 Living-room installation** | optical board built (or a TOSLINK-to-coax converter into input 2 as a stopgap); input 1 checked on the bench at 32–96 kHz with the VT1708S optical out; box-to-AVR link chosen (coax J304 or optical U202) and the AVR input confirmed; power and enclosure; control link from the seat (long USB cable, or the XIAO once its power question is closed and the wiring is requested) | the box plays TV programme dry for 1 h with no unlock; status shows PCM at 48 kHz from the TV | **yes (hardware, room)** |
 | **F5 Living-room baseline** | TV, AVR, sub and Apple TV settings (§4.4) checked with the F2 meters; 9-position dataset (§6.4) dry, plus the optional speaker data; lip-sync baseline at box latency 0.85 ms, including the C1 Bypass test (§4.3a) | all §6.4 gates pass; dataset archived; (A_tv − V) + R measured with Bypass on and off → **TV setting and latency class chosen** (§4.3, §4.3a) | **yes (room, UMIK, laptop, phone)** |
@@ -979,7 +979,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | **F8 FIR engine RTL** | RAM-inference probe; NVC run-time estimate; `rtl/eq/eq_fir.vhd`; `tb_eq_fir` | bit-exact on NVC; OOC slack ≥ +1 ns at 90.625 MHz; 27 tiles, 32 DSP | no |
 | **F9 Integration** | `eq_iir` (per-bank node 0, sources, delay taps, D registers, node-saturation counter); `eq_ctl` (H/J/Z with unpacking and its own CRC, A, X, Y); `eq_fir` inside `eq_block`; separate component declarations with a `G_FIR` generate in `eq_rx_asrc`; 2-period pipeline; decoder routing of H/J/Z; reset clear; button long-press → dry; `tb_eq_iir`, `tb_eq_block`, `tb_eq_system`, `tb_selftest fir` | full NVC suite passes; board build meets setup and hold; resources and power in README | no |
 | **F10 Host tools and HIL** | `selftest_proto` (frames, packed `fir_upload`), `selftest.py --fir`, upload CLI, `abx.py` | bench §9.4 steps 3–6 pass; 1 h soak bit-exact; §9.5 relative latency acceptance for every tap, source and preset | Juli@ rig as now |
-| **F11 XIAO** | `fpga_proto` C (status 7, packing, CRC, WAV, quantization, preamp check) against the golden vectors on the Linux target; mock; LittleFS calibrations and presets; API (§8.4); page plot; `check_api.py` | golden vectors exact; `check_api` passes against the mock, then the FPGA; frame streaming measured gap-free (or the times corrected); preset apply time = predicted (upload + warm-up + fade) +10 %; plot matches the model within 0.01 dB | flash the XIAO; its wiring per [control-board.md](control-board.md), only on request |
+| **F11 XIAO** | `fpga_proto` C (status 8, packing, CRC, WAV, quantization, preamp check) against the golden vectors on the Linux target; mock; LittleFS calibrations and presets; API (§8.4); page plot; `check_api.py` | golden vectors exact; `check_api` passes against the mock, then the FPGA; frame streaming measured gap-free (or the times corrected); preset apply time = predicted (upload + warm-up + fade) +10 %; plot matches the model within 0.01 dB | flash the XIAO; its wiring per [control-board.md](control-board.md), only on request |
 | **F12 Room end to end** | upload the F6 designs; re-measure (same session as dry); blind A/B of options A, B, magnitude-only and alignment-only; lip-sync check incl. Wireless Audio Sync; AVR delay set if audio is early | measured improvement vs predicted within §7.3; no audible artefact on preset switches; E_el 0 to +30 ms; latency change matches the bench within ±10 ms; **latency class confirmed or lowered** | **yes** |
 | **F13 Refinements (only if F12 asks)** | 10,240 taps; per-segment exponent; multirate LF band; A/V probe (G11); default preset in the Cmod's QSPI flash; 2 Mbaud | each with its own measured benefit | decide |
 
@@ -1082,7 +1082,7 @@ Read on 2026-12-13 by the research tracks and reviews. "Abstract" means only the
   - [rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd) (upload, commit and bypass rules)
   - [rtl/system/eq_rx_asrc.vhd](../rtl/system/eq_rx_asrc.vhd)
   - [rtl/system/eq_board_core.vhd](../rtl/system/eq_board_core.vhd) (`sel` 2 bits, status bytes 3/33, decoder, button)
-  - [rtl/system/selftest_pkg.vhd](../rtl/system/selftest_pkg.vhd) (`LEN_STATUS` 100, `ST_VERSION` 6)
+  - [rtl/system/selftest_pkg.vhd](../rtl/system/selftest_pkg.vhd) (`LEN_STATUS` 140, `ST_VERSION` 7)
   - [rtl/system/selftest_uart.vhd](../rtl/system/selftest_uart.vhd) (32·G_BAUD ≤ G_CLK_HZ)
   - [rtl/asrc/asrc_coef_pkg.vhd](../rtl/asrc/asrc_coef_pkg.vhd) (`ASRC_DELAY` 40)
   - [rtl/testgen/testgen.vhd](../rtl/testgen/testgen.vhd)

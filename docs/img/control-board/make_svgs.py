@@ -11,7 +11,8 @@ drawing and deletes any other .svg in this folder. Edit the script, not the SVG.
 
 The XIAO ESP32C6 (U401) sits on the breadboard with the Cmod A7 since 2026-12-14: its
 UART1 on D10 (RX, from ctl_txd on DIP pin 4 through R402) and D9 (TX, to ctl_rxd on
-DIP pin 5 through R401), its 5V pad on the Cmod's VU (DIP pin 24) with its own USB-C
+DIP pin 5 through R401), the PLL's lock on D8 (from DIP pin 6 through R407; wire not
+fitted yet, 2026-12-24), its 5V pad on the Cmod's VU (DIP pin 24) with its own USB-C
 unplugged, GND on DIP pin 25 (docs/control-board.md, "On the Cmod A7").
 
 Drawings: xiao-top.
@@ -47,7 +48,7 @@ XIAO_RIGHT = [("5V", "VBUS", "← Cmod A7 VU (DIP 24); USB-C unplugged", "pwr"),
               ("3V3", "3V3_OUT", "regulator output: leave unwired", "pwr"),
               ("D10", "GPIO18 (MOSI)", "UART1 RX ← R402 ← DIP 4 ctl_txd", "sig"),
               ("D9", "GPIO20 (MISO)", "UART1 TX → R401 → DIP 5 ctl_rxd", "sig"),
-              ("D8", "GPIO19 (SCK)", "free: W5500 SPI, later", "free"),
+              ("D8", "GPIO19 (SCK)", "PLL lock ← R407 ← DIP 6 pll_lock_o", "sig"),
               ("D7", "GPIO17 (RX)", "UART0 RX: not used", "dnc")]
 
 
@@ -125,7 +126,7 @@ def xiao_top():
                weight="600" if kind == "sig" else "normal")
     y = by(XIAO_L) + 80
     x = 30
-    for kind, t in (("sig", "UART to the FPGA; the rails' dividers"), ("gnd", "GND"),
+    for kind, t in (("sig", "UART and lock from the FPGA; the rails' dividers"), ("gnd", "GND"),
                     ("pwr", "power: 5V from the Cmod's VU, 3V3 unwired"),
                     ("dnc", "UART0: not used"), ("free", "free")):
         pad(s, x + 9, y, kind, False, r=8)
@@ -134,8 +135,9 @@ def xiao_top():
     y = s.para(30, y + 36, [
         "D6 / D7 (Seeed's TX / RX) are the ESP32-C6's UART0, which prints the boot "
         "log after every reset; the firmware routes UART1 to D9 / D10 instead (D4 / D5 "
-        "until 2026-12-14). R401 and R402 (1 kΩ) sit at the XIAO, so the host gets only "
-        "wires: on the Cmod A7, DIP pins 4 (ctl_txd) and 5 (ctl_rxd), with 5V from VU "
+        "until 2026-12-14). R401, R402 and R407 (1 kΩ) sit at the XIAO, so the host gets only "
+        "wires: on the Cmod A7, DIP pins 4 (ctl_txd), 5 (ctl_rxd) and 6 (pll_lock_o, the "
+        "PLL's lock; its wire is not fitted yet, 2026-12-24), with 5V from VU "
         "(pin 24) and GND (pin 25). The XIAO's USB-C stays unplugged while VU feeds it.",
         "Back side (not drawn, nothing used): the battery pads BAT− (towards D8) and "
         "BAT+ (towards D5) at the antenna end, and eight pads near the USB end: "

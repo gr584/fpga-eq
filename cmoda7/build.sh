@@ -6,8 +6,8 @@
 #
 # Prints the user pins as placed, the resource summary, the PLL settings, the clocks
 # and the timing summary. Exits non-zero if the build fails, DRC reports an error,
-# a pin is not where cmoda7.xdc puts it, an output register is not in its IOB, or any
-# setup or hold slack is negative.
+# a pin is not where cmoda7.xdc puts it, cmoda7.xdc names a cell the design does not have,
+# an output register is not in its IOB, or any setup or hold slack is negative.
 # The git commit goes into the bitstream (USR_ACCESS; in every status record, shown on the
 # XIAO's page): "-dirty" if a tracked file differs from it, as in git describe, or if
 # rtl/ or cmoda7/ has an untracked file (build.tcl reads every .vhd there). Commit first
@@ -78,6 +78,9 @@ echo "== Checks =="
 grep -E "^CHECK:" "$log" | sed 's/^CHECK: /  /'
 if grep -E "^CHECK: register" "$log" | grep -vqE "OLOGIC|OSERDES"; then
   echo "  ERROR: an output register is not in its IOB"; bad=1
+fi
+if ! grep -qE "^CHECK: [1-9][0-9]* cell and pin names" "$log" || grep -qE "^CHECK: .* matches nothing" "$log"; then
+  echo "  ERROR: a constraint in cmoda7.xdc names something the design does not have"; bad=1
 fi
 drc_err=$(grep -cE "^\| [A-Z0-9-]+ +\| (Error|Critical Warning) " drc.txt || true)
 [ "$drc_err" = 0 ] || { echo "  ERROR: DRC reports $drc_err errors / critical warnings (cmoda7/build/drc.txt)"; bad=1; }

@@ -4,12 +4,9 @@
 # All banks are 3.3 V (HR).
 
 ## 12 MHz from the FT2232HQ on L17 (MRCC, bank 14). Since clock plan D only counted
-## (cmoda7_sensors): its Gray-coded counter crosses into the core clock through two
-## flip-flops, the crossing's delay bounded so the sampled bits never straddle more than
-## one count.
-set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS33} [get_ports clk12m]
+## (cmoda7_sensors). Pull-down: without the FT2232HQ's clock the pin sits still.
+set_property -dict {PACKAGE_PIN L17 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports clk12m]
 create_clock -name clk12m -period 83.333 [get_ports clk12m]
-set_max_delay -datapath_only -from [get_cells u_sens/gref_reg[*]] -to [get_cells u_sens/g_s1_reg[*]] 10.000
 
 ## USB-UART (names from the FPGA's side; Digilent: uart_txd_in J17, uart_rxd_out J18)
 set_property -dict {PACKAGE_PIN J17 IOSTANDARD LVCMOS33} [get_ports uart_rxd]
@@ -19,6 +16,10 @@ set_property -dict {PACKAGE_PIN J18 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_
 ## pio26/pio27, R3/T3, before). No series resistors on the board; R401/R402 at the XIAO.
 set_property -dict {PACKAGE_PIN K3 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_ports ctl_txd]
 set_property -dict {PACKAGE_PIN C15 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports ctl_rxd]
+
+## The PLL's LOCKED to the XIAO's D8 (GPIO19) on DIP pin 6 (pio6, H1), through R407 1 kohm
+## (2026-12-24). LVCMOS33 as the bank; no register: it has to work without a clock.
+set_property -dict {PACKAGE_PIN H1 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_ports pll_lock_o]
 
 ## S/PDIF ports. Inputs pulled up (a missing board idles high); outputs slow-slew as
 ## the starting point for the crosstalk check (docs/cmoda7-wiring.md, section 5).
@@ -47,14 +48,34 @@ set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports led_b]
 set_property -dict {PACKAGE_PIN N3 IOSTANDARD LVCMOS33 PULLDOWN TRUE} [get_ports clk50m]
 create_clock -name clk50m -period 20.000 [get_ports clk50m]
 
-## CFGMCLK (STARTUPE2, 65 MHz nominal, +/-50 %): the PLL watchdog in cmoda7_clock,
-## constrained at its fastest. Its only crossings: the PLL's LOCKED in (two flip-flops)
-## and the watchdog's Gray-coded count out, which changes at most every 10 ms.
+## CFGMCLK (STARTUPE2, 65 MHz nominal, +/-50 %): the lock monitor and watchdog
+## (cmoda7_clock, lock_monitor), constrained at its fastest.
 create_clock -name cfgmclk -period 10.000 [get_pins u_clk/u_startup/CFGMCLK]
-set_max_delay -datapath_only -from [get_cells u_clk/wd_gray_reg[*]] -to [get_cells u_clk/wd_s1_reg[*]] 10.000
-## The PLL's LOCKED is asynchronous to every clock: the first flip-flop of each of its
-## three synchronisers (core reset, watchdog, board sensors).
-set_false_path -to [get_cells {u_clk/lock_sync_reg[0] u_clk/wl_s_reg[0] u_sens/lk_s_reg[0]}]
+
+## Counters that cross clocks Gray coded (gray_cross): the delays bounded below the fastest
+## source clock's period, so the sampled bits never straddle more than one count.
+set_max_delay -datapath_only -from [get_cells {u_sens/u_xref/gray_reg[*]}] -to [get_cells {u_sens/u_xref/s1_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells {u_sens/u_xmon/gray_reg[*]}] -to [get_cells {u_sens/u_xmon/s1_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/u_loss/gray_reg[*]}] -to [get_cells {u_clk/u_mon/u_loss/s1_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/u_wd/gray_reg[*]}] -to [get_cells {u_clk/u_mon/u_wd/s1_reg[*]}] 10.000
+## Values that hold still while the other clock takes them (lock_monitor): the outage times,
+## and the lock test's length, whose request (req) passes two more flip-flops after it.
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/last_m_reg[*] u_clk/u_mon/max_m_reg[*]}] -to [get_cells {u_clk/u_mon/last_c_reg[*] u_clk/u_mon/max_c_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/req_len_reg[*]}] -to [get_cells {u_clk/u_mon/hold_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells u_clk/u_mon/req_reg] -to [get_cells {u_clk/u_mon/req_s_reg[0]}] 10.000
+
+## The PLL's LOCKED is asynchronous to every clock: it only clears the first flip-flops of
+## its two synchronisers (lock_sync: the core's reset, the lock monitor).
+set_false_path -to [get_pins {u_clk/u_lk/held_reg[*]/CLR u_clk/u_mon/u_lk/held_reg[*]/CLR}]
+
+## The synchronisers' flip-flops: kept together and left alone by the tools. The portable RTL
+## carries no vendor attributes, so they are marked here. build.tcl checks that every name in this file exists.
+set_property ASYNC_REG TRUE [get_cells {u_clk/u_lk/held_reg[*] u_clk/u_lk/sy_reg[*] u_clk/u_mon/u_lk/held_reg[*] u_clk/u_mon/u_lk/sy_reg[*]}]
+set_property ASYNC_REG TRUE [get_cells {u_clk/u_mon/req_s_reg[0] u_clk/u_mon/req_s_reg[1]}]
+set_property ASYNC_REG TRUE [get_cells {u_sens/u_xref/s1_reg[*] u_sens/u_xref/s2_reg[*] u_sens/u_xmon/s1_reg[*] u_sens/u_xmon/s2_reg[*]}]
+set_property ASYNC_REG TRUE [get_cells {u_clk/u_mon/u_loss/s1_reg[*] u_clk/u_mon/u_loss/s2_reg[*] u_clk/u_mon/u_wd/s1_reg[*] u_clk/u_mon/u_wd/s2_reg[*]}]
+set_property ASYNC_REG TRUE [get_cells {u_core/in1_sy_reg[*] u_core/in2_sy_reg[*] u_core/btn_sy_reg[*]}]
+set_property ASYNC_REG TRUE [get_cells {u_core/u_p1/sy_reg[0] u_core/u_p1/sy_reg[1] u_core/u_p2/sy_reg[0] u_core/u_p2/sy_reg[1]}]
 
 ## XADC auxiliary inputs on DIP pins 15 (VAUX4) and 16 (VAUX12), through the board's
 ## 2.32 kohm / 1 kohm dividers (Digilent's xa_p / xa_n). Pin 15 carries the 3.3 V rail
@@ -65,9 +86,10 @@ set_property -dict {PACKAGE_PIN H2 IOSTANDARD LVCMOS33} [get_ports vauxp12]
 set_property -dict {PACKAGE_PIN J2 IOSTANDARD LVCMOS33} [get_ports vauxn12]
 
 ## Asynchronous I/O: inputs are synchronised in the core, outputs come from registers
-## (S/PDIF: the OSERDESE2; UART: in the IOB) or are LEDs (LD2: the PLL's LOCKED).
+## (S/PDIF: the OSERDESE2; UART: in the IOB), are LEDs, or are the PLL's LOCKED (LD2,
+## DIP pin 6).
 set_false_path -from [get_ports {uart_rxd ctl_rxd btn spdif_in1 spdif_in2}]
-set_false_path -to [get_ports {uart_txd ctl_txd spdif_out1 spdif_out2 led1 led2 led_r led_g led_b}]
+set_false_path -to [get_ports {uart_txd ctl_txd pll_lock_o spdif_out1 spdif_out2 led1 led2 led_r led_g led_b}]
 
 ## Configuration (not in Digilent's master XDC): CFGBVS is pulled to 3.3 V on the
 ## board; Quad-SPI flash, x4, within the board's 50 MHz limit.

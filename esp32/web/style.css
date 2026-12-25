@@ -109,9 +109,15 @@ dl {
   gap: 0.25rem 0.9rem;
   margin: 0;
 }
-dt { color: var(--muted); }
+dl + dl { margin-top: 0.25rem; }
+dt { color: var(--muted); max-width: 11rem; }
 dd { margin: 0; font-variant-numeric: tabular-nums; }
 
 .ok { color: var(--ok); }
 .warn { color: var(--warn); }
 .bad { color: var(--bad); }
+/* values of an old record: no colour says "fine" or "wrong" */
+.stale dd { color: var(--muted); font-style: italic; }
+
+#events { margin: 0; padding-left: 1.1rem; }
+#events li { margin-bottom: 0.35rem; }

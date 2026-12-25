@@ -3,7 +3,9 @@
  * an OTA update carries both. mDNS announces <hostname>.local.
  *
  *   GET  /api/status           firmware, the XIAO's uptime, temperature and rails, Wi-Fi, link,
- *                              the FPGA's latest record (every 85 ms) with its sensors
+ *                              whether the FPGA runs and what happened to it (monitor.h), its
+ *                              latest record (every 85 ms) with its sensors. link.stale: the
+ *                              record is old, `fpga` and `fpga_sensors` are the last known
  *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
  *   PUT  /api/bypass           {"bypass": true|false}
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
@@ -35,6 +37,7 @@
 #include "board.h"
 #include "fpga_link.h"
 #include "mdns.h"
+#include "monitor.h"
 #include "ota.h"
 #include "sdkconfig.h"
 #include "wifi.h"
@@ -61,7 +64,7 @@ static const char *TAG = "web";
 
 static esp_err_t send_json(httpd_req_t *req, const char *status, cJSON *json)
 {
-    char *text = cJSON_PrintUnformatted(json);
+    char *text = json ? cJSON_PrintUnformatted(json) : NULL;
     cJSON_Delete(json);
     if (!text) {
         return httpd_resp_send_500(req);
@@ -184,15 +187,27 @@ static void add_number_or_null(cJSON *o, const char *name, bool valid, double v)
     }
 }
 
-/* A record's board sensors in units; null if the board has none. */
-static cJSON *sensors_json(const fpga_status_t *st)
+/* A rail over a window: {"min", "avg", "max"} in volts; null if there is none. */
+static void add_window(cJSON *o, const char *name, bool valid, double lo, double avg, double hi)
+{
+    if (!valid) {
+        cJSON_AddNullToObject(o, name);
+        return;
+    }
+    cJSON *w = cJSON_AddObjectToObject(o, name);
+    cJSON_AddNumberToObject(w, "min", lo);
+    cJSON_AddNumberToObject(w, "avg", avg);
+    cJSON_AddNumberToObject(w, "max", hi);
+}
+
+/* A record's board sensors in units, the rails over window w; null if the board has none. */
+static cJSON *sensors_json(const fpga_status_t *st, const fpga_window_t *w)
 {
     const fpga_sensors_t *s = &st->sensors;
     if (!s->present) {
         return cJSON_CreateNull();
     }
     cJSON *o = cJSON_CreateObject();
-    const bool x = s->xadc_ok;
     char build[FPGA_BUILD_NAME_MAX];
     if (fpga_build_name(build, s->build_id)) {
         cJSON_AddStringToObject(o, "build", build);
@@ -201,25 +216,77 @@ static cJSON *sensors_json(const fpga_status_t *st)
     }
     cJSON_AddNumberToObject(o, "uptime_s", s->uptime_s);
     cJSON_AddNumberToObject(o, "since_reset_s", s->since_reset_s);
-    cJSON_AddBoolToObject(o, "xadc_valid", x);
-    add_number_or_null(o, "temperature_c", x, fpga_sens_temp_c(s));
-    add_number_or_null(o, "vccint_v", x, fpga_sens_supply_v(s, FPGA_SENS_VCCINT));
-    add_number_or_null(o, "vccaux_v", x, fpga_sens_supply_v(s, FPGA_SENS_VCCAUX));
-    add_number_or_null(o, "vccbram_v", x, fpga_sens_supply_v(s, FPGA_SENS_VCCBRAM));
-    add_number_or_null(o, "dip15_v", x, fpga_sens_dip_v(s, 15));
-    cJSON_AddBoolToObject(o, "dip15_full_scale", x && fpga_sens_full_scale(s, 15));
-    add_number_or_null(o, "dip16_v", x, fpga_sens_dip_v(s, 16));
-    cJSON_AddBoolToObject(o, "dip16_full_scale", x && fpga_sens_full_scale(s, 16));
+    add_number_or_null(o, "temperature_c", s->xadc_ok, fpga_sens_temp_c(s));
+    add_number_or_null(o, "dip16_v", s->xadc_ok, fpga_sens_dip16_v(s));
 
-    const double osc = s->count_ok ? fpga_sens_osc_hz(s, st->clk_hz) : 0;
-    const double ref = s->count_ok ? fpga_sens_ref_hz(s, st->clk_hz) : 0;
-    cJSON_AddBoolToObject(o, "count_valid", s->count_ok);
-    add_number_or_null(o, "oscillator_hz", osc > 0, osc);
-    add_number_or_null(o, "oscillator_ppm", osc > 0, (osc / FPGA_OSC_NOMINAL_HZ - 1) * 1e6);
-    add_number_or_null(o, "ref_12mhz_hz", ref > 0, ref);
-    cJSON_AddBoolToObject(o, "pll_locked", s->pll_locked);
+    static const char *const RAIL[FPGA_RAILS] = {
+        [FPGA_RAIL_DIP15] = "dip15_v", [FPGA_RAIL_VCCINT] = "vccint_v",
+        [FPGA_RAIL_VCCAUX] = "vccaux_v", [FPGA_RAIL_VCCBRAM] = "vccbram_v"};
+    fpga_reading_t r;
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        const bool ok = fpga_window_rail(w, i, &r);
+        add_window(o, RAIL[i], ok, r.lo, r.avg, r.hi);
+    }
+    fpga_window_rail(w, FPGA_RAIL_DIP15, &r);
+    cJSON_AddBoolToObject(o, "dip15_full_scale", r.full_scale);
+
+    /* X501 clocks the FPGA and is the reference; 0 Hz: that clock does not run */
+    const double ref = fpga_sens_ref_hz(s, st->clk_hz);
+    add_number_or_null(o, "ref_12mhz_hz", s->count_ok, ref);
+    add_number_or_null(o, "ref_12mhz_ppm", ref > 0, (ref / FPGA_REF_NOMINAL_HZ - 1) * 1e6);
+    add_number_or_null(o, "watchdog_clock_hz", s->count_ok, fpga_sens_mon_hz(s, st->clk_hz));
     cJSON_AddNumberToObject(o, "pll_lock_losses", s->pll_losses);
     cJSON_AddNumberToObject(o, "watchdog_resets", s->wd_resets);
+    cJSON_AddNumberToObject(o, "lock_tests", s->lock_tests);
+    cJSON_AddNumberToObject(o, "last_outage_cycles", s->last_out);
+    cJSON_AddNumberToObject(o, "longest_outage_cycles", s->max_out);
+    return o;
+}
+
+/* Whether the FPGA runs, its lock wire, and what happened to it, the newest event first. */
+static cJSON *monitor_json(const monitor_t *m)
+{
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "state", fpga_state_name(m->state));
+    cJSON_AddBoolToObject(o, "uart_output_on", m->tx_on);
+    cJSON *w = cJSON_AddObjectToObject(o, "lock_wire");
+    cJSON_AddBoolToObject(w, "high", m->wire.high);
+    cJSON_AddBoolToObject(w, "driven", m->wire.driven);
+    cJSON_AddNumberToObject(w, "dips", m->wire.dips);
+    add_number_or_null(w, "last_us", m->wire.dips > 0, m->wire.last_us);
+    add_number_or_null(w, "longest_us", m->wire.dips > 0, m->wire.longest_us);
+    cJSON_AddNumberToObject(w, "cut_offs", m->wire.cut_offs);
+    add_number_or_null(o, "last_outage_us", m->last_out_us > 0, m->last_out_us);
+    add_number_or_null(o, "longest_outage_us", m->max_out_us > 0, m->max_out_us);
+
+    static const char *const KIND[] = {
+        [EV_LOCK_LOST] = "lock_lost", [EV_CONFIGURED] = "configured",
+        [EV_SILENT] = "records_stopped", [EV_BACK] = "records_back"};
+    const int64_t now = esp_timer_get_time();
+    cJSON_AddNumberToObject(o, "events_total", m->events_total);
+    cJSON *list = cJSON_AddArrayToObject(o, "events");
+    for (int i = 0; i < m->n_events; i++) {
+        const event_t *e = &m->events[i];
+        cJSON *j = cJSON_CreateObject();
+        cJSON_AddItemToArray(list, j);
+        cJSON_AddStringToObject(j, "kind", KIND[e->kind]);
+        cJSON_AddNumberToObject(j, "ago_s", (double)((now - e->at_us) / 1000000));
+        if (e->kind == EV_SILENT) {
+            cJSON_AddStringToObject(j, "state", fpga_state_name(e->state));
+        } else {
+            cJSON_AddNumberToObject(j, "gap_ms", e->gap_ms);
+        }
+        if (e->kind == EV_LOCK_LOST) {
+            cJSON_AddNumberToObject(j, "losses", e->losses);
+            cJSON_AddNumberToObject(j, "watchdog_resets", e->wd);
+            cJSON_AddNumberToObject(j, "lock_tests", e->tests);
+            add_number_or_null(j, "outage_us", e->out_us > 0, e->out_us);
+        }
+        add_number_or_null(j, "wire_us", e->wire_us > 0, e->wire_us);
+        add_number_or_null(j, "rail_5v_min_v", e->vu_min > 0, e->vu_min);
+        add_number_or_null(j, "rail_3v3_min_v", e->v33_min > 0, e->v33_min);
+        add_number_or_null(j, "dip15_min_v", e->dip15_min > 0, e->dip15_min);
+    }
     return o;
 }
 
@@ -244,16 +311,23 @@ static cJSON *status_json(void)
     cJSON_AddBoolToObject(a, "on_trial", ota_on_trial());
     cJSON_AddItemToObject(o, "app", a);
 
-    float temp = 0, v5 = 0, v3 = 0;
+    float temp = 0;
     cJSON *x = cJSON_AddObjectToObject(o, "xiao");
     cJSON_AddNumberToObject(x, "uptime_s", (double)(esp_timer_get_time() / 1000000));
     /* read first: C does not order the evaluation of a call's arguments */
     const bool temp_ok = board_temperature(&temp);
-    const bool v5_ok = board_rail(BOARD_RAIL_5V, &v5);
-    const bool v3_ok = board_rail(BOARD_RAIL_3V3, &v3);
     add_number_or_null(x, "temperature_c", temp_ok, temp);
-    add_number_or_null(x, "rail_5v_v", v5_ok, v5);
-    add_number_or_null(x, "rail_3v3_v", v3_ok, v3);
+    cJSON_AddStringToObject(x, "last_reset", board_reset_reason());
+    cJSON_AddNumberToObject(x, "adc_restarts", board_adc_restarts());
+    static const struct { board_rail_t rail; const char *name, *lowest; } RAIL[] = {
+        {BOARD_RAIL_5V, "rail_5v_v", "rail_5v_lowest_v"},
+        {BOARD_RAIL_3V3, "rail_3v3_v", "rail_3v3_lowest_v"}};
+    for (int i = 0; i < 2; i++) {
+        board_rail_values_t v;
+        const bool ok = board_rail(RAIL[i].rail, &v);
+        add_window(x, RAIL[i].name, ok, v.min, v.avg, v.max);
+        add_number_or_null(x, RAIL[i].lowest, ok, v.lowest);
+    }
 
     char ip[16];
     int rssi;
@@ -261,6 +335,14 @@ static cJSON *status_json(void)
     cJSON_AddBoolToObject(w, "connected", wifi_info(ip, sizeof ip, &rssi));
     cJSON_AddStringToObject(w, "ip", ip);
     cJSON_AddNumberToObject(w, "rssi_dbm", rssi);
+
+    monitor_t *m = malloc(sizeof *m);    /* too big for this task's stack */
+    if (!m) {
+        cJSON_Delete(o);
+        return NULL;
+    }
+    monitor_get(m);
+    cJSON_AddItemToObject(o, "monitor", monitor_json(m));
 
     fpga_link_stats_t ls;
     fpga_link_stats(&ls);
@@ -273,15 +355,18 @@ static cJSON *status_json(void)
     cJSON_AddNumberToObject(l, "crc_errors", ls.crc_errors);
     cJSON_AddNumberToObject(l, "bytes_skipped", ls.skipped);
     cJSON_AddNumberToObject(l, "wrong_format", ls.wrong_format);
+    cJSON_AddNumberToObject(l, "records_lost", m->lost);
+    cJSON_AddBoolToObject(l, "stale", !have || age_ms > MONITOR_STALE_MS);
     if (have) {
         cJSON_AddNumberToObject(l, "age_ms", age_ms);
         cJSON_AddItemToObject(o, "fpga", fpga_json(&st));
-        cJSON_AddItemToObject(o, "fpga_sensors", sensors_json(&st));
+        cJSON_AddItemToObject(o, "fpga_sensors", sensors_json(&st, &m->window));
     } else {
         cJSON_AddNullToObject(l, "age_ms");
         cJSON_AddNullToObject(o, "fpga");
         cJSON_AddNullToObject(o, "fpga_sensors");
     }
+    free(m);
     return o;
 }
 
@@ -370,7 +455,10 @@ static esp_err_t get_debug_record(httpd_req_t *req)
         hex(text, pkt, sizeof pkt);
         cJSON_AddStringToObject(o, "packet", text);
         cJSON_AddItemToObject(o, "decoded", fpga_json(&st));
-        cJSON_AddItemToObject(o, "sensors", sensors_json(&st));
+        fpga_window_t w;
+        fpga_window_clear(&w);
+        fpga_window_add(&w, &st.sensors);
+        cJSON_AddItemToObject(o, "sensors", sensors_json(&st, &w));
     } else {
         cJSON_AddNullToObject(o, "packet");
         cJSON_AddNullToObject(o, "decoded");

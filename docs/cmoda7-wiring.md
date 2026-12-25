@@ -71,6 +71,9 @@ contact strip of its own. "Row 43" below means DIP pin 43's strip.
 - **Pins 4 and 5:** the XIAO's UART since 2026-12-14, `ctl_txd` on pin 4 (`pio4`, K3)
   and `ctl_rxd` on pin 5 (`pio5`, C15), wired to the XIAO's D10 and D9 through
   R402/R401 (1 kΩ); the link works.
+- **Pin 6:** the PLL's lock, `pll_lock_o` (`pio6`, H1), high = locked, to the XIAO's D8
+  through R407 (1 kΩ). In the design since 2026-12-24; the wire is not fitted yet
+  ([control-board.md](control-board.md#the-lock-wire)).
 - **Pin 43:** the coax output, `spdif_out2` (`pio43`, W6, bank 34), since 2026-12-23: the
   sixth pin from the top on the right, across from pin 6. Its neighbours, pins 42 and 44,
   are unused ([4](#4-the-coax-circuit-on-the-breadboard)).
@@ -119,9 +122,8 @@ from above with JA up, as in the DIP drawing, the opening faces away from you:
 **Wired 2026-12-11, runs at 50.000128 MHz; the design's clock since 2026-12-12.**
 Clock plan D: a PLL makes 362.5 MHz and 90.625 MHz from it
 ([cmoda7-board.md](cmoda7-board.md#clock)). Without X501 nothing in the
-design runs, and LD2 (the PLL's lock) stays dark. The board sensors report X501's
-frequency (from a count of the board's 12 MHz against the X501-derived clock) and the
-PLL's lock losses ([Checking it](#checking-it-the-board-sensors)).
+design runs, and LD2 (the PLL's lock) stays dark. The board sensors report the
+USB chip's 12 MHz measured against X501, and the PLL's lock losses with their length ([Checking it](#checking-it-the-board-sensors)).
 
 ### Which pin
 
@@ -227,10 +229,13 @@ Every status record carries the board's sensors (format in
     uv run python host/selftest.py --sensors
 
 prints and checks them. `cmoda7/rtl/cmoda7_sensors.vhd` reads the FPGA's XADC (die
-temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16), counts the board's 12 MHz
+temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; the supplies as minimum,
+average and maximum), counts the board's 12 MHz
 over 2^26 cycles of the X501-derived system clock (0.74 s; since clock
-plan D on 2026-12-12), from which the host works out X501's frequency, and reports the
-PLL's lock, its lock losses and the watchdog's resets. The first run below, 2026-12-11,
+plan D on 2026-12-12), and reports the
+PLL's lock losses with their length and the watchdog's resets. X501 is the reference of that
+count: what is measured is the 12 MHz of the USB chip. (Results up to 2026-12-24 state the
+same number the other way round, as X501's deviation with the 12 MHz as the reference.) The first run below, 2026-12-11,
 was on the earlier bring-up build, which ran on the 12 MHz and counted
 X501's cycles instead; the PLL on X501 was first tried there on 2026-12-12, as a trial
 with plan D's settings (×29, VCO 1450 MHz):
@@ -249,8 +254,8 @@ Vivado's hardware manager read the same XADC over JTAG a minute later (temperatu
 the conversions. The oscillator's +2.6 ppm is measured against the system clock, which
 comes from the board's 12 MHz (the FTDI chip's crystal), so it is the sum of both
 crystals' errors. The 3.3 V reading has the divider's tolerance (1 % resistors: about
-±0.05 V) and reads full scale from 3.32 V up, so a rail above 3.32 V shows only as "at
-least 3.32 V".
+±0.05 V) and reads full scale from 3.32 V up, so a rail above 3.32 V shows only as
+3.32 V "at the end of the range".
 
 ## 4. The coax circuit on the breadboard
 

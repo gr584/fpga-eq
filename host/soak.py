@@ -4,6 +4,7 @@ and the PLL's lock.
 
     uv run python host/soak.py                  # 2 h: half steady, half under load
     uv run python host/soak.py --hours 0.1      # a short trial
+    uv run python host/soak.py --xiao-only      # over Wi-Fi alone: the board on another supply
 
 Needs the board on USB, the XIAO on Wi-Fi and the coax output on the test bed's Juli@
 (docs/test-rig.md). It selects the generator (input 3) and uploads an EQ; a PLL lock loss
@@ -25,6 +26,9 @@ Second half ("load"), on top of it: two threads fetch the web page without pause
 bursts, which pull current from VU), and every UPLOAD_S seconds the same EQ is uploaded
 again and crossfaded in, in turn over USB and through the XIAO. The filters are
 identical, so the audio must not show it.
+
+--xiao-only: nothing is connected to the board but its supply; only the XIAO's status is
+watched (the FPGA's state and events, the rails, the 12 MHz) and nothing is changed.
 
 Every problem is printed when it happens, with the rails around it, and a progress line
 every REPORT_S seconds. Exit status 0 only if there was none.
@@ -67,9 +71,11 @@ MAX_RMS_DB = -108.0         # residual RMS re full scale
 MAX_LEVEL_DB = 0.02         # level against the EQ's computed response
 MAX_SHIFT = 0.01            # phase against the first block, in samples
 MAX_ZEROS = 2               # run of A = B = 0
-# Limits of the slow readings: outside is a problem (reported on entering)
-LIMITS = {"dip15": (3.20, 3.315), "vu": (4.50, 5.25), "v33": (3.20, 3.40), "osc": (-50, 50),
+# Limits of the slow readings: outside is a problem (reported on entering). The rails by
+# their lowest and highest reading; ref: the USB chip's 12 MHz against X501, ppm
+LIMITS = {"dip15": (3.20, 3.315), "vu": (4.50, 5.25), "v33": (3.20, 3.40), "ref": (-50, 50),
           "temp": (5, 80)}
+RESET_S = 2.0               # what else a reset disturbs (cut-off records) is seen within this
 MAX_AGE_MS = 1000           # the XIAO's newest record from the FPGA (one comes per 85 ms)
 NET_ERRORS = (OSError, http.client.HTTPException)
 
@@ -174,7 +180,8 @@ class Xiao(threading.Thread):
             try:
                 item = json.loads(self.get("/api/status"))
                 x = item["xiao"]
-                self.recent.append((t, x["rail_5v_v"], x["rail_3v3_v"]))
+                self.recent.append((t, *((x[k] or {}).get("min")
+                                         for k in ("rail_5v_v", "rail_3v3_v"))))
             except Exception as e:  # noqa: BLE001  (reported as a problem by on_api)
                 item = e
             with self.lock:
@@ -208,7 +215,8 @@ class Load:
 class Soak:
     def __init__(self, args):
         self.args, self.log = args, Log()
-        self.link = stt.Link(args.port or stt.find_port(), pr.BAUD, False)
+        self.link = None if args.xiao_only else stt.Link(args.port or stt.find_port(), pr.BAUD,
+                                                         False)
         self.xiao = Xiao(args.host)
         self.rec: juli.JuliRec | None = None
         self.last: pr.Status | None = None
@@ -216,20 +224,25 @@ class Soak:
         self.crc = self.garbage = 0
         self.expect_ok = False              # records must show lock and no mute
         self.reset_seen = False
+        self.reset_t = float("-inf")        # when a reset was last reported
         self.n_rec = 0
         self.rails: collections.deque = collections.deque(maxlen=36)    # DIP 15, 3 s
         self.api_last: dict | None = None
         self.api_t = time.monotonic()
         self.outside: set = set()
+        self.ref_runs: bool | None = None
         self.n_api = self.n_blocks = self.n_uploads = 0
-        self.r = {k: Range() for k in ("dip15", "osc", "temp", "vu", "v33", "rssi",
+        self.r = {k: Range() for k in ("dip15", "ref", "temp", "vu", "v33", "rssi",
                                        "err", "rms", "level", "shift")}
 
     def value(self, name: str, v) -> None:
-        """A slow reading: into its range, and a problem when it leaves its limits."""
-        self.r[name].add(v)
+        """A slow reading (or its lowest and highest): into its range, and a problem when it
+        leaves its limits."""
+        vs = v if isinstance(v, tuple) else (v,)
+        for x in vs:
+            self.r[name].add(x)
         lo, hi = LIMITS[name]
-        if v is not None and lo <= v <= hi:
+        if all(x is not None and lo <= x <= hi for x in vs):
             self.outside.discard(name)
         elif name not in self.outside:
             self.outside.add(name)
@@ -243,12 +256,11 @@ class Soak:
         if n is None:
             self.log.problem("sensors", "a record without board sensors")
             return
-        dip = n.dip_v(15) if n.xadc_ok else None
-        self.value("dip15", dip)
+        dip = n.rail("dip15")
+        self.value("dip15", (dip.lo, dip.hi) if dip else None)
         self.value("temp", n.temp_c if n.xadc_ok else None)
-        if n.since_reset_s >= 3:            # the count needs two gates (1.5 s) after a reset
-            self.value("osc", (n.osc_hz(s.clk_hz) / 50e6 - 1) * 1e6
-                       if n.osc_ok and n.osc_count else None)
+        if n.since_reset_s >= 3:            # the count needs one gate (0.74 s) after a reset
+            self.value("ref", n.ref_ppm(s.clk_hz))
         rails = list(self.rails)
         self.rails.append(dip)
         if p is None or p.sensors is None:
@@ -257,15 +269,21 @@ class Soak:
         if n.uptime_s < q.uptime_s or n.pll_losses != q.pll_losses or n.wd_resets != q.wd_resets \
                 or n.since_reset_s < q.since_reset_s:
             self.reset_seen, self.expect_ok = True, False
+            self.reset_t = now
+            f = q.mon_hz(p.clk_hz) or n.mon_hz(s.clk_hz)
+            out = f"{n.last_out / f * 1e3:.4g} ms" if f else f"{n.last_out} clock cycles"
             what = "FPGA configured again" if n.uptime_s < q.uptime_s else "PLL lock lost"
             v = [x for x in rails if x is not None]
             api = ", ".join(f"-{now - t:.1f} s: {vu or 0:.3f}/{v3 or 0:.3f}"
                             for t, vu, v3 in list(self.xiao.recent)[-5:])
             self.log.problem("fpga reset", f"{what}: lock losses {q.pll_losses} -> {n.pll_losses}, "
-                             f"watchdog {q.wd_resets} -> {n.wd_resets}, uptime {n.uptime_s} s, "
+                             f"watchdog {q.wd_resets} -> {n.wd_resets}, lock tests "
+                             f"{q.lock_tests} -> {n.lock_tests}, unlocked for {out}, uptime "
+                             f"{n.uptime_s} s, "
                              f"{q.since_reset_s} s after the reset before; {now - t_prev:.2f} s between "
                              f"records; DIP 15 in the 3 s before "
-                             + (f"{min(v):.4f}..{max(v):.4f} V" if v else "unknown")
+                             + (f"{min(x.lo for x in v):.4f}..{max(x.hi for x in v):.4f} V, around "
+                                f"the reset {dip.lo:.4f}..{dip.hi:.4f} V" if v and dip else "unknown")
                              + f"; XIAO VU/3.3 V: {api}")
             return
         lost = (s.seq - p.seq - 1) % 256
@@ -283,7 +301,11 @@ class Soak:
         self.link.pump(seconds)
         ps = self.link.parser
         if ps.crc_errors != self.crc:
-            self.log.problem("usb crc errors", f"{self.crc} -> {ps.crc_errors}")
+            text = f"{self.crc} -> {ps.crc_errors}"
+            if time.monotonic() - self.reset_t < RESET_S:
+                self.log.line(f"  usb crc errors {text}: the record the reset cut off")
+            else:
+                self.log.problem("usb crc errors", text)
             self.crc = ps.crc_errors
         if time.monotonic() - self.last_t > 1.0:
             self.log.problem("usb silent", "no status record for 1 s")
@@ -301,24 +323,53 @@ class Soak:
         if isinstance(a, Exception):
             self.log.problem("xiao no answer", f"{type(a).__name__}: {a}")
             return
-        x, k, p = a["xiao"], a["link"], self.api_last
+        x, k, p, m = a["xiao"], a["link"], self.api_last, a["monitor"]
         self.api_last = a
-        self.value("vu", x["rail_5v_v"])
-        self.value("v33", x["rail_3v3_v"])
+        for name, key in (("vu", "rail_5v_v"), ("v33", "rail_3v3_v")):
+            self.value(name, (x[key]["min"], x[key]["max"]) if x[key] else None)
         if k["age_ms"] is not None and k["age_ms"] <= MAX_AGE_MS:
             self.outside.discard("age")
         elif "age" not in self.outside:
             self.outside.add("age")
-            self.log.problem("xiao uart", f"its newest FPGA record is {k['age_ms']} ms old")
+            self.log.problem("xiao uart", f"its newest FPGA record is {k['age_ms']} ms old "
+                             f"({m['state']})")
         self.r["rssi"].add(a["wifi"]["rssi_dbm"])
+        if self.link is None and a["fpga_sensors"] and not k["stale"]:
+            self.on_api_sensors(a["fpga_sensors"])
         if p is None:
             return
         if x["uptime_s"] < p["xiao"]["uptime_s"]:
-            self.log.problem("xiao restarted", f"uptime {p['xiao']['uptime_s']} -> {x['uptime_s']} s")
+            self.log.problem("xiao restarted", f"uptime {p['xiao']['uptime_s']} -> "
+                             f"{x['uptime_s']} s, reason: {x['last_reset']}")
             return
-        for f in ("crc_errors", "bytes_skipped", "wrong_format"):
+        new = m["events_total"] - p["monitor"]["events_total"]
+        for e in reversed(m["events"][:new]):
+            text = ", ".join(f"{a_} {b_}" for a_, b_ in e.items() if b_ is not None)
+            if e["kind"] in ("lock_lost", "configured"):
+                self.reset_t = time.monotonic()
+                if self.link is not None:   # reported from the USB records
+                    self.log.line(f"  the XIAO's view: {text}")
+                    continue
+                self.reset_seen = True
+            self.log.problem("fpga event", text)
+        for f in ("crc_errors", "bytes_skipped", "wrong_format", "records_lost"):
             if k[f] != p["link"][f]:
-                self.log.problem("xiao uart", f"{f} {p['link'][f]} -> {k[f]}")
+                text = f"{f} {p['link'][f]} -> {k[f]}"
+                if time.monotonic() - self.reset_t < RESET_S:
+                    self.log.line(f"  xiao uart: {text}: the record the reset cut off")
+                else:
+                    self.log.problem("xiao uart", text)
+
+    def on_api_sensors(self, n: dict) -> None:
+        """--xiao-only: the FPGA's sensors as the XIAO gives them."""
+        d = n["dip15_v"]
+        self.value("dip15", (d["min"], d["max"]) if d else None)
+        self.value("temp", n["temperature_c"])
+        self.r["ref"].add(n["ref_12mhz_ppm"])
+        runs = None if n["ref_12mhz_hz"] is None else n["ref_12mhz_ppm"] is not None
+        if runs is not None and runs != self.ref_runs:
+            self.log.line(f"the USB chip's 12 MHz {'runs' if runs else 'does NOT run'}")
+            self.ref_runs = runs
 
     # --- set-up --------------------------------------------------------------------------
     def configure(self) -> bool:
@@ -442,19 +493,59 @@ class Soak:
 
     # --- the run -------------------------------------------------------------------------
     def report(self, phase: str) -> None:
-        r, s = self.r, self.last.sensors or self.first.sensors
+        r = self.r
+        if self.link is None:
+            n = (self.api_last or {}).get("fpga_sensors") or {}
+            self.log.line(f"{phase}: {self.n_api} polls; losses {n.get('pll_lock_losses')}, FPGA up "
+                          f"{n.get('uptime_s')} s; problems {dict(self.log.problems) or 'none'}")
+            self.log.line(
+                f"  VU {r['vu'].text('.3f')} V, 3.3 V rail XIAO {r['v33'].text('.3f')} / DIP 15 "
+                f"{r['dip15'].text('.4f')} V, 12 MHz {r['ref'].text('+.2f')} ppm against X501, FPGA "
+                f"{r['temp'].text('.1f')} C, Wi-Fi {r['rssi'].text('.0f')} dBm")
+            return
+        s = self.last.sensors or self.first.sensors
         self.log.line(
             f"{phase}: {self.n_blocks * BLOCK_S} s of audio checked, {self.n_rec} records, "
             f"{self.n_api} polls, {self.n_uploads} uploads; losses {s.pll_losses}, since reset "
             f"{s.since_reset_s} s; problems {dict(self.log.problems) or 'none'}")
         self.log.line(
             f"  VU {r['vu'].text('.3f')} V, 3.3 V rail XIAO {r['v33'].text('.3f')} / DIP 15 "
-            f"{r['dip15'].text('.4f')} V, X501 {r['osc'].text('+.2f')} ppm, FPGA "
+            f"{r['dip15'].text('.4f')} V, 12 MHz {r['ref'].text('+.2f')} ppm against X501, FPGA "
             f"{r['temp'].text('.1f')} C, Wi-Fi {r['rssi'].text('.0f')} dBm; error "
             f"{r['err'].text('.1f')} dBFS, residual {r['rms'].text('.1f')} dBFS, level "
             f"{r['level'].text('+.5f')} dB, shift {r['shift'].text('+.5f')} samples")
 
+    def run_xiao_only(self) -> int:
+        self.xiao.start()
+        total, t_rep = self.args.hours * 3600, 0.0
+        self.log.line(f"watching {self.args.host} for {self.args.hours:g} h")
+        try:
+            while (t := time.monotonic() - self.log.t0) < total:
+                time.sleep(0.2)
+                for a in self.xiao.take():
+                    self.api_t = time.monotonic()
+                    self.on_api(a)
+                if time.monotonic() - self.api_t > 20.0:
+                    self.log.problem("xiao no answer", "no poll finished for 20 s")
+                    self.api_t = time.monotonic()
+                if t - t_rep >= REPORT_S:
+                    t_rep = t
+                    self.report("watching")
+        finally:
+            self.xiao.stop = True
+            self.report("END")
+        return self.verdict()
+
+    def verdict(self) -> int:
+        if not self.log.problems and self.api_last is None:
+            self.log.problem("xiao no answer", "never")
+        print("== soak " + ("FAIL: " + str(dict(self.log.problems)) if self.log.problems
+                            else "PASS: no problem"))
+        return 1 if self.log.problems else 0
+
     def run(self) -> int:
+        if self.link is None:
+            return self.run_xiao_only()
         self.link.status_sink = self.on_record
         self.last_t = time.monotonic()
         self.link.pump(0.5)
@@ -516,15 +607,15 @@ class Soak:
                 if load:
                     self.log.line(f"  load: {load.bytes / 1e6:.0f} MB fetched, {load.errors} "
                                   "failed requests")
-        print("== soak " + ("FAIL: " + str(dict(self.log.problems)) if self.log.problems
-                            else "PASS: no problem"))
-        return 1 if self.log.problems else 0
+        return self.verdict()
 
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--hours", type=float, default=2.0)
     ap.add_argument("--host", default="eq.local", help="the XIAO")
+    ap.add_argument("--xiao-only", action="store_true",
+                    help="watch the XIAO's status over Wi-Fi alone: no USB, no audio")
     ap.add_argument("--port", help="serial port (default: found by the board's FTDI serial)")
     args = ap.parse_args()
     if sys.platform == "win32":     # keep this PC awake while the soak runs

@@ -222,6 +222,7 @@ schematic and the XDC. Every pin is LVCMOS33.
 | (unused) | JA-2, JA-4, JA-7 to JA-10 | G19, L18, H17, H19, J19, K18 | not in the design (the bitstream's weak pull-down) | undriven, as the misplug analysis needs ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)) |
 | `ctl_txd` | DIP `pio4` (pin 4; on `pio26`, R3, until 2026-12-14) | K3 | 4 mA, slow, IOB | to the XIAO's D10 through R402 |
 | `ctl_rxd` | DIP `pio5` (pin 5; on `pio27`, T3, until 2026-12-14) | C15 | pull-up | from the XIAO's D9 through R401 |
+| `pll_lock_o` | DIP `pio6` (pin 6; since 2026-12-24) | H1 | 4 mA, slow, no register | the PLL's LOCKED, to the XIAO's D8 through R407 |
 | `btn` | on-board button 0 | A18 | | cycles the input 1 → 2 → 3 |
 | `led` | 2 LEDs + RGB | A17, C16, C17, B16, B17 | | mapping in [4.2](#42-top-level-and-board-files) |
 | `clk50m` | DIP `pio18` (wired 2026-12-11; was planned on `pio46`, then `pio3`) | N3 (MRCC P) | pull-down | the 50 MHz oscillator X501, the design's clock ([Clock](#clock), [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501)) |
@@ -352,13 +353,12 @@ MMCM for the same frequencies.
     STARTUPE2, 65 MHz ± 50 %): it resets the PLL whenever it has stayed unlocked for
     2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts
     late or comes back.
-  - **The status record** reports the PLL's lock losses and the watchdog's
-    resets since configuration (not cleared by the design's reset, which each loss
-    causes), and counts the 12 MHz against the X501-derived clock: X501 can't be
-    counted against a clock made from itself, so the host turns the 12 MHz count into
-    X501's frequency with the 12 MHz as the reference. Without the 12 MHz the count is
-    0 and nothing else changes.
-  - A host sees nothing while X501 is missing: no clock, no UART.
+  - **The status record** reports the PLL's lock losses, how long they lasted and the
+    watchdog's resets since configuration, and the frequency of the 12 MHz measured
+    against X501 (X501 clocks the design, so it can't be measured itself). Without the
+    12 MHz the count is 0 and nothing else changes.
+  - While X501 is missing the UART is silent. The XIAO still sees why, on the lock wire
+    (DIP pin 6).
 - **Oscillator hookup (wired 2026-12-11):** OUT straight to DIP `pio18` (N3, MRCC P,
   bank 35), a clock-capable P pin on the DIP header's left side, which lines up with the
   user's breadboard (JA has no clock-capable pin). Vivado placed and routed plan D's PLL
@@ -367,7 +367,7 @@ MMCM for the same frequencies.
   3.3 V on JA pin 12, through the breadboard row of DIP pin 15 (the DIP header has no
   3.3 V), so the oscillator is off whenever the Cmod is (unpowered pins: 0.55 V,
   [4.4](#44-io-behaviour)). Measured by the board sensors: 50.000128 MHz on 2026-12-11,
-  50.000080–50.000119 MHz since plan D runs (+1.6 to +2.4 ppm against the 12 MHz,
+  50.000080–50.000119 MHz since plan D runs (the USB chip's 12 MHz 1.6 to 2.4 ppm low against it,
   [cmoda7/README.md](../cmoda7/README.md#on-the-board)). The part, its pins and the
   hookup (C501, R501) are in
   [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501).
@@ -376,6 +376,31 @@ MMCM for the same frequencies.
   output registers clocked straight from the oscillator), dropped with the 50 MHz
   order: 50 MHz is not a multiple of 6.144 MHz, so the output always goes through a
   clock tile. X101's candidate parts are in git history (up to commit 59794ce).
+
+### Watching the PLL's lock
+
+Three things watch the lock (since 2026-12-24), and none of them needs X501's clock:
+
+- **The LOCKED pin itself,** with no register, on LD2 and on DIP pin 6 (`pll_lock_o`), from
+  where a wire goes to the XIAO's D8 ([control-board.md](control-board.md#the-lock-wire)).
+- **The lock monitor** ([`lock_monitor.vhd`](../rtl/common/lock_monitor.vhd)) on CFGMCLK, the
+  configuration logic's own oscillator: it counts the losses, times each one (in its own
+  cycles, 1 to 3 too long; the last and the longest), and holds the watchdog. The time before the first lock
+  after configuration does not count. Until 2026-12-24 the losses were counted on the PLL's
+  own clock, which stops or runs wild in a loss: a dip too short to stop it could be missed.
+- **The core's reset** ([`lock_sync.vhd`](../rtl/common/lock_sync.vhd)): a dip of LOCKED
+  clears two flip-flops asynchronously, so one of any length resets the design, also while the
+  clock stands still. The monitor takes the lock the same way.
+
+The counts and times get into the status record's clock domain without a mixture of old and
+new bits: the counters cross Gray coded ([`gray_cross.vhd`](../rtl/common/gray_cross.vhd)), the
+times while the design is held in reset after the relock.
+
+**What still goes unseen from the FPGA's side:** nothing is reported *during* a loss, only
+afterwards; and CFGMCLK is only known to ±50 % by its data sheet, so its real frequency
+is measured against X501 and is in the record too. **A test** of all this is built in: the
+command `B` holds the PLL in reset for a set time
+([uart-link.md](uart-link.md#commands)).
 
 ## S/PDIF interfaces on the Cmod A7
 

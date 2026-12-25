@@ -34,9 +34,10 @@ Marks: **unverified** (no primary source read, or our own design or calculation)
 1. [Top view](#top-view)
 2. [Parts and hookup](#parts-and-hookup)
 3. [On the Cmod A7](#on-the-cmod-a7)
-4. [Measuring the rails](#measuring-the-rails)
-5. [Checks and tests](#checks-and-tests)
-6. [Sources](#sources)
+4. [The lock wire](#the-lock-wire)
+5. [Measuring the rails](#measuring-the-rails)
+6. [Checks and tests](#checks-and-tests)
+7. [Sources](#sources)
 
 ## Top view
 
@@ -61,6 +62,7 @@ antenna are placed roughly from the same drawing.
 | R403, R404 | 10 kΩ, 1 % (fitted 2026-12-24) | VU's divider: VU → R403 → D1 → R404 → GND ([Measuring the rails](#measuring-the-rails)) |
 | R405, R406 | 10 kΩ, 1 % (fitted 2026-12-24) | the 3.3 V rail's divider: row 15 → R405 → D2 → R406 → GND |
 | C401, C402 | 100 nF ceramic (fit not confirmed) | D1 to GND, D2 to GND, at the XIAO |
+| R407 | 1 kΩ (**not fitted yet**) | series, `pll_lock_o` (DIP pin 6) → XIAO D8 ([The lock wire](#the-lock-wire)) |
 | W401 | breadboard wires, short | the Cmod A7's `ctl_txd`, `ctl_rxd`, GND and VU ↔ U401 ([On the Cmod A7](#on-the-cmod-a7)) |
 
 | Signal | Direction | At U401 |
@@ -68,6 +70,7 @@ antenna are placed roughly from the same drawing.
 | `ctl_txd` | FPGA → XIAO | R402 → D10 (GPIO18, UART1 RX) |
 | GND | – | GND pad |
 | `ctl_rxd` | XIAO → FPGA | R401 ← D9 (GPIO20, UART1 TX) |
+| `pll_lock_o` (not fitted yet) | FPGA → XIAO | R407 → D8 (GPIO19) |
 | VU (5 V) | Cmod → XIAO | 5V pad |
 
 Until 2026-12-14 the UART was on D4 (GPIO22, TX) and D5 (GPIO23, RX); the user moved it
@@ -108,6 +111,7 @@ in [cmoda7-board.md](cmoda7-board.md)).
 |---|---|---|---|---|
 | UART | 4 (`pio4`) | K3 | `ctl_txd`, FPGA → XIAO | R402 → D10 (GPIO18) |
 | UART | 5 (`pio5`) | C15 | `ctl_rxd`, XIAO → FPGA | R401 ← D9 (GPIO20) |
+| lock (not fitted yet) | 6 (`pio6`) | H1 | `pll_lock_o`, FPGA → XIAO | R407 → D8 (GPIO19) |
 | power (wired) | 24 (VU) | – | 5 V (the Cmod's USB voltage) | 5V pad |
 | ground (wired) | 25 (GND) | – | GND | GND pad |
 
@@ -132,7 +136,9 @@ in [cmoda7-board.md](cmoda7-board.md)).
   (manual, Table 8.1; DS181: VCCO + 0.55 V). A XIAO powered on its own while the Cmod
   is off would drive `ctl_rxd` high through R401: about 3 mA into the pin's clamp diode.
   DS181 allows up to 10 mA of clamp current in an unpowered bank, but the pin then sits
-  above 0.55 V. So on the Cmod the XIAO is on only while the Cmod is on.
+  above 0.55 V. So on the Cmod the XIAO is on only while the Cmod is on. If the Cmod's 3.3 V
+  fails while VU stays, the firmware notices (the rail on D2 under 1 V, no records, the lock
+  wire low) and stops driving D9 (since 2026-12-24).
 - **Power (chosen 2026-12-14): the XIAO's 5V pad from the Cmod's VU (DIP pin 24)**,
   the former option (a); the other option, separate supplies switched in order, is
   dropped. Both boards switch on and off together. VU comes straight from the Cmod's
@@ -157,13 +163,43 @@ in [cmoda7-board.md](cmoda7-board.md)).
   on pin 21), and the XIAO's antenna end pointing away from the Cmod and the S/PDIF
   parts.
 
+## The lock wire
+
+**In the design and the firmware since 2026-12-24; the wire is not fitted yet.**
+
+    Cmod A7 DIP pin 6 (pio6, H1, pll_lock_o) ── R407 1 kΩ ── D8 (GPIO19), pulled down in the XIAO
+
+High = the FPGA's PLL is locked. Fit it with the Cmod's USB unplugged, R407 at the XIAO like
+R401 and R402. DIP pin 6 is next to the UART's pin 5, D8 next to its D9.
+
+- **Why:** the FPGA's design runs on the PLL's clock, so when the lock goes, the records stop
+  and the XIAO can only learn afterwards what happened. This wire comes straight from the
+  PLL's LOCKED pin with no register, so it works while the FPGA's logic stands still.
+- **No lock or no wire:** the XIAO's pull-down (about 45 kΩ, **unverified**) holds an open pin
+  low, so the level alone can't tell. While the pin is low the firmware therefore turns its
+  pull-up on instead for 20 µs, ten times a second. If the FPGA drives the pin low, it stays
+  low (1 kΩ against 45 kΩ): no lock. If it goes high, nothing drives it: the wire is
+  open, or the FPGA is not configured (the Cmod ties PUDC_B high, so its pins float until
+  then); while records arrive it can only be the wire. A missing 3.3 V supply shows on D2.
+  The page's "PLL lock" says "locked", "unlocked", or "no signal" for everything else.
+- **How fast:** the edges are timed by the ESP32-C6's MCPWM capture unit at 160 MHz (6.25 ns
+  steps), so the length of a dip is measured however busy the CPU is; one too short for that is
+  still counted. If the line chatters (more than 400 edges in 100 ms), the capture pauses
+  until the next 100 ms, so it can't stall the Wi-Fi.
+- **R407** (our estimate, as R401 and R402): limits the current when only one side is powered
+  to about 3 mA, and slows the edge by 10–20 ns.
+- **Against the FPGA's own count:** the FPGA times each loss too, on its configuration
+  oscillator ([cmoda7-board.md](cmoda7-board.md#watching-the-plls-lock)). Both lengths are
+  on the page and in the API, and should agree.
+
 ## Measuring the rails
 
 **Works since 2026-12-24:** the dividers are fitted (user), the firmware is installed and
 corrected against a multimeter ([results](#rail-results)). The XIAO's own ADC reads the
 5 V rail (VU) on D1 and the breadboard's 3.3 V rail on D2, each through a 1:1 divider
-(user's choice of pins and ratio). The readings are in `GET /api/status` (`xiao.rail_5v_v`, `xiao.rail_3v3_v`) and on
-the page's Status card.
+(user's choice of pins and ratio). The readings (minimum, average and maximum of the last
+second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.rail_5v_v`,
+`xiao.rail_3v3_v`, `…_lowest_v`) and on the page's Status card.
 
     VU (DIP pin 24) ── R403 10 kΩ ──┬── D1 (GPIO1)        3.3 V (row 15) ── R405 10 kΩ ──┬── D2 (GPIO2)
                                     ├── R404 10 kΩ ── GND                                ├── R406 10 kΩ ── GND
@@ -172,10 +208,10 @@ the page's Status card.
 | | 5 V rail (VU) on D1 | 3.3 V rail on D2 |
 |---|---|---|
 | At the pin | 2.3–2.5 V; 2.75 V at VU's 5.5 V maximum | 1.65 V |
-| ADC channel, attenuation, range | 1, 12 dB, 0–3.3 V | 2, 6 dB, 0–1.9 V (a rail of up to 3.8 V) |
-| ADC error, calibrated | ±40 mV, so ±80 mV at the rail | ±23 mV, so ±46 mV |
+| ADC channel, attenuation, range | 1, 12 dB, 0–3.3 V | 2, 12 dB, 0–3.3 V |
+| ADC error, calibrated | ±40 mV, so ±80 mV at the rail | ±40 mV, so ±80 mV |
 | 1 % resistors, worst case | ±1 % (about ±50 mV) | ±1 % (about ±33 mV) |
-| **Total before correction, worst case** (our estimate) | **about ±0.13 V** | **about ±0.08 V** |
+| **Total before correction, worst case** (our estimate) | **about ±0.13 V** | **about ±0.11 V** |
 | Shown as a warning on the page | outside 4.5–5.5 V (the note on the Cmod's schematic) | outside 3.135–3.465 V |
 
 - **Why 10 kΩ:** the two in parallel are a 5 kΩ source, which C401/C402 make low enough
@@ -186,15 +222,19 @@ the page's Status card.
 - **Why 100 nF:** the datasheet's accuracy figures are measured with 100 nF at the pin. It
   also filters the reading (time constant 0.5 ms), so shorter dips don't show.
 - **Limits:** the datasheet's figures are for 25 °C with the Wi-Fi off, so expect some
-  more noise. The firmware reads both pins in turn all the time and shows the average of
-  each second. That does not show the short dips the Wi-Fi's bursts may cause on VU: that
-  still needs a scope.
+  more noise. Since 2026-12-24 the firmware takes 10,000 samples a second of each pin and
+  averages every 100 of them (10 ms, user's choice); minimum, average and maximum of a second are taken over
+  these averages, not over single samples, which would mostly show a disturbance inside the
+  XIAO ([results](#rail-results)). A shorter dip shows, but smaller than it is; its true depth
+  needs a scope.
+- **One attenuation for both pins:** the ESP-IDF driver's continuous mode refuses two. D2
+  was read at 6 dB (0–1.9 V, ±23 mV) until 2026-12-24.
 - **At power-up** VU may be there just before the XIAO's own 3.3 V. R403 then limits the
   current into the pin to under 0.5 mA (our estimate).
 - **Never connect a rail to D1 or D2 without its series resistor:** VU on D1 directly is
   far above what the pin can take (the ESP32-C6 is a 3.3 V part).
 - **What it adds:** the FPGA's own reading of the 3.3 V rail (DIP pin 15) stops at 3.32 V;
-  this one reads up to about 3.8 V. VU was not measured at all before.
+  this one reads as far as the pin may go, about 6.6 V. VU was not measured at all before.
 
 ### Rail results
 
@@ -205,7 +245,7 @@ the page's Status card.
 | Multimeter at the pin | 2.378 V | 1.643 V |
 | So the rail (× 2, equal resistors assumed) | **4.756 V** | **3.286 V** (the FPGA's DIP pin 15 reads 3.283 V) |
 | ADC at the pin, before correction | 2.345 V (−1.4 %) | 1.623 V (−1.2 %) |
-| Correction (`divider` in `RAILS`, [board.c](../esp32/main/board.c)) | 2.028 instead of 2 | 2.025 instead of 2 |
+| Correction (`divider` in `RAILS`, [board.c](../esp32/main/board.c)) | 2.028 instead of 2 | 2.025 instead of 2; 2.028 since D2 is read at 12 dB, which gives the same reading to 1 mV |
 | After correction, mean of 25 s | 4.757 V | 3.286 V |
 | Scatter at the rail (standard deviation) | 2–4 mV | 1–2 mV |
 
@@ -218,6 +258,30 @@ the page's Status card.
   so this comes from the XIAO's side, not the rail. The two pins' errors were opposite
   (correlation −0.92), as expected if a slow periodic disturbance is caught at different
   points of its cycle. Reading the pins in turn and averaging over a second removed it.
+- **A wave inside the XIAO** (found 2026-12-24 in raw samples): both pins carry the same wave of
+  about 1 % of the reading, ±60 mV at the 3.3 V rail over 1 ms averages, where the FPGA sees
+  that rail move by only ±2 mV. Its lines lie at 3, 5, 7 and 11 times a base frequency that
+  wandered between 43 and 88 Hz within a quarter of an hour (the strongest line: 128 to
+  265 Hz). They stay at the same frequency at sampling rates from 20,000 to 80,000 a second, so
+  they are no sampling effect, and switching the chip's temperature sensor off changes nothing.
+  The source is not known. Averages over 10 ms, more than a period of the strongest line, take
+  most of it out: a second's minimum and maximum now typically lie ±8 mV from the average on
+  the 3.3 V rail (±62 mV at 1 ms, ±17 mV at 4.2 ms). From the raw samples, 3.3 V rail, rms and typical minimum/maximum:
+
+  | Average over | Strongest line at 130 Hz (12 recordings) | at 258 Hz (one recording) |
+  |---|---|---|
+  | one sample | 30 mV, ±86 mV | 30 mV, ±86 mV |
+  | 1 ms | 28 mV, ±63 mV | 24 mV, ±50 mV |
+  | 2 ms | 24 mV, ±52 mV | 16 mV, ±26 mV |
+  | 4.2 ms | 15 mV, ±24 mV | 2.3 mV, ±5 mV |
+  | 8.2 ms | 2.7 mV, ±6 mV | 1.9 mV, ±4 mV |
+  | 10 ms | 5.2 mV, ±9 mV | not computed |
+  | 20 ms | 3.2 mV, ±6 mV | not computed |
+  | 100 ms | 0.4 mV, ±1 mV | not computed |
+
+- **The ADC can stay silent after its start** (seen once for 8 s and once for over 100 s at
+  80,000 samples a second, cause not known): the firmware starts it again after half a second
+  without samples and counts that (`xiao.adc_restarts`).
 
 - **To watch:** the FPGA's PLL loses its lock now and then, cause not known (2026-12-24).
   Four losses were counted that day: two during this work, a third with the board just
@@ -226,10 +290,14 @@ the page's Status card.
   (VU 4.764 V, 3.3 V rail 3.288 V), and the watchdog did nothing. That was the only loss in
   about 45 minutes of logging. A short dip between two readings would not show. Suspects: a loose
   contact at X501, whose supply row (DIP 15) also feeds the divider on D2, or the ADC's
-  continuous sampling. Since status format 6 the FPGA reports the time since its last loss.
+  continuous sampling.
   The same afternoon the user added 10 µF and 100 nF to both rails and shortened the 3.3 V
   wire ([power-supply.md](power-supply.md#1-the-supplies)); the firmware's sampling stayed
-  as it was.
+  as it was. A two-hour soak after that (16:38 to 18:38) ran without a loss for 1 h 51 min and
+  then had **two within a second** (18:29:08), with VU at 4.74 V and the 3.3 V rail at 3.283 V
+  before and after. So the capacitors and the shorter wire did not cure it. The FPGA now also
+  reports how long each loss lasted and the rails' lowest readings around it, and the lock
+  wire will show it live.
 
 ### D0 on GND
 

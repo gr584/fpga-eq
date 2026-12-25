@@ -38,7 +38,7 @@ LEFT = [(1, "pio1", "M3", "", "free"),
         (3, "pio3", "A16", "MRCC P: oscillator possible", "osc"),
         (4, "pio4", "K3", "ctl_txd → R402 → U401 D10", "prop"),
         (5, "pio5", "C15", "ctl_rxd ← R401 ← U401 D9", "prop"),
-        (6, "pio6", "H1", "", "free"),
+        (6, "pio6", "H1", "pll_lock_o → R407 → U401 D8", "prop"),
         (7, "pio7", "A15", "", "free"),
         (8, "pio8", "B15", "SRCC N: no clock (PLIO-9)", "free"),
         (9, "pio9", "A14", "", "free"),
@@ -137,7 +137,7 @@ def dip_header():
 
     y = yb1 + 40
     x = 30
-    for kind, t in (("osc", "oscillator input"), ("sig", "S/PDIF"), ("prop", "XIAO UART"),
+    for kind, t in (("osc", "oscillator input"), ("sig", "S/PDIF"), ("prop", "XIAO"),
                     ("pwr", "3.3 V / 5 V"), ("gnd", "GND"), ("dnc", "analog only"),
                     ("free", "unused (pulled down)")):
         pad(s, x + 9, y, kind, False, r=8)
@@ -159,7 +159,8 @@ def dip_header():
         "carries 5 V (VU): keep pin 23's row empty.",
         "XIAO ESP32C6 (U401, 2026-12-14): on the breadboard, its 5V pad on pin 24 (VU, "
         "ringed; no diode), its USB-C unplugged; its UART on pins 4 (ctl_txd → R402 → D10) "
-        "and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO. The link works.",
+        "and 5 (ctl_rxd ← R401 ← D9), 1 kΩ each at the XIAO: the link works. Pin 6: the PLL's "
+        "lock to its D8 through R407, 1 kΩ (wire not fitted yet, 2026-12-24).",
         "The DIP pins have no series resistors (JA's have 200 Ω). No pin may be driven "
         "while the Cmod is unpowered (0.55 V absolute maximum)."], 840)
     s.h = round(y + 2)

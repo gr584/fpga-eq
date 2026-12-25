@@ -9,6 +9,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 #include "fpga_transport.h"
+#include "monitor.h"
 #include "sdkconfig.h"
 
 #define HISTORY 8
@@ -39,6 +40,7 @@ static void on_record(const fpga_status_t *st, const uint8_t packet[FPGA_PACKET_
     s_latest = *st;
     memcpy(s_packet, packet, sizeof s_packet);
     s_latest_us = esp_timer_get_time();
+    monitor_record(st);
     if (s_count++ == 0) {
         char build[FPGA_BUILD_NAME_MAX];
         ESP_LOGI(TAG, "first status record, FPGA build %s",
@@ -58,8 +60,12 @@ static void link_task(void *arg)
         const uint32_t before = s_count, wrong_before = s_parser.wrong_format;
         fpga_parser_feed(&s_parser, buf, n, on_record, NULL);
         const bool fresh = s_count != before;
-        const bool first_wrong = wrong_before == 0 && s_parser.wrong_format != 0;
+        const bool wrong = s_parser.wrong_format != wrong_before;
+        const bool first_wrong = wrong && wrong_before == 0;
         xSemaphoreGive(s_lock);
+        if (wrong) {
+            monitor_wrong_format();
+        }
         if (fresh) {
             xSemaphoreGive(s_new_record);
         }
@@ -80,6 +86,11 @@ void fpga_link_start(void)
     ESP_ERROR_CHECK(s_tr->init());
     xTaskCreate(link_task, "fpga_link", 4096, NULL, 6, NULL);
     ESP_LOGI(TAG, "link: %s", s_tr->name);
+}
+
+void fpga_link_tx_enable(bool on)
+{
+    s_tr->tx_enable(on);
 }
 
 bool fpga_link_status(fpga_status_t *st, uint32_t *age_ms)

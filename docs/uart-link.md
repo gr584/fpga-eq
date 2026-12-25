@@ -9,7 +9,7 @@ top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LE
 button, results on the board). The byte layouts below were checked against the RTL
 (`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
-([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-24 (format 6); where they
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-24 (format 7); where they
 disagree with this page, the RTL wins.
 
 Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
@@ -53,6 +53,7 @@ uv run python host/selftest.py --no-audio                     # status checks on
 uv run python host/selftest.py --input 1                      # external source on input 1 (JA-1)
 uv run python host/selftest.py --input 2 --seconds 5          # external source on input 2 (DIP 21)
 uv run python host/selftest.py --sensors                      # only the board sensors
+uv run python host/selftest.py --lock-test                    # drop the PLL's lock on purpose
 uv run python host/selftest.py --monitor 10                   # status lines only
 uv run python host/selftest.py --select 2                     # only select input 2, no checks
 uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # generator sweep, watch
@@ -109,8 +110,17 @@ of more than 2 samples where A and B are both exactly 0 (a mute is at least one 
 block of zeros).
 
 `--sensors` only checks the board sensors in the status record ([below](#record-format)):
-supplies, temperature, the 3.3 V rail on DIP pin 15, X501's frequency and the lock of
-the PLL it drives.
+supplies (the lowest and highest reading of the window must be within the limits),
+temperature, the 3.3 V rail on DIP pin 15, the USB chip's 12 MHz measured against X501, and
+the watchdog's clock; it prints the PLL's losses and how long they lasted.
+
+`--lock-test` drops the PLL's lock on purpose with `B` ([Commands](#commands)), by default
+for 1 µs, 1 ms and 100 ms (`--lock-test 5,2000` for other times), and checks after each: one
+loss and one test more, the time unlocked = the reset plus less than 1 ms for the PLL to lock
+again, the right number of watchdog resets (none below about 16 ms), the settings back at
+their defaults, the uptime going on. The sound stops for a moment and the FPGA loses its EQ
+and settings; the script only selects the old input again. `esp32/host/check_api.py
+--lock-test` does the same from the XIAO's side, with its lock wire and its event list.
 
 Results on the board, with dates: [cmoda7/README.md](../cmoda7/README.md#on-the-board).
 
@@ -225,7 +235,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   stay at or below half the clock (an assertion), so at most about 2.8 Mbaud.
 - **One transmitter drives both TX pins**, each through its own output register in the
   IOB: both hosts receive the same packets, at the same baud rate. That is all the FPGA
-  sends: a 107-byte status record every 85 ms (1.07 ms, 1.3 % of the link), plus one
+  sends: a 147-byte status record every 85 ms (1.47 ms, 1.7 % of the link), plus one
   when a `T` asks for it.
 - Each port has its own receiver and frame assembler. A frame with a good checksum waits
   in its port until the decoder is free (no frame being decoded, no command waiting for
@@ -237,7 +247,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   feeds the transmitter, so all its fields are from the same instant. A trigger or `T`
   that comes while a record is being sent is answered by one more record, taken as soon
   as that one is out; several such requests share it. So no record is ever dropped in
-  the FPGA, and a `T` is answered within 2.2 ms at most, from its frame's end to the
+  the FPGA, and a `T` is answered within 3 ms at most, from its frame's end to the
   record's (our arithmetic).
 
 ## Commands
@@ -262,6 +272,7 @@ record. Generator settings apply from the next source frame.
 | `S` 0x53 | sweep step | 1 ≤ d < 2^24 | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
 | `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487 | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
 | `K` 0x4B | routing | d ≤ 3 | bit 0 channel A on, bit 1 channel B on |
+| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults**. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
 | `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 61 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
 | `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, and no change is pending or running | the engine switches to the uploaded bank with the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
@@ -287,13 +298,13 @@ without the change flag (byte 61 b3) before the next change. Formats and the rea
 FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selftest_proto.py)
 (`Parser`) and, on the XIAO, by its twin in `esp32/components/fpga_proto`:
 
-    A5 5A 54 seq 100 payload[100] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
+    A5 5A 54 seq 140 payload[140] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
 
-The status record (type `T` 0x54, 107 bytes) is the only packet: one every 4096 outputs
+The status record (type `T` 0x54, 147 bytes) is the only packet: one every 4096 outputs
 (85 ms) and one for a `T` command. `seq` counts the records sent, so a gap means records
 lost on the way to the host.
 
-**Format 6** (since 2026-12-24). Byte 0 is the format version, in every later format too.
+**Format 7** (since 2026-12-24). Byte 0 is the format version, in every later format too.
 The hosts decode only their own format; a record with a good CRC but another length or
 version is counted (`Parser.wrong_format`, the API's `link.wrong_format`, a message on the
 page), so a half-done update shows. There is no compatibility with older formats (user
@@ -302,7 +313,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 
 | Byte | Field |
 |---|---|
-| 0 | format version (6) |
+| 0 | format version (7) |
 | 1 | b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on (rate code ≠ 0), b4 this record answers a `T` |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
 | 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b4 activity on JA-1; b5 activity on DIP pin 21 |
@@ -326,31 +337,50 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 56..59 | EQ: CRC-32 of the active bank's upload (0: no commit since reset) |
 | 60 | EQ commits accepted (mod 256) |
 | 61 | EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade) is pending or running |
-| 62..99 | the board sensors, below |
+| 62..139 | the board sensors, below |
 
 During a change byte 61 b1..0 still show the old side (bank, bypass) until the change is
 over.
 
-**Board sensors,** the last 38 bytes, filled by
+**Board sensors,** the last 78 bytes, filled by
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) (byte 62 + i = its byte i); all
 zeros in a core without sensors:
 
 | Byte | Field |
 |---|---|
-| 62 | b0 XADC results valid (at least one sequence read), b1 count valid (a gate done), b2 the PLL is locked, b7 the board has sensors |
-| 63 | the count's gate: 2^n system clock cycles (26: 0.74 s at 90.625 MHz) |
-| 64..75 | XADC result registers (12-bit result in bits 15..4): die temperature, VCCINT, VCCAUX, VCCBRAM, VAUX4 (DIP pin 15), VAUX12 (DIP pin 16) |
-| 76..79 | cycles of the board's 12 MHz in the last gate |
-| 80..83 | build identifier: the git commit the bitstream was built from. Bits 27..0 = the hash's first 7 hex digits; bits 31..28 = 0xC clean, 0xD built with uncommitted changes, anything else unknown. From the FPGA's USR_ACCESS register, which [`cmoda7/build.sh`](../cmoda7/README.md#build-and-program) sets |
-| 84..87 | uptime: seconds since configuration; the design's reset does not clear it. It counts the system clock, so it stands still while the PLL is unlocked |
-| 88..91 | seconds since the design's last reset, to within 1 s: since the last PLL lock loss, or equal to the uptime if there was none |
-| 92..95 | PLL lock losses since configuration |
-| 96..99 | watchdog resets of the PLL since configuration |
+| 62 | b0 XADC results read since the last reset, b1 the two clock counts are valid (a gate done), b7 the board has sensors |
+| 63 | the counts' gate: 2^n system clock cycles (26: 0.74 s at 90.625 MHz) |
+| 64..65 / 66..67 | die temperature / VAUX12 (DIP pin 16): the latest reading |
+| 68..69 | lock tests (`B` commands) since configuration, mod 65536 |
+| 70..71 | readings of each of the four rails in this record's window (about 420); 0: none, and bytes 72..103 mean nothing |
+| 72..87 | the lowest and the highest reading in the window (2 × 16 bits each): VAUX4 (DIP pin 15, the 3.3 V rail), VCCINT, VCCAUX, VCCBRAM |
+| 88..103 | the sum of the window's readings, 32 bits each, in the same order: sum / readings = the average |
+| 104..107 | cycles of the board's 12 MHz (the USB chip's) in the last gate; 0: it does not run |
+| 108..111 | cycles of CFGMCLK, the clock of the watchdog and the lock monitor, in the last gate |
+| 112..115 | build identifier: the git commit the bitstream was built from. Bits 27..0 = the hash's first 7 hex digits; bits 31..28 = 0xC clean, 0xD built with uncommitted changes, anything else unknown. From the FPGA's USR_ACCESS register, which [`cmoda7/build.sh`](../cmoda7/README.md#build-and-program) sets |
+| 116..119 | uptime: seconds since configuration; the design's reset does not clear it. It counts the system clock, so it stands still while the PLL is unlocked |
+| 120..123 | seconds since the design's last reset, to within 1 s: since the last PLL lock loss, or equal to the uptime if there was none |
+| 124..127 | PLL lock losses since configuration |
+| 128..131 | watchdog resets of the PLL since configuration |
+| 132..135 / 136..139 | how long the PLL was unlocked at the last loss / at the longest one, in CFGMCLK cycles (0: no loss yet). 1 to 3 cycles too long, by the synchroniser |
 
-`selftest_proto.Sensors` converts them (temperature = code × 503.975 / 4096 − 273.15 °C,
-supplies = code / 4096 × 3 V, DIP pins = code / 4096 × 3.32 V through the board's
-divider; X501 = 12 MHz × gate / count × 50 MHz / clock, the 12 MHz taken as the
-reference, because the system clock comes from X501) and writes the build identifier as
+- **Readings** are XADC result registers (the 12-bit result in bits 15..4, full scale
+  65536), each the XADC's average of 16 samples. The **window** runs from one record to the
+  next, also when a `T` asks for one, so together the records cover every reading: whoever
+  wants the lowest value of a second takes the lowest of its records
+  ([`stat_window.vhd`](../rtl/common/stat_window.vhd)). A reset does not clear it, so the first
+  record after a lock loss still holds the readings from just before the loss. The exception:
+  a record cut off by the loss itself (it is being sent 1.5 of every 85 ms) takes its
+  readings with it.
+- **The clock counts** take X501 as the reference, because it clocks the design through the
+  PLL: frequency = count × clock / gate. So the 12 MHz is what is measured, not X501, and its
+  deviation holds both crystals' errors.
+- **There is no "locked" bit:** a record only comes when the PLL is locked. How the lock is
+  watched while the design stands still: [cmoda7-board.md](cmoda7-board.md#watching-the-plls-lock).
+
+`selftest_proto.Sensors` converts them (temperature = reading × 503.975 / 65536 − 273.15 °C,
+supplies = reading / 65536 × 3 V, DIP pins = reading / 65536 × 3.32 V through the board's
+divider) and writes the build identifier as
 `git describe` does (`0ec0e0e`, `0ec0e0e-dirty`); `host/selftest.py --sensors` checks
 them.
 
@@ -363,7 +393,7 @@ input and sweep-start state, is read inside the core through VHDL-2008 external 
 and written to `audio.txt`. The post_check
 ([`vunit_cfg.py`](../sim/tb/selftest/vunit_cfg.py)) parses the packets with
 `host/selftest_proto.py` and checks CRCs, sequence numbers, status, the sensor bytes (the
-testbench's pattern on the `sens` port), commands and the audio. Two `spdif_tx`
+testbench's pattern on the `sens` port, and a count of the `snap` strobes: one per record), commands and the audio. Two `spdif_tx`
 in the testbench act as external sources on inputs 1 and 2 (−1 dBFS sines on integer
 steps, so each output tone is known exactly). The configurations and their checks are
 listed in `vunit_cfg.py`'s docstring; in short:
@@ -371,7 +401,7 @@ listed in `vunit_cfg.py`'s docstring; in short:
 | Test | What |
 |---|---|
 | `default` | `I` 3, the dual sine at 44.1 kHz +150 ppm: lock, rate, channel status, period, exact tones, level, residual; a second configuration with clock plan D's output (1888 clocks per output sample, 4 bits per clock) |
-| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `M` 1 and `V` 0, commands of older formats) |
+| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `M` 1 and `V` 0, commands of older formats; `B` 0 and `B` 2^24), and `B` 12345678, which must reach the lock test's outputs once |
 | `robust` | 3 glitches concealed, non-audio mutes and unmutes |
 | `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
 | `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |

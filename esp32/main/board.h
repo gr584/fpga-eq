@@ -3,6 +3,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stdint.h>
 
 /* Power the RF switch, select the antenna, start the temperature sensor and the
  * ADC. Call before the Wi-Fi starts. */
@@ -19,8 +20,25 @@ typedef enum {
     BOARD_RAIL_3V3, /* the breadboard's 3.3 V rail, on D2 */
 } board_rail_t;
 
-/* A supply rail in volts, the average over the last full second; false in the first
- * second after boot, or if the ADC did not start or the readings failed. Corrected once against a multimeter at the pins (2026-12-24);
- * the 1 % divider resistors still add up to +/-1 %. With no divider fitted the pin floats and
- * the value means nothing. */
-bool board_rail(board_rail_t rail, float *volts);
+/* A supply rail over the last full second, in volts. The ADC takes 10,000 samples a second
+ * of each rail; every value here is an average of 100 in a row (10 ms), which keeps most of a
+ * disturbance inside the XIAO out of min and max.
+ * Corrected once against a multimeter at the pins (2026-12-24); the 1 % divider resistors
+ * still add up to +/-1 %. With no divider fitted the pin floats and the values mean nothing. */
+typedef struct {
+    float min, avg, max;
+    float lowest;       /* the lowest value since the start */
+} board_rail_values_t;
+
+/* False in the first second after boot, or if the ADC does not deliver. */
+bool board_rail(board_rail_t rail, board_rail_values_t *v);
+
+/* The latest 10 ms average; the lowest one of the last 1 to 2 seconds. */
+bool board_rail_now(board_rail_t rail, float *volts);
+bool board_rail_recent_min(board_rail_t rail, float *volts);
+
+/* Times the ADC fell silent and was started again. */
+uint32_t board_adc_restarts(void);
+
+/* Why the XIAO last started ("power-on", "software", "brownout", ...). */
+const char *board_reset_reason(void);

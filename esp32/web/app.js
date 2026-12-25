@@ -20,6 +20,10 @@ function rate(hz) {
   return hz ? `${hz / 1000} kHz` : "–";
 }
 
+function count(n, one, many) {
+  return `${n} ${n === 1 ? one : many}`;
+}
+
 function uptime(sec) {
   const d = Math.floor(sec / 86400), h = Math.floor(sec / 3600) % 24;
   const m = Math.floor(sec / 60) % 60, x = sec % 60;
@@ -29,8 +33,15 @@ function uptime(sec) {
   return `${x} s`;
 }
 
-// Limits as selftest.py --sensors: AMD DS181 (speed grade -1), the 3.3 V rail +/-5 %,
-// the oscillator +/-100 ppm. VU: 4.5 to 5.5 V, the note on the Cmod A7's schematic.
+// A time in microseconds, to three digits.
+function duration(us) {
+  if (us < 1000) return `${us.toPrecision(3)} µs`;
+  if (us < 1e6) return `${(us / 1000).toPrecision(3)} ms`;
+  return us < 1e8 ? `${(us / 1e6).toPrecision(3)} s` : uptime(Math.round(us / 1e6));
+}
+
+// Limits as selftest.py --sensors: AMD DS181 (speed grade -1), the 3.3 V rail +/-5 %. VU:
+// 4.5 to 5.5 V, the note on the Cmod A7's schematic.
 const LIMITS = { vccint_v: [0.95, 1.05], vccaux_v: [1.71, 1.89], vccbram_v: [0.95, 1.05],
                  dip15_v: [3.135, 3.465], temperature_c: [0, 85],
                  rail_5v_v: [4.5, 5.5], rail_3v3_v: [3.135, 3.465] };
@@ -40,28 +51,88 @@ function inLimits(v, key) {
   return v >= lo && v <= hi;
 }
 
-function volts(x, key) {
-  const v = x[key];
-  if (v === null) return setText(`sens-${key.replace("_v", "")}`, "–");
-  setText(`sens-${key.replace("_v", "")}`, `${v.toFixed(3)} V`, inLimits(v, key) ? "" : "warn");
+// A rail over the last second: average (lowest–highest).
+function rail(id, w, key, digits, note) {
+  if (!w) return setText(id, "not available");
+  const n = (v) => v.toFixed(digits);
+  setText(id, `${n(w.avg)} V (${n(w.min)}–${n(w.max)})${note || ""}`,
+          inLimits(w.min, key) && inLimits(w.max, key) ? "" : "warn");
 }
 
-// A rail measured by the XIAO's ADC, good to about 0.1 V: two decimals.
-function rail(id, v, key) {
-  if (typeof v !== "number") return setText(id, "not available");
-  setText(id, `${v.toFixed(2)} V`, inLimits(v, key) ? "" : "warn");
+function renderXiao(x) {
+  setText("xiao-uptime", `${uptime(x.uptime_s)}, last start: ${x.last_reset}`,
+          ["power-on", "software"].includes(x.last_reset) ? "" : "warn");
+  setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
+          x.temperature_c > 80 ? "warn" : "");
+  // good to about 0.1 V: two decimals
+  const low = (v) => (v === null ? "" : `, lowest since start ${v.toFixed(2)}`);
+  rail("xiao-5v", x.rail_5v_v, "rail_5v_v", 2, low(x.rail_5v_lowest_v));
+  rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v", 2, low(x.rail_3v3_lowest_v));
+}
+
+// Whether the FPGA runs, from its records, the lock wire and the 3.3 V rail.
+const STATES = {
+  running: ["running", "ok"],
+  no_records: ["PLL locked, but no records arrive: check the UART wires", "bad"],
+  unlocked: ["stopped: the PLL has no lock", "bad"],
+  no_power: ["stopped: the 3.3 V rail is down", "bad"],
+  silent: ["no records arrive: the FPGA is not configured, or its wires are off", "bad"],
+  not_seen: ["no record since the XIAO started", "bad"],
+  wrong_format: ["sends records of another format: update the FPGA or the XIAO", "bad"],
+};
+
+function renderMonitor(s) {
+  const m = s.monitor, w = m.lock_wire, n = s.fpga_sensors;
+  const [text, cls] = STATES[m.state] || [m.state, "bad"];
+  setText("fpga-state", text + (m.uart_output_on ? "" : "; UART output off"), cls);
+
+  // The PLL's lock on its own wire. Nothing drives the wire if it is open or the FPGA is not
+  // configured; without power the FPGA's pin reads low and means nothing either.
+  if (!w.driven || m.state === "no_power") {
+    setText("pll-lock", "no signal", "warn");
+  } else {
+    setText("pll-lock", w.high ? "locked" : "unlocked", w.high ? "ok" : "bad");
+  }
+
+  if (n) {
+    let pll = "no lock loss since configuration";
+    if (n.pll_lock_losses) {
+      pll = `${count(n.pll_lock_losses, "lock loss", "lock losses")} (${count(n.lock_tests, "test", "tests")}), ` +
+            count(n.watchdog_resets, "watchdog reset", "watchdog resets") +
+            (s.link.stale ? "" : `, last ${uptime(n.since_reset_s)} ago`);
+      if (m.last_outage_us !== null) {
+        pll += `; unlocked ${duration(m.last_outage_us)}, longest ${duration(m.longest_outage_us)}`;
+      }
+    }
+    setText("sens-pll", pll, n.pll_lock_losses ? "warn" : "ok");
+  }
+
+  const KINDS = { lock_lost: "PLL lost its lock", configured: "FPGA configured again",
+                  records_stopped: "records stopped", records_back: "records back" };
+  const list = $("events");
+  list.replaceChildren(...m.events.map((e) => {
+    const li = document.createElement("li");
+    const parts = [];
+    if (e.kind === "lock_lost") {
+      const real = e.losses - e.lock_tests;
+      parts.push(real <= 0 ? "test" : count(e.losses, "loss", "losses"));
+      if (e.outage_us !== null) parts.push(`unlocked ${duration(e.outage_us)}`);
+      if (e.watchdog_resets) parts.push(count(e.watchdog_resets, "watchdog reset", "watchdog resets"));
+      li.className = real > 0 ? "bad" : "";
+    }
+    if (e.kind === "records_stopped") parts.push((STATES[e.state] || [e.state])[0]);
+    if (e.wire_us !== null) parts.push(`wire low ${duration(e.wire_us)}`);
+    if (e.gap_ms !== undefined) parts.push(`${e.gap_ms} ms without records`);
+    const v = [["VU", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v], ["DIP 15", e.dip15_min_v]]
+      .filter((x) => x[1] !== null).map((x) => `${x[0]} ${x[1].toFixed(2)}`);
+    if (v.length) parts.push(`lowest ${v.join(", ")} V`);
+    li.textContent = `${uptime(e.ago_s)} ago: ${KINDS[e.kind] || e.kind}; ${parts.join("; ")}`;
+    return li;
+  }));
+  $("events-none").hidden = m.events.length > 0;
 }
 
 function renderSensors(s) {
-  const x = s.xiao;
-  if (x) {
-    setText("xiao-uptime", uptime(x.uptime_s));
-    setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
-            x.temperature_c > 80 ? "warn" : "");
-    rail("xiao-5v", x.rail_5v_v, "rail_5v_v");
-    rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v");
-  }
-
   const n = s.fpga_sensors;
   const none = $("sens-none");
   if (!n) {
@@ -76,46 +147,43 @@ function renderSensors(s) {
   setText("fpga-build", n.build || "unknown");
   // Since configuration: a lock loss resets the design but not this counter.
   setText("fpga-uptime", uptime(n.uptime_s));
-  if (n.xadc_valid) {
+  if (n.temperature_c === null) {
+    setText("sens-temp", "not read yet");
+  } else {
     setText("sens-temp", `${n.temperature_c.toFixed(1)} °C`,
             inLimits(n.temperature_c, "temperature_c") ? "" : "warn");
-    if (n.dip15_full_scale) {
-      setText("sens-3v3", "≥ 3.32 V (full scale)", "warn");
-    } else {
-      setText("sens-3v3", `${n.dip15_v.toFixed(3)} V`, inLimits(n.dip15_v, "dip15_v") ? "" : "warn");
-    }
-    volts(n, "vccint_v");
-    volts(n, "vccaux_v");
-    volts(n, "vccbram_v");
-  } else {
-    for (const id of ["sens-temp", "sens-3v3", "sens-vccint", "sens-vccaux", "sens-vccbram"]) {
-      setText(id, "not read yet");
-    }
   }
+  rail("sens-3v3", n.dip15_v, "dip15_v", 3, n.dip15_full_scale ? ", at the end of the range" : "");
+  rail("sens-vccint", n.vccint_v, "vccint_v", 3);
+  rail("sens-vccaux", n.vccaux_v, "vccaux_v", 3);
+  rail("sens-vccbram", n.vccbram_v, "vccbram_v", 3);
 
-  if (n.oscillator_hz !== null) {
-    const ppm = n.oscillator_ppm;
-    setText("sens-osc", `${(n.oscillator_hz / 1e6).toFixed(6)} MHz (${ppm >= 0 ? "+" : ""}${ppm.toFixed(1)} ppm)`,
-            Math.abs(ppm) <= 100 ? "" : "warn");
+  // The board's 12 MHz (the USB chip's) measured with X501, the 50 MHz that clocks the FPGA.
+  const ppm = n.ref_12mhz_ppm;
+  if (n.ref_12mhz_hz === null) {
+    setText("sens-ref", "not measured yet");
+  } else if (ppm === null) {
+    setText("sens-ref", "not running", "warn");
   } else {
-    setText("sens-osc", n.count_valid ? "no count" : "not measured yet", "warn");
+    setText("sens-ref", `${(n.ref_12mhz_hz / 1e6).toFixed(6)} MHz (${ppm >= 0 ? "+" : "−"}${Math.abs(ppm).toFixed(1)} ppm)`,
+            Math.abs(ppm) <= 100 ? "" : "warn");
   }
-  const trouble = n.pll_lock_losses || n.watchdog_resets;
-  setText("sens-pll", `${n.pll_locked ? "locked" : "NOT locked"}, ` +
-          `${n.pll_lock_losses} lock losses, ${n.watchdog_resets} watchdog resets` +
-          (n.pll_lock_losses ? `, last loss ${uptime(n.since_reset_s)} ago` : ""),
-          !n.pll_locked ? "bad" : trouble ? "warn" : "ok");
+  const wd = n.watchdog_clock_hz;
+  setText("sens-wd", wd === null ? "not measured yet" : `${(wd / 1e6).toFixed(1)} MHz`,
+          wd === null || (wd >= 32.5e6 && wd <= 97.5e6) ? "" : "bad");
 }
 
 function render(s) {
   const badge = $("link-badge");
   const f = s.fpga;
-  if (!f) {
-    badge.textContent = s.link.wrong_format ? "FPGA and XIAO don't match: update one of them"
-                                            : `${s.link.transport}: no status from the FPGA`;
+  if (s.monitor.state === "wrong_format") {
+    badge.textContent = "FPGA and XIAO don't match: update one of them";
     badge.className = "badge bad";
-  } else if (s.link.age_ms > 500) {
-    badge.textContent = `${s.link.transport}: status ${Math.round(s.link.age_ms / 1000)} s old`;
+  } else if (!f) {
+    badge.textContent = `${s.link.transport}: no status from the FPGA`;
+    badge.className = "badge bad";
+  } else if (s.link.stale) {
+    badge.textContent = `no status from the FPGA for ${duration(s.link.age_ms * 1000)}`;
     badge.className = "badge bad";
   } else if (s.link.transport === "mock") {
     badge.textContent = "mock FPGA";
@@ -128,19 +196,41 @@ function render(s) {
   setText("firmware", s.firmware);
   setText("wifi", s.wifi.connected ? `${s.wifi.ip}, ${s.wifi.rssi_dbm} dBm` : "not connected",
           s.wifi.rssi_dbm < -80 ? "warn" : "");
-  setText("records", `${s.link.records}, CRC errors ${s.link.crc_errors}` +
+  setText("records", `${s.link.records}, lost ${s.link.records_lost}, CRC errors ${s.link.crc_errors}` +
           (s.link.wrong_format ? `, ${s.link.wrong_format} of another format` : ""),
-          s.link.crc_errors || s.link.wrong_format ? "warn" : "");
+          s.link.records_lost || s.link.crc_errors || s.link.wrong_format ? "warn" : "");
+  renderXiao(s.xiao);
+  renderMonitor(s);
   renderSensors(s);
-  if (!f) return;
+
+  // An old record says nothing about now: its values are greyed, under a note with their age,
+  // and what the audio does at the moment is unknown. With no record at all (the XIAO has
+  // restarted) an open page forgets what it showed.
+  const old = f !== null && s.link.stale;
+  for (const el of document.querySelectorAll(".fpga")) el.classList.toggle("stale", old);
+  for (const el of document.querySelectorAll(".stale-note")) {
+    el.hidden = !old;
+    el.textContent = `Last known, ${duration(s.link.age_ms * 1000)} ago`;
+  }
 
   for (const b of document.querySelectorAll("#inputs button")) {
-    b.classList.toggle("on", Number(b.dataset.input) === f.input);
+    b.classList.toggle("on", f !== null && Number(b.dataset.input) === f.input);
   }
-  setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
-          f.rx.locked ? "ok" : "warn");
-  setText("muted", f.muted ? "muted" : "playing", f.muted ? "warn" : "ok");
-  setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
+  if (!f) {
+    for (const id of ["rx", "muted", "activity", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
+                      "commands", "errors"]) setText(id, "unknown");
+    $("bypass").textContent = "Bypass: unknown";
+    $("bypass").classList.remove("on");
+    return;
+  }
+  if (old) {
+    for (const id of ["rx", "muted", "activity"]) setText(id, "unknown");
+  } else {
+    setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
+            f.rx.locked ? "ok" : "warn");
+    setText("muted", f.muted ? "muted" : "playing", f.muted ? "warn" : "ok");
+    setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
+  }
 
   const bypass = $("bypass");
   bypass.textContent = f.eq.bypass ? "Bypass: on" : "Bypass: off";

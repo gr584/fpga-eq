@@ -39,27 +39,30 @@
 -- select the input, change the source rate (code 0 = source off: its line stays low),
 -- the NCO increment, clear the counters, set channel-status bit 1 (non-audio: the
 -- output must mute), inject one 2-clock glitch on the source line (a coding violation:
--- must be concealed), ask for a status record now ('T'), set the generator (letters it
--- handles are forwarded to it), and load the EQ: 'A' starts an upload of a whole
+-- must be concealed), ask for a status record now ('T'), hold the board's PLL in reset for
+-- a set time ('B', a test of what happens when it loses lock: the board top does it, tst_go
+-- and tst_len, and then resets this core), set the generator (letters it handles are
+-- forwarded to it), and load the EQ: 'A' starts an upload of a whole
 -- coefficient bank ('D' words) into the bank not in use, 'X' commits it if its CRC-32
 -- matches (then it goes live, crossfaded, with the restart, warm-up and fade that 'A'
 -- asked for), 'Y' sets the bypass (on after reset). The EQ is rtl/eq/eq_block.vhd
 -- (docs/eq-iir-design.md), inside eq_rx_asrc.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 100 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 140 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). The whole payload is
 -- copied in one clock into a shift register that feeds the transmitter, so all its
 -- fields are from the same instant. A trigger or 'T' that comes while a record is being
--- sent (1.07 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
+-- sent (1.47 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
 -- no record is ever dropped, and several such requests share the one record. (The audio
 -- is checked on a recording of the S/PDIF output.)
 --
 -- Board sensors: the last LEN_SENS bytes of the record are the `sens` port (byte i =
 -- sens(8i+7 downto 8i)), which the board top fills (supply voltages, temperature,
--- oscillator count, PLL lock, build identifier, uptime, lock losses:
--- cmoda7/rtl/cmoda7_sensors.vhd). Left open it is all zeros, which means "no sensors".
+-- clock counts, build identifier, uptime, lock losses: cmoda7/rtl/cmoda7_sensors.vhd). Left
+-- open it is all zeros, which means "no sensors". snap is high in the cycle that ends with
+-- the clock edge that copies the payload: what is gathered per record starts again there.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -104,7 +107,10 @@ entity eq_board_core is
                                       -- clock, bit 0 first: cmoda7_top drives both output
                                       -- pins from it through OSERDESE2s
     led       : out std_logic_vector(7 downto 0);
-    sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0')
+    sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0');
+    snap      : out std_logic;        -- the record is copied on the next clock edge
+    tst_go    : out std_logic;        -- strobe ('B'): hold the PLL in reset ...
+    tst_len   : out unsigned(23 downto 0)   -- ... for this many cycles (held until the next)
   );
 end entity;
 
@@ -209,6 +215,8 @@ architecture rtl of eq_board_core is
   signal cmd_bad   : unsigned(7 downto 0) := (others => '0');
   signal clr       : std_logic := '0';
   signal st_req    : std_logic := '0';     -- strobe: 'T', a status record now
+  signal tst_go_r  : std_logic := '0';     -- strobe: 'B', the lock test
+  signal tst_len_r : unsigned(23 downto 0) := (others => '0');
 
   -- button
   signal btn_sy    : std_logic_vector(1 downto 0) := (others => '1');
@@ -298,6 +306,7 @@ begin
       clr    <= '0';
       gl_req <= '0';
       st_req <= '0';
+      tst_go_r <= '0';
       -- the verdicts of the generator (forwarded commands) and the EQ control, and
       -- checksum errors
       n_ok   := b2u(tg_ok) + b2u(e_ok);
@@ -352,6 +361,14 @@ begin
         elsif c_cmd = CMD_GLITCH then
           gl_req <= '1';
           n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_LOCKTST then
+          if d >= 1 and d < 2 ** 24 then
+            tst_go_r  <= '1';
+            tst_len_r <= d(23 downto 0);
+            n_ok      := n_ok + 1;
+          else
+            n_bad := n_bad + 1;
+          end if;
         elsif c_cmd = CMD_INPUT then
           if d >= 1 and d <= 3 then
             sel    <= d(1 downto 0);
@@ -391,6 +408,7 @@ begin
       if rst = '1' then
         c_go     <= '0';
         st_req   <= '0';
+        tst_go_r <= '0';
         cmd_ok   <= (others => '0');
         cmd_bad  <= (others => '0');
         n_fr1    <= (others => '0');
@@ -403,6 +421,9 @@ begin
       end if;
     end if;
   end process;
+
+  tst_go  <= tst_go_r;
+  tst_len <= tst_len_r;
 
   -- Input synchronisers, selector (one register stage: rx_line is glitch free) and
   -- activity bits (an edge in the last 2^G_ACT_LOG2 clocks).
@@ -572,8 +593,8 @@ begin
     end if;
   end process;
 
-  -- Status record, format 6 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (6)
+  -- Status record, format 7 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (7)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command
   --   2      b2..0 rx rate code, b6..4 internal source rate code
@@ -598,7 +619,7 @@ begin
   --   60     EQ commits accepted (mod 256)
   --   61     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
   --          is pending or running
-  --   62..99 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
+  --   62..139 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -653,6 +674,8 @@ begin
   ---------------------------------------------------------------------------
   -- Record sender: snapshot -> shift register -> UART transmitter (one for both TX pins)
   ---------------------------------------------------------------------------
+  snap <= stat_pend and not rec_on and not rst;
+
   p_rec : process (clk)
     variable b : byte_t;
   begin

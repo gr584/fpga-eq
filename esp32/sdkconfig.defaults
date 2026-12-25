@@ -16,6 +16,9 @@ CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
 # On a crash, save a core dump to the coredump partition (idf.py coredump-info).
 CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y
 
+# The FPGA link's receive interrupt runs from RAM: it goes on while the flash is written.
+CONFIG_UART_ISR_IN_IRAM=y
+
 # mDNS (managed component): its console commands need the console component; not used
 # CONFIG_MDNS_ENABLE_CONSOLE_CLI is not set
 

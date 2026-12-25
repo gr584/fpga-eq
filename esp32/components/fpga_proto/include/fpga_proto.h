@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 100, format 6;
+ * over type..payload. The only type is the status record (type 'T', len 140, format 7;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -16,8 +16,8 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     100
-#define FPGA_STATUS_VERSION 6
+#define FPGA_STATUS_LEN     140
+#define FPGA_STATUS_VERSION 7
 #define FPGA_STATUS_LEN_MAX 200     /* longer 'T' packets are garbage, not another format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
@@ -26,22 +26,33 @@ enum { FPGA_EQ_KIND_A7 = 1 };
 /* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
 enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
 
+/* The rails with a window of readings, in record order (selftest_proto.RAILS). */
+enum { FPGA_RAIL_DIP15, FPGA_RAIL_VCCINT, FPGA_RAIL_VCCAUX, FPGA_RAIL_VCCBRAM, FPGA_RAILS };
+
 /* The board sensors in a status record (cmoda7/rtl/cmoda7_sensors.vhd); the fields of
- * selftest_proto.Sensors. */
+ * selftest_proto.Sensors. Readings are XADC result registers, 65536 = full scale. */
 typedef struct {
     bool present;               /* false: the board has none, the rest is 0 */
-    bool xadc_ok;               /* XADC results have been read */
-    bool count_ok;              /* a counting gate has completed */
-    bool pll_locked;
-    uint8_t gate_log2;          /* the gate: 2^n system clock cycles */
-    uint16_t raw[6];            /* XADC result registers (12-bit code in bits 15..4):
-                                   temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15, DIP 16 */
-    uint32_t count;             /* cycles of the board's 12 MHz in the gate */
+    bool xadc_ok;               /* XADC results have been read since the last reset */
+    bool count_ok;              /* the two clock counts are valid */
+    uint8_t gate_log2;          /* the counting gate: 2^n system clock cycles */
+    uint16_t temp_raw;          /* temperature, DIP pin 16: the latest reading */
+    uint16_t dip16_raw;
+    uint16_t lock_tests;        /* 'B' commands since configuration */
+    uint16_t readings;          /* of each rail since the record before */
+    struct {
+        uint16_t lo, hi;        /* the lowest and highest of them */
+        uint32_t sum;
+    } win[FPGA_RAILS];
+    uint32_t ref_count;         /* cycles in the gate: the board's 12 MHz */
+    uint32_t mon_count;         /* CFGMCLK, the clock of the watchdog and the lock monitor */
     uint32_t build_id;          /* build identifier, see fpga_build_name() */
     uint32_t uptime_s;          /* since configuration */
     uint32_t since_reset_s;     /* since the design's last reset (a lock loss) */
     uint32_t pll_losses;        /* PLL lock losses since configuration */
     uint32_t wd_resets;         /* watchdog resets of the PLL since configuration */
+    uint32_t last_out;          /* time unlocked at the last loss, CFGMCLK cycles */
+    uint32_t max_out;           /* at the longest one */
 } fpga_sensors_t;
 
 /* One status record; the fields of selftest_proto.Status. */
@@ -78,27 +89,39 @@ typedef struct {
     fpga_sensors_t sensors;
 } fpga_status_t;
 
-enum { FPGA_SENS_TEMP, FPGA_SENS_VCCINT, FPGA_SENS_VCCAUX, FPGA_SENS_VCCBRAM,
-       FPGA_SENS_DIP15, FPGA_SENS_DIP16 };
-
 /* The Cmod A7's divider in front of the XADC on DIP pins 15 and 16 (2.32 k over 1 k). */
 #define FPGA_DIP_AIN_DIVIDER 3.32
-#define FPGA_OSC_NOMINAL_HZ  50000000.0   /* X501 */
 #define FPGA_REF_NOMINAL_HZ  12000000.0   /* the board's 12 MHz (the FT2232HQ's) */
+#define FPGA_FULL_SCALE      0xFFF0       /* a reading of 4095: at or above the range's end */
+
+/* The rails' readings over one record or several. */
+typedef struct {
+    uint32_t n;
+    struct {
+        uint16_t lo, hi;
+        uint64_t sum;
+    } rail[FPGA_RAILS];
+} fpga_window_t;
+
+/* An empty window has n = 0. */
+void fpga_window_clear(fpga_window_t *w);
+void fpga_window_add(fpga_window_t *w, const fpga_sensors_t *s);
+
+/* A rail over a window in volts; false if the window is empty. full_scale: a reading
+ * reached the end of the range, so hi and avg may be too low. */
+typedef struct {
+    double lo, avg, hi;
+    bool full_scale;
+} fpga_reading_t;
+bool fpga_window_rail(const fpga_window_t *w, int rail, fpga_reading_t *r);
 
 /* Conversions as selftest_proto.Sensors (AMD UG480): */
 double fpga_sens_temp_c(const fpga_sensors_t *s);
-/* VCCINT, VCCAUX or VCCBRAM in volts (FPGA_SENS_VCC*). */
-double fpga_sens_supply_v(const fpga_sensors_t *s, int which);
-/* The voltage on DIP pin 15 or 16, through the board's divider; a pin at or above
- * 3.32 V reads as full scale (fpga_sens_full_scale). */
-double fpga_sens_dip_v(const fpga_sensors_t *s, int pin);
-bool fpga_sens_full_scale(const fpga_sensors_t *s, int pin);
-/* X501's frequency, given the status record's nominal system clock clk_hz, with the
- * 12 MHz as the reference; 0 if not measured. */
-double fpga_sens_osc_hz(const fpga_sensors_t *s, uint32_t clk_hz);
-/* The 12 MHz measured against the nominal system clock; 0 if not measured. */
+double fpga_sens_dip16_v(const fpga_sensors_t *s);
+/* The board's 12 MHz measured against X501 (the nominal system clock clk_hz, from the
+ * status record), and CFGMCLK; 0 if not measured or not running. */
 double fpga_sens_ref_hz(const fpga_sensors_t *s, uint32_t clk_hz);
+double fpga_sens_mon_hz(const fpga_sensors_t *s, uint32_t clk_hz);
 
 /* The git commit in a build identifier (cmoda7/build.sh writes it into the bitstream):
  * bits 27..0 = the hash's first 7 hex digits, bits 31..28 = 0xC clean, 0xD built with

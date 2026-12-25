@@ -85,19 +85,24 @@ class _Quiet(soak.Soak):
         self.last, self.last_t, self.n_rec, self.n_api = None, 0.0, 0, 0
         self.rails, self.outside = soak.collections.deque(maxlen=36), set()
         self.expect_ok, self.reset_seen, self.api_last = True, False, None
-        self.r = {k: soak.Range() for k in ("dip15", "osc", "temp", "vu", "v33", "rssi")}
+        self.reset_t, self.link, self.ref_runs = float("-inf"), object(), None
+        self.r = {k: soak.Range() for k in ("dip15", "ref", "temp", "vu", "v33", "rssi")}
 
 
 def _status(seq: int, **kw) -> pr.Status:
     p = bytearray(pr.LEN_STATUS)
     p[0], p[1] = pr.ST_VERSION, 0x03
     p[4:8] = (90_625_000).to_bytes(4, "little")
-    p[62], p[63] = 0x87, 26
-    codes = [2570, 1365, 2451, 1365, 4051, 15]                       # 43 C, 1.0, 1.8, 1.0, 3.28 V
-    p[64:76] = b"".join((c << 4).to_bytes(2, "little") for c in codes)
-    p[76:80] = (8_886_120).to_bytes(4, "little")
-    f = {"up": 100, "since": 100, "loss": 0} | kw
-    for at, v in ((84, f["up"]), (88, f["since"]), (92, f["loss"])):
+    p[62], p[63] = 0x83, 26
+    p[64:66] = (2570 << 4).to_bytes(2, "little")                     # 43 C
+    p[70:72] = (600).to_bytes(2, "little")
+    f = {"up": 100, "since": 100, "loss": 0, "dip": 4051} | kw
+    for i, c in enumerate((f["dip"], 1365, 2451, 1365)):             # 3.28, 1.0, 1.8, 1.0 V
+        for at, v, n in ((72 + 4 * i, (c - 1) << 4, 2), (74 + 4 * i, (c + 1) << 4, 2),
+                         (88 + 4 * i, 600 * (c << 4), 4)):
+            p[at:at + n] = v.to_bytes(n, "little")
+    for at, v in ((104, 8_886_120), (108, 48_000_000), (116, f["up"]), (120, f["since"]),
+                  (124, f["loss"])):
         p[at:at + 4] = v.to_bytes(4, "little")
     return pr.Status.parse(seq, bytes(p))
 
@@ -109,20 +114,56 @@ def test_records_judged():
     assert not s.log.problems and not s.reset_seen
     s.on_record(_status(3))
     assert s.log.problems == {"usb records lost": 2 - 1}             # one event, two records
+    s.on_record(_status(4, dip=3900))                                # 3.16 V, below its limit
+    s.on_record(_status(5, dip=3900))
+    s.on_record(_status(6))
+    assert s.log.problems == {"usb records lost": 1, "reading": 1}
     s.on_record(_status(0, up=101, since=0, loss=1))                 # seq starts again: no loss
-    assert s.reset_seen and s.log.problems == {"usb records lost": 1, "fpga reset": 1}
+    assert s.reset_seen
+    assert s.log.problems == {"usb records lost": 1, "reading": 1, "fpga reset": 1}
+
+
+def _answer(events=(), total=0, state="running", ref=(12e6, 0.5), **kw):
+    k = {"crc_errors": 0, "bytes_skipped": 0, "wrong_format": 0, "records_lost": 0, "age_ms": 50,
+         "stale": False} | kw
+    v = lambda x: {"min": x - 0.01, "avg": x, "max": x + 0.01}       # noqa: E731
+    return {"xiao": {"uptime_s": 9, "last_reset": "power-on", "rail_5v_v": v(4.76),
+                     "rail_3v3_v": v(3.28)},
+            "link": k, "wifi": {"rssi_dbm": -60},
+            "monitor": {"state": state, "events_total": total, "events": list(events)},
+            "fpga_sensors": {"dip15_v": v(3.28), "temperature_c": 43.0, "ref_12mhz_hz": ref[0],
+                             "ref_12mhz_ppm": ref[1]}}
+
+
+LOST = {"kind": "lock_lost", "ago_s": 0, "losses": 1, "wire_us": None}
 
 
 def test_xiao_judged():
-    def answer(**kw):
-        k = {"crc_errors": 0, "bytes_skipped": 0, "wrong_format": 0, "age_ms": 50} | kw
-        return {"xiao": {"uptime_s": 9, "rail_5v_v": 4.76, "rail_3v3_v": 3.28}, "link": k,
-                "wifi": {"rssi_dbm": -60}}
     s = _Quiet()
-    s.on_api(answer())
-    s.on_api(answer())
+    s.on_api(_answer())
+    s.on_api(_answer())
     assert not s.log.problems
-    s.on_api(answer(age_ms=5000))                                    # the UART went quiet
-    s.on_api(answer(crc_errors=1))
+    s.on_api(_answer(age_ms=5000))                                   # the UART went quiet
+    s.on_api(_answer(crc_errors=1))
     s.on_api(soak.http.client.IncompleteRead(b""))
     assert s.log.problems == {"xiao uart": 2, "xiao no answer": 1}
+
+
+def test_a_loss_is_one_problem():
+    """With USB the records report the loss; what the XIAO saw of it is only a line."""
+    s = _Quiet()
+    s.on_api(_answer())
+    s.on_api(_answer([LOST], 1, crc_errors=1, bytes_skipped=80))
+    assert not s.log.problems
+
+
+def test_xiao_only():
+    s = _Quiet()
+    s.link = None
+    s.on_api(_answer())
+    s.on_api(_answer([LOST], 1, crc_errors=1))
+    s.on_api(_answer([LOST], 1, crc_errors=1, ref=(0, None)))        # the 12 MHz stops: no problem
+    assert s.log.problems == {"fpga event": 1} and s.ref_runs is False
+    s.on_api(_answer([{"kind": "records_stopped", "ago_s": 0, "state": "no_power"}, LOST], 2,
+                     state="no_power", crc_errors=1, age_ms=2000, stale=True))
+    assert s.log.problems == {"fpga event": 2, "xiao uart": 1}

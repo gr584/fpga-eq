@@ -161,7 +161,7 @@ nothing would watch VCC3V3 any more (the XADC can't read it internally). A wire 
 to **DIP pin 16**, which is free and has the same divider, keeps it visible:
 `host/selftest.py --sensors` already prints that pin.
 
-**The reading stops at 3.32 V.** Anything above shows as "at least 3.32 V" and **passes**
+**The reading stops at 3.32 V.** Anything above shows as 3.32 V "at the end of the range" and **passes**
 the self-test, even 4.7 V. Check this rail with a multimeter.
 
 ## 5. Wiring
@@ -231,7 +231,8 @@ Change wires only with the Cmod's USB unplugged.
    check that the new rail has no connection to JA-6, JA-12 or DIP pins 22 and 23, and no
    short to GND or VU, and that X501's output reaches DIP pin 18 only through 330 Ω.
 4. **Plug in.** Measure the rail with a multimeter, then run
-   `uv run python host/selftest.py --sensors`: X501 at 50 MHz, PLL locked, no lock losses.
+   `uv run python host/selftest.py --sensors`: it passes (the 12 MHz within its limit against
+   X501), no lock losses.
 5. **On a scope, if possible:** the rail and JA-12 at power-up and power-off, and the
    clock on X501's side of R501. At DIP pin 18 a 10x probe's own 10 pF or so cuts the
    swing to about half and may cost the PLL its lock.

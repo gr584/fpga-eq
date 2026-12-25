@@ -12,7 +12,8 @@
     uv run python host/selftest.py --monitor 10        # only print status lines
     uv run python host/selftest.py --select 2          # select input 2 and exit
     uv run python host/selftest.py --select 3 --wave 2 --monitor 30   # sweep, watch
-    uv run python host/selftest.py --sensors           # supplies, oscillator, PLL
+    uv run python host/selftest.py --sensors           # supplies, clocks, PLL
+    uv run python host/selftest.py --lock-test         # drop the PLL's lock on purpose
 
 The board must run its one bitstream, cmoda7/build/cmoda7_top.bit (cmoda7/build.sh,
 cmoda7/program.sh); its USB UART is found by the FTDI serial number (--port overrides).
@@ -847,17 +848,20 @@ def select_only(link: Link, args) -> int:
 # Board sensors (in every status record): limits from AMD DS181 Table 2 (recommended operating
 # conditions, speed grade -1) and the board's 3.3 V rail (VCCO of the HR banks, 3.465 V
 # at most; the regulator's tolerance is not known, so +/-5 %).
-SENS_LIMITS = {"VCCINT": (0.95, 1.05), "VCCAUX": (1.71, 1.89), "VCCBRAM": (0.95, 1.05),
-               "3.3 V rail (DIP 15)": (3.135, 3.465), "temperature": (0.0, 85.0)}
-OSC_NOMINAL_HZ = 50e6
+SENS_LIMITS = {"vccint": (0.95, 1.05), "vccaux": (1.71, 1.89), "vccbram": (0.95, 1.05),
+               "dip15": (3.135, 3.465), "temperature": (0.0, 85.0)}
+SENS_NAMES = {"vccint": "VCCINT", "vccaux": "VCCAUX", "vccbram": "VCCBRAM",
+              "dip15": "3.3 V rail (DIP 15)"}
+MON_LIMITS = (32.5e6, 97.5e6)           # CFGMCLK: 65 MHz +/-50 % (DS181)
 
 
 def sensors_check(link: Link, args) -> int:
     """Check the board's sensors in the status record (XADC supplies and temperature, the
-    3.3 V rail on DIP pin 15, the 50 MHz oscillator on DIP pin 18)."""
-    # the oscillator needs two gates (1.5 s) after a reset
-    st = link.wait_status(lambda s: s.sensors is None or (s.sensors.xadc_ok
-                                                          and s.sensors.osc_ok), 4.0)
+    3.3 V rail on DIP pin 15, the board's 12 MHz against the oscillator X501, the watchdog's
+    clock, the PLL's losses)."""
+    # the clock counts need one gate (0.74 s) after a reset
+    st = link.wait_status(lambda s: s.sensors is None
+                          or (s.sensors.readings and s.sensors.count_ok), 4.0)
     clk_hz, sn = link.status.clk_hz, (st or link.status).sensors
     if sn is None:
         print("FAIL: the status records carry no board sensors")
@@ -876,43 +880,102 @@ def sensors_check(link: Link, args) -> int:
     if not sn.xadc_ok:
         chk("XADC", False, "no results read")
     else:
-        vals = {"VCCINT": sn.vccint, "VCCAUX": sn.vccaux, "VCCBRAM": sn.vccbram,
-                "temperature": sn.temp_c}
-        for name, v in vals.items():
-            lo, hi = SENS_LIMITS[name]
-            unit = "C" if name == "temperature" else "V"
-            chk(name, lo <= v <= hi, f"{v:.3f} {unit} (limits {lo}..{hi} {unit})")
-        lo, hi = SENS_LIMITS["3.3 V rail (DIP 15)"]
-        if sn.dip_full_scale(15):
-            chk("3.3 V rail (DIP 15)", True, f"at or above {pr.DIP_AIN_DIVIDER:.2f} V: the "
-                "XADC's full scale (the reading can't tell more)")
-        else:
-            v = sn.dip_v(15)
-            chk("3.3 V rail (DIP 15)", lo <= v <= hi,
-                f"{v:.3f} V (limits {lo}..{hi} V; divider 1 %: about +/-0.05 V)")
-        print(f"       DIP 16: {sn.dip_v(16):.3f} V (information only)")
-    if not sn.osc_ok:
-        chk("oscillator (DIP 18)", False, "not measured (no gate completed)")
-    elif sn.osc_count == 0:
-        chk("oscillator (DIP 18)", False, "the board's 12 MHz (the reference) is not counted")
+        lo, hi = SENS_LIMITS["temperature"]
+        chk("temperature", lo <= sn.temp_c <= hi, f"{sn.temp_c:.1f} C (limits {lo}..{hi} C)")
+        for key, name in SENS_NAMES.items():
+            v = sn.rail(key)
+            lo, hi = SENS_LIMITS[key]
+            if v is None:
+                chk(name, False, "no reading in this record")
+                continue
+            chk(name, lo <= v.lo and v.hi <= hi,
+                f"{v.avg:.4f} V, lowest {v.lo:.4f}, highest {v.hi:.4f} over {sn.readings} readings "
+                f"(limits {lo}..{hi} V)" + (", at the end of the range" if v.full_scale else ""))
+        print(f"       DIP 16: {sn.dip16_v:.3f} V (information only)")
+    ref, ppm, mon = sn.ref_hz(clk_hz), sn.ref_ppm(clk_hz), sn.mon_hz(clk_hz)
+    if not sn.count_ok:
+        chk("clocks", False, "not counted within 4 s")
     else:
-        f = sn.osc_hz(clk_hz)
-        ppm = (f / OSC_NOMINAL_HZ - 1) * 1e6
-        chk("oscillator (DIP 18)", abs(ppm) <= args.osc_tol,
-            f"{f / 1e6:.6f} MHz, {ppm:+.1f} ppm vs 50 MHz, the board's 12 MHz counted by the "
-            f"system clock, which X501 drives (limit +/-{args.osc_tol:g} ppm: both crystals' "
-            "errors add)")
+        if ppm is None:         # the design does not use it: no failure
+            print("       12 MHz of the USB chip: not running")
+        else:
+            chk("12 MHz of the USB chip", abs(ppm) <= args.ref_tol,
+                f"{ref / 1e6:.6f} MHz, {ppm:+.1f} ppm, measured against the oscillator X501 "
+                f"(limit +/-{args.ref_tol:g} ppm: both crystals' errors add)")
+        chk("watchdog clock", MON_LIMITS[0] <= mon <= MON_LIMITS[1],
+            f"{mon / 1e6:.2f} MHz (65 MHz +/-50 %)")
+
+    def ms(cycles):
+        s = sn.outage_s(cycles, clk_hz)
+        return f"{cycles} cycles" if s is None else f"{s * 1e3:.4g} ms"
     # The core runs only while the PLL is locked: a record at all means it is.
-    chk("PLL on the oscillator", sn.pll_locked,
-        f"{'locked' if sn.pll_locked else 'not locked'} (the design's clock: 50 MHz x 29 "
-        f"= 1450 MHz VCO, / 16 = 90.625 MHz), {sn.pll_losses} lock losses and "
-        f"{sn.wd_resets} watchdog resets since configuration")
-    if sn.pll_losses or sn.wd_resets:
-        print("       note: the PLL lost its lock since configuration (each loss resets the "
-              f"design), last {sn.since_reset_s} s ago: the oscillator stopped, glitched or "
-              "started late")
+    print(f"       PLL: {sn.pll_losses} lock losses, {sn.wd_resets} watchdog resets and "
+          f"{sn.lock_tests} lock tests since configuration"
+          + (f"; last loss {sn.since_reset_s} s ago for {ms(sn.last_out)}, longest "
+             f"{ms(sn.max_out)}" if sn.pll_losses else ""))
+    if sn.pll_losses > sn.lock_tests:
+        print("       note: the PLL lost its lock by itself: the oscillator stopped, glitched or "
+              "started late, or a supply dipped")
     print(f"== summary: sensors {'PASS' if ok else 'FAIL'}")
     return 0 if ok else 1
+
+
+WD_PERIOD = 2 ** 20 + 32                # clk_mon cycles between watchdog resets (lock_monitor)
+RELOCK_MAX_S = 1e-3                     # by itself the PLL locks again within this
+
+
+def lock_test(link: Link, args) -> int:
+    """--lock-test: hold the PLL in reset for each given time and check what the design makes
+    of it: one loss each, its length, the watchdog's resets, the settings back at their
+    defaults, the uptime going on. The settings are lost; the input is selected again."""
+    st = link.wait_status(lambda s: s.sensors is not None and s.sensors.count_ok, 4.0)
+    if st is None:
+        print("FAIL: no record with the watchdog clock's count")
+        return 1
+    mon, original = st.sensors.mon_hz(st.clk_hz), st.input_sel
+    print(f"watchdog clock {mon / 1e6:.3f} MHz")
+    good = True
+    for us in args.lock_test:
+        cycles = max(1, round(us * 1e-6 * mon))
+        if cycles >= 2 ** 24:
+            print(f"  FAIL {us:g} us: too long ({2 ** 24 / mon * 1e3:.0f} ms at most)")
+            good = False
+            continue
+        link.send("I", 3 if original != 3 else 2)       # something to lose
+        link.pump(0.2)
+        a = link.request()
+        t0 = time.monotonic()
+        link.send("B", cycles)
+        b = link.wait_status(lambda s: s.sensors is not None
+                             and s.sensors.pll_losses != a.sensors.pll_losses, 3.0)
+        if b is None:
+            print(f"  FAIL {us:g} us: no lock loss reported within 3 s")
+            good = False
+            continue
+        gap = time.monotonic() - t0
+        x, y = a.sensors, b.sensors
+        n_wd = y.wd_resets - x.wd_resets
+        extra = (y.last_out - cycles) / mon
+        checks = {
+            "one loss": y.pll_losses == x.pll_losses + 1,
+            "one test": y.lock_tests == (x.lock_tests + 1) % 65536,
+            f"unlocked {y.last_out / mon * 1e3:.4f} ms = the reset + {extra * 1e6:.1f} us":
+                -0.1e-6 <= extra <= RELOCK_MAX_S or n_wd > 0 and 0 <= extra <= 2 * WD_PERIOD / mon,
+            f"{n_wd} watchdog resets": abs(n_wd - y.last_out // WD_PERIOD) <= (cycles > WD_PERIOD),
+            "the longest is at least the last": y.max_out >= y.last_out,
+            "uptime goes on": 0 <= y.uptime_s - x.uptime_s <= 3 and y.since_reset_s <= 1,
+            "settings at their defaults": b.input_sel == 1 and b.eq_bypass and b.eq_crc == 0,
+        }
+        ok = all(checks.values())
+        good &= ok
+        print(f"  {'ok  ' if ok else 'FAIL'} {us:g} us ({cycles} cycles): "
+              + ", ".join(k if v else f"NOT {k}" for k, v in checks.items())
+              + f"; next record {gap * 1e3:.0f} ms after the command")
+        link.pump(2.0)                                  # the clock count needs 0.74 s
+    link.send("I", original)
+    link.pump(0.1)
+    print(f"== summary: lock test {'PASS' if good else 'FAIL'}")
+    return 0 if good else 1
 
 
 def main() -> int:
@@ -962,10 +1025,16 @@ def main() -> int:
                     help="only print status for N seconds (after --select, if given)")
     ap.add_argument("--sensors", action="store_true",
                     help="only read and check the board sensors (supplies, "
-                         "temperature, the 3.3 V rail on DIP pin 15, the oscillator on DIP "
-                         "pin 18 and the lock of the PLL it drives)")
-    ap.add_argument("--osc-tol", type=float, default=100.0,
-                    help="with --sensors: oscillator tolerance in ppm")
+                         "temperature, the 3.3 V rail on DIP pin 15, the clocks, the PLL's "
+                         "lock losses)")
+    ap.add_argument("--ref-tol", type=float, default=100.0,
+                    help="with --sensors: tolerance of the USB chip's 12 MHz against the "
+                         "oscillator X501, ppm")
+    ap.add_argument("--lock-test", type=lambda s: [float(x) for x in s.split(",")],
+                    nargs="?", const=[1.0, 1000.0, 100000.0], default=None, metavar="US,US",
+                    help="hold the PLL in reset for each of these times in microseconds "
+                         "(default 1,1000,100000) and check the loss counters; the audio stops "
+                         "and all settings are lost")
     ap.add_argument("--save", default=None, help="directory for .npz captures")
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
@@ -989,6 +1058,8 @@ def main() -> int:
         return 2
     if args.sensors:
         return sensors_check(link, args)
+    if args.lock_test is not None:
+        return lock_test(link, args)
     if args.monitor is not None:
         link.verbose = True
         link.pump(args.monitor)

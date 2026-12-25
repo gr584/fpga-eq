@@ -24,10 +24,12 @@
 --   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
 --              G_PPM, no other command
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
---              eight commands that must be rejected and change nothing: 'Q' 0 (unknown
---              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4 and
---              'R' 6 (rejected by the core), 'M' 1 and 'V' 0 (commands of older
---              formats, gone)
+--              ten commands that must be rejected and change nothing: 'Q' 0 (unknown
+--              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4,
+--              'R' 6, 'B' 0 and 'B' 2^24 (rejected by the core), 'M' 1 and 'V' 0
+--              (commands of older formats, gone); then 'B' 12345678, which must give one
+--              tst_go strobe with that length (what the board does with it is the board
+--              top's, tb_lock_monitor)
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
 --   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
@@ -49,7 +51,8 @@
 --   records    'I' 3; 'T' twice back to back at G_RQ_T1_US, while a periodic record is
 --              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
 --              with the line idle
--- In every test the core's `sens` port carries SENS_TB, a byte pattern.
+-- In every test the core's `sens` port carries a byte pattern, with the number of `snap`
+-- strobes so far in bytes 6 and 7: record n must carry n.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -154,6 +157,12 @@ architecture tb of tb_selftest is
     return s;
   end function;
   constant SENS_TB : std_logic_vector(8 * LEN_SENS - 1 downto 0) := sens_pattern;
+  signal sens      : std_logic_vector(8 * LEN_SENS - 1 downto 0);
+  signal snap      : std_logic;
+  signal n_snap    : unsigned(15 downto 0) := (others => '0');
+  signal tst_go    : std_logic;
+  signal tst_len   : unsigned(23 downto 0);
+  signal n_tst     : natural := 0;
 begin
 
   p_clk : process
@@ -176,7 +185,21 @@ begin
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,
-      sens => SENS_TB);
+      sens => sens, snap => snap, tst_go => tst_go, tst_len => tst_len);
+
+  sens <= SENS_TB(8 * LEN_SENS - 1 downto 64) & std_logic_vector(n_snap)
+          & SENS_TB(47 downto 0);
+
+  p_snap : process (clk)
+  begin
+    if rising_edge(clk) then
+      if snap = '1' then n_snap <= n_snap + 1; end if;
+      if tst_go = '1' then
+        n_tst <= n_tst + 1;
+        check_equal(tst_len, 12345678, "length of the lock test");
+      end if;
+    end if;
+  end process;
 
   -- External S/PDIF sources on inputs 1 (JA-1) and 2 (DIP pin 21)
   g_ext : if G_EXT_ON generate
@@ -445,7 +468,11 @@ begin
         send_cmd('R', 6);
         send_cmd('M', 1);
         send_cmd('V', 0);
+        send_cmd('B', 0);
+        send_cmd('B', 2 ** 24);
+        send_cmd('B', 12345678);
         wait_until_us(G_RUN_US);
+        check_equal(n_tst, 1, "lock tests started");
       elsif run("robust") then
         wait_until_us(G_GL_US);
         for i in 1 to 3 loop

@@ -194,7 +194,7 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
 - **"A change runs"** (`st_change`) is the engine's `sw_busy` or a request on its way to
   it. A host sends a command, then `T`, and waits for a record without the flag before
   the next change; the XIAO does that anyway after every commit.
-- **Status** (format 6, [uart-link.md](uart-link.md#record-format)): byte 61 has bypass,
+- **Status** (format 7, [uart-link.md](uart-link.md#record-format)): byte 61 has bypass,
   the active bank and "upload open" (the active side: during a change still the old
   one), and b3 = a change is pending or running; byte 55: b2..0 = log2 of the biquads
   per channel (5), b3 = the EQ's kind, always 1 (this EQ). Bytes 56..60: the CRC of the

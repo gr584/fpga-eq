@@ -44,6 +44,23 @@ foreach c [get_cells -hierarchical -filter {REF_NAME == OSERDESE2}] {
   puts "CHECK: register $c in $site"
 }
 
+# Every cell and pin cmoda7.xdc names must exist in the routed design: a constraint whose
+# name matches nothing is only a warning to Vivado. build.sh fails on "matches nothing".
+set fh [open [file join $root cmoda7 cmoda7.xdc]]
+set xdc [read $fh]
+close $fh
+set named 0
+foreach line [split $xdc "\n"] {
+  if {[string match "#*" $line]} { continue }
+  foreach {- kind braced plain} [regexp -all -inline {get_(cells|pins) (?:\{([^\}]*)\}|([^\s\]\{]+))} $line] {
+    foreach pat [split [string trim "$braced$plain"]] {
+      incr named
+      if {[llength [get_$kind -quiet $pat]] == 0} { puts "CHECK: constraint on $pat matches nothing" }
+    }
+  }
+}
+puts "CHECK: $named cell and pin names in cmoda7.xdc looked up; [llength [get_cells -hierarchical -filter {ASYNC_REG == TRUE}]] synchroniser flip-flops marked"
+
 # PLL as built (clock plan D).
 set m [get_cells -hierarchical -filter {REF_NAME == PLLE2_ADV}]
 foreach p {DIVCLK_DIVIDE CLKFBOUT_MULT CLKOUT0_DIVIDE CLKOUT1_DIVIDE} {

@@ -8,7 +8,9 @@
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'. The board sensors in the records
- * are plausible fixed readings and an uptime counted from the XIAO's start.
+ * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
+ * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
+ * settings; the records do not pause.
  */
 #include "fpga_transport.h"
 
@@ -38,6 +40,7 @@ static struct {
     uint32_t crc;
 } s_up;
 static int64_t s_change_until;
+static int64_t s_reset_us;           /* the last reset */
 static uint8_t s_frame[FPGA_CMD_LEN];
 static size_t s_frame_n;
 
@@ -74,8 +77,8 @@ static void update_signal(void)
         s_st.period = 0;
     }
     s_st.eq_change = changing();
-    s_st.sensors.uptime_s = s_st.sensors.since_reset_s =
-        (uint32_t)(esp_timer_get_time() / 1000000);
+    s_st.sensors.uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
+    s_st.sensors.since_reset_s = (uint32_t)((esp_timer_get_time() - s_reset_us) / 1000000);
 }
 
 /* Queue a record. seq counts it even if the reader is too slow and it does not fit. */
@@ -98,29 +101,63 @@ static uint16_t xadc(double code)
 }
 
 /* The Cmod A7's board sensors: 41 degC, nominal supplies, 3.28 V on DIP 15, nothing on
- * DIP 16, X501 at +2.4 ppm, PLL locked since configuration, build 0123abc-dirty,
- * configured when the XIAO started. */
+ * DIP 16, the 12 MHz 2.4 ppm low against X501, CFGMCLK at 66 MHz, no lock loss, build
+ * 0123abc-dirty, configured when the XIAO started. */
 static void init_sensors(void)
 {
-    const double ppm = 2.4;
-    s_st.sensors = (fpga_sensors_t){
+    static const double AVG[FPGA_RAILS] = {3.28 / FPGA_DIP_AIN_DIVIDER, 1.0 / 3, 1.8 / 3, 1.0 / 3};
+    const double gate_s = (double)(1u << GATE_LOG2_A7) / s_st.clk_hz;
+    fpga_sensors_t s = {
         .present = true,
         .xadc_ok = true,
         .count_ok = true,
-        .pll_locked = true,
         .gate_log2 = GATE_LOG2_A7,
-        .raw = {xadc((41.0 + 273.15) * 4096 / 503.975), xadc(1.0 / 3 * 4096),
-                xadc(1.8 / 3 * 4096), xadc(1.0 / 3 * 4096),
-                xadc(3.28 / FPGA_DIP_AIN_DIVIDER * 4096), 0},
-        .count = (uint32_t)(FPGA_REF_NOMINAL_HZ * (1u << GATE_LOG2_A7) / s_st.clk_hz /
-                            (1 + ppm * 1e-6) + 0.5),
+        .temp_raw = xadc((41.0 + 273.15) * 4096 / 503.975),
+        .readings = 600,
+        .ref_count = (uint32_t)(FPGA_REF_NOMINAL_HZ * (1 - 2.4e-6) * gate_s + 0.5),
+        .mon_count = (uint32_t)(66e6 * gate_s + 0.5),
         .build_id = 0xD0123ABC,
     };
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        s.win[i].lo = xadc(AVG[i] * 4096 - 3);
+        s.win[i].hi = xadc(AVG[i] * 4096 + 3);
+        s.win[i].sum = 600u * xadc(AVG[i] * 4096);
+    }
+    s_st.sensors = s;
+}
+
+/* The core after its reset: everything but the sensors' counters. */
+static void reset_core(void)
+{
+    const fpga_sensors_t keep = s_st.sensors;
+    memset(&s_st, 0, sizeof s_st);
+    s_st.sensors = keep;
+    s_st.clk_hz = CLK_HZ_A7;
+    s_st.eq_kind = FPGA_EQ_KIND_A7;
+    s_st.eq_stage_log2 = 5;
+    s_st.input_sel = FPGA_INPUT_JA1;
+    set_rate(3);
+    s_st.route_a = s_st.route_b = true;
+    s_st.eq_bypass = true;
+    s_up.open = false;
+    s_change_until = 0;
+    s_reset_us = esp_timer_get_time();
 }
 
 static bool exec(char c, uint32_t d)
 {
     switch (c) {
+    case 'B': {
+        if (d < 1 || d >= 1u << 24) return false;
+        fpga_sensors_t *s = &s_st.sensors;
+        s->lock_tests++;
+        s->pll_losses++;
+        s->wd_resets += d >> 20;
+        s->last_out = d + 4000;     /* about 60 us to lock again */
+        if (s->last_out > s->max_out) s->max_out = s->last_out;
+        reset_core();
+        return true;
+    }
     case 'I':
         if (d < 1 || d > 3) return false;
         s_st.input_sel = (uint8_t)d;
@@ -263,14 +300,8 @@ static esp_err_t mock_init(void)
     }
 
     /* the state after FPGA configuration and reset */
-    memset(&s_st, 0, sizeof s_st);
-    s_st.clk_hz = CLK_HZ_A7;
-    s_st.eq_kind = FPGA_EQ_KIND_A7;
-    s_st.eq_stage_log2 = 5;
-    s_st.input_sel = FPGA_INPUT_JA1;
-    set_rate(3);
-    s_st.route_a = s_st.route_b = true;
-    s_st.eq_bypass = true;
+    reset_core();
+    s_reset_us = 0;
     init_sensors();
     s_bank_words = fpga_eq_bank_words(s_st.eq_kind, s_st.eq_stage_log2);
 
@@ -286,9 +317,12 @@ static esp_err_t mock_init(void)
     return err;
 }
 
+static void mock_tx_enable(bool on) { }
+
 const fpga_transport_t fpga_transport_mock = {
     .name = "mock",
     .init = mock_init,
     .write = mock_write,
     .read = mock_read,
+    .tx_enable = mock_tx_enable,
 };

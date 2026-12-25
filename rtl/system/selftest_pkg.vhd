@@ -37,10 +37,10 @@ package selftest_pkg is
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 100;                        -- packet = 5 + 100 + 2 = 107 bytes
-  constant ST_VERSION : natural := 6;
+  constant LEN_STATUS : natural := 140;                        -- packet = 5 + 140 + 2 = 147 bytes
+  constant ST_VERSION : natural := 7;
   -- The record's last bytes: the board sensors, from the board top (cmoda7_sensors.vhd)
-  constant LEN_SENS  : natural := 38;
+  constant LEN_SENS  : natural := 78;
 
   -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";
@@ -51,6 +51,8 @@ package selftest_pkg is
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line
   constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 JA-1, 2 DIP 21, 3 generator
+  constant CMD_LOCKTST : std_logic_vector(7 downto 0) := x"42"; -- 'B' d = 1..2^24 - 1: test, hold the PLL in
+                                                               -- reset for d cycles of the board top's clk_mon
   -- EQ (rtl/eq/eq_ctl.vhd): an upload is A, then one D per word of the whole bank in
   -- address order (2^(G_EQ_STAGE_LOG2 + 5) words: 1024 with 32 biquads per channel),
   -- then X with the CRC-32 of the words

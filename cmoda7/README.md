@@ -32,9 +32,9 @@ checks).
 | File | What |
 |---|---|
 | [`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd) | Top level: `cmoda7_clock`, `eq_board_core` (with `G_OUT_DIV` 1888, `G_LANES` 4), one OSERDESE2 per S/PDIF output, the UART output registers (in the IOB), LED mapping (LD2 = the PLL's LOCKED), the 12 MHz's BUFG |
-| [`rtl/cmoda7_clock.vhd`](rtl/cmoda7_clock.vhd) | Clock plan D: the PLL on X501 (90.625 and 362.5 MHz), the reset from its lock, lock losses since configuration, and a watchdog on CFGMCLK (STARTUPE2) that resets the PLL while it stays unlocked |
-| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the status record: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings), a frequency count of the board's 12 MHz against the X501-derived clock (Gray-coded counter, 2^26-clock gate), the PLL's lock counters, the build identifier from USR_ACCESS, and the uptime ([`uptime.vhd`](../rtl/common/uptime.vhd): seconds since configuration and since the last reset) |
-| [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 50 MHz, 12 MHz and CFGMCLK clocks, the clock crossings (12 MHz count, watchdog count, LOCKED), false paths on the asynchronous I/O, configuration properties |
+| [`rtl/cmoda7_clock.vhd`](rtl/cmoda7_clock.vhd) | Clock plan D: the PLL on X501 (90.625 and 362.5 MHz), the reset from its lock ([`lock_sync.vhd`](../rtl/common/lock_sync.vhd)), and on CFGMCLK (STARTUPE2) the lock monitor ([`lock_monitor.vhd`](../rtl/common/lock_monitor.vhd)): lock losses and their length, the watchdog that resets the PLL while it stays unlocked, the `B` command's test |
+| [`rtl/cmoda7_sensors.vhd`](rtl/cmoda7_sensors.vhd) | Board sensors for the status record: the XADC (temperature, VCCINT, VCCAUX, VCCBRAM, DIP pins 15 and 16; continuous sequencer, the XADC Wizard's settings; the supplies as lowest, highest and sum per record, [`stat_window.vhd`](../rtl/common/stat_window.vhd)), a frequency count of the board's 12 MHz and of CFGMCLK against the X501-derived clock ([`gray_cross.vhd`](../rtl/common/gray_cross.vhd), 2^26-clock gate), the PLL's lock counters and times, the build identifier from USR_ACCESS, and the uptime ([`uptime.vhd`](../rtl/common/uptime.vhd): seconds since configuration and since the last reset) |
+| [`cmoda7.xdc`](cmoda7.xdc) | Pins, I/O standards, drive, slew, pull-ups, the 50 MHz, 12 MHz and CFGMCLK clocks, the clock crossings (the two clock counts, the lock monitor's counters and times, LOCKED), the synchronisers' ASYNC_REG marks, false paths on the asynchronous I/O, configuration properties |
 | [`build.sh`](build.sh), [`build.tcl`](build.tcl) | Non-project Vivado build: bitstream and flash image, with checks |
 | [`program.sh`](program.sh), [`program.tcl`](program.tcl) | Load the FPGA (SRAM) or write the Quad-SPI flash over USB-JTAG (both done on the board) |
 
@@ -51,6 +51,7 @@ checks).
 | `spdif_out2` | W6 | DIP 43 (`pio43`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax output (R301); on DIP 22 (N2) until 2026-12-23, on JA-9 until 2026-12-12 |
 | `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
 | `ctl_rxd` | C15 | DIP 5 (`pio5`) | in | LVCMOS33, pull-up | from the XIAO's D9 (R401 at the XIAO); on DIP 27 (T3) until 2026-12-14 |
+| `pll_lock_o` | H1 | DIP 6 (`pio6`) | out | LVCMOS33, 4 mA, slow, no register | the PLL's LOCKED to the XIAO's D8 (R407 at the XIAO, wire not fitted yet) |
 | `btn` | A18 | BTN0 | in | LVCMOS33 | high when pressed; cycles the input ([below](#leds-and-button)) |
 | `led1`, `led2` | A17, C16 | LD1, LD2 | out | LVCMOS33 | on when high; LD2 straight from the PLL's LOCKED |
 | `led_r`, `led_g`, `led_b` | C17, B16, B17 | LD0 (RGB) | out | LVCMOS33 | on when low |
@@ -114,9 +115,11 @@ be tested here), so without X501 nothing runs: no UART, no status; LD2 (LOCKED, 
 register) is then dark. A watchdog on CFGMCLK, the FPGA's configuration oscillator
 (65 MHz ± 50 %, through STARTUPE2), resets the PLL whenever it has stayed unlocked for
 2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts or comes
-back. The status record reports the lock losses and watchdog resets since
-configuration, the uptime and the time since the last reset, and X501's frequency from a count of the 12 MHz (with the 12 MHz as the
-reference; `host/selftest.py --sensors`).
+back. The status record reports the lock losses and how long they lasted, the watchdog
+resets, the uptime and the time since the last reset, and the 12 MHz measured against X501
+(`host/selftest.py --sensors`; `--lock-test` drops the lock on purpose). LOCKED also goes to
+DIP pin 6 for the XIAO. How the lock is watched:
+[docs/cmoda7-board.md](../docs/cmoda7-board.md#watching-the-plls-lock).
 
 Until 2026-12-12 (clock step 1): an MMCM made 98.3077 MHz from the 12 MHz (12 × 53.25 /
 6.5), with 2048 clocks per output sample; step 2 (plan D's frequencies from the 12 MHz)
@@ -130,7 +133,7 @@ was skipped.
 
 `build.sh` prints the pins as placed, the resources, the PLL settings, the clocks and
 the timing summary, and fails if Vivado fails, DRC reports an error, a pin is not where
-`cmoda7.xdc` puts it, an output register or serializer is not in its IOB, or any setup or hold slack
+`cmoda7.xdc` puts it, `cmoda7.xdc` names a cell or pin the design does not have, an output register or serializer is not in its IOB, or any setup or hold slack
 is negative. Products in `cmoda7/build/` (git-ignored): `cmoda7_top.bit`,
 `cmoda7_top.mcs` (4 MB, SPI x4) and the reports.
 
@@ -301,4 +304,16 @@ rate.
 setup +2.344 ns, hold +0.009 ns, 4,851 LUTs, 9 block RAM tiles, 16 DSPs. Written to the flash
 after the XIAO's firmware from the same sources and booted from it: `--sensors`, the full
 `host/selftest.py` with audio at every rate (no record lost) and `esp32/host/check_api.py`
-pass.
+pass. **Two-hour soak** of this format (build `84b04f0`, `host/soak.py`): 7,175 s of audio
+checked, error at most -98.6 dBFS, 84,934 records, 179 EQ uploads; it **failed** on two PLL lock
+losses within a second, 1 h 51 min in, with both rails normal
+([control-board.md](../docs/control-board.md#rail-results)).
+
+2026-12-24, **status format 7** (minimum, average and maximum of the supplies, the lock monitor
+on CFGMCLK, the lock on DIP pin 6, the `B` test), a build with uncommitted changes on commit
+2d1794f: setup +1.905 ns, hold +0.015 ns, 5,425 LUTs (26.1 %), 7,896 registers, 9 block RAM
+tiles, 16 DSPs. Written to the flash after the XIAO's firmware and booted from it: `--sensors`,
+the full `host/selftest.py` with audio at every rate, `esp32/host/check_api.py`, and the lock test
+from both sides pass. In the lock test the PLL locked again 12 to 14 µs after its reset ended;
+100 ms set off the watchdog 6 times, as calculated. CFGMCLK runs at 65.9 MHz, the USB chip's
+12 MHz reads 1.7 to 2.2 ppm low against X501. Not checked yet: the wire from DIP pin 6.

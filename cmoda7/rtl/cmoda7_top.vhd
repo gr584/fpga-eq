@@ -14,6 +14,8 @@
 --   ctl_rxd    C15  DIP pin 5 (pio5) <- XIAO D9 through R401 1 kohm; pull-up
 --   ctl_txd    K3   DIP pin 4 (pio4) -> XIAO D10 through R402 1 kohm; register in
 --                   the IOB (both on pio27/pio26, T3/R3, until 2026-12-14)
+--   pll_lock_o H1   DIP pin 6 (pio6) -> XIAO D8 through R407 1 kohm: the PLL's LOCKED,
+--                   with no register (as LD2)
 --   btn        A18  BTN0, high when pressed: cycles the input 1 -> 2 -> 3 -> 1
 --   spdif_in1  G17  JA-1 (row 1, position 1) through the board's 200 ohm; pull-up
 --   spdif_out1 N18  JA-3 (row 1, position 3) through 200 ohm; OSERDESE2 in the IOB
@@ -44,10 +46,11 @@
 -- Reset: held until the PLL reports lock (synchronised) plus 256 clocks.
 --
 -- Board sensors (in every status record, cmoda7_sensors): the XADC's temperature and supplies, DIP
--- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the board's 12 MHz
--- counted against the core clock (so against X501), the PLL's lock losses and watchdog
--- resets, the git commit the bitstream was built from (set by cmoda7/build.sh), and the
--- seconds since configuration and since the last lock loss.
+-- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the supplies' lowest,
+-- average and highest value since the last record, the board's 12 MHz and the watchdog's
+-- clock counted against the core clock (so against X501), the PLL's lock losses, how long
+-- they lasted and the watchdog resets, the git commit the bitstream was built from (set by
+-- cmoda7/build.sh), and the seconds since configuration and since the last lock loss.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -72,6 +75,7 @@ entity cmoda7_top is
     uart_txd   : out std_logic;
     ctl_rxd    : in  std_logic;         -- DIP pio5
     ctl_txd    : out std_logic;         -- DIP pio4
+    pll_lock_o : out std_logic;         -- DIP pio6
     btn        : in  std_logic;         -- BTN0, high = pressed
     spdif_in1  : in  std_logic;         -- JA-1
     spdif_in2  : in  std_logic;         -- DIP pio21
@@ -94,7 +98,10 @@ architecture rtl of cmoda7_top is
   constant OUT_DV  : natural := 1888;        -- 4 x 1888 = 128 UI of 59 serializer bits
 
   signal clk, clk_ser, rst, pll_locked : std_logic;
-  signal n_loss, n_wd : unsigned(31 downto 0);
+  signal clk_mon, snap, tst_go : std_logic;
+  signal tst_len : unsigned(23 downto 0);
+  signal n_loss, n_wd, last_out, max_out : unsigned(31 downto 0);
+  signal n_test : unsigned(15 downto 0);
   signal clk12 : std_logic;
   signal sens  : std_logic_vector(8 * LEN_SENS - 1 downto 0);
 
@@ -107,7 +114,8 @@ architecture rtl of cmoda7_top is
   signal spdif_o4           : std_logic_vector(3 downto 0);
   signal txd                : std_logic;
   signal utx_reg, ctx_reg   : std_logic := '1';
-  signal led_reg            : std_logic_vector(3 downto 0) := (others => '0');
+  -- LD1 off, the RGB LED off (low = on) until the clock runs
+  signal led_reg            : std_logic_vector(3 downto 0) := "1110";
   attribute keep : string;
   attribute iob  : string;
   attribute keep of utx_reg, ctx_reg : signal is "true";
@@ -117,7 +125,9 @@ begin
   u_clk : entity work.cmoda7_clock
     port map (
       osc_pin => clk50m, clk => clk, clk_ser => clk_ser, rst => rst,
-      locked => pll_locked, n_loss => n_loss, n_wd => n_wd);
+      locked => pll_locked, clk_mon => clk_mon, tst_go => tst_go, tst_len => tst_len,
+      n_loss => n_loss, n_wd => n_wd, n_test => n_test,
+      last_out => last_out, max_out => max_out);
 
   u_core : entity work.eq_board_core
     generic map (
@@ -127,15 +137,17 @@ begin
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd,
       btn_n => not btn,
       spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => open,
-      spdif_out4 => spdif_o4, led => led, sens => sens);
+      spdif_out4 => spdif_o4, led => led, sens => sens,
+      snap => snap, tst_go => tst_go, tst_len => tst_len);
 
   u_bufg12 : BUFG port map (I => clk12m, O => clk12);
 
   u_sens : entity work.cmoda7_sensors
     generic map (G_CLK_HZ => CLK_HZ)
     port map (
-      clk => clk, rst => rst, clk_ref => clk12, pll_lock => pll_locked,
-      n_loss => n_loss, n_wd => n_wd,
+      clk => clk, rst => rst, clk_ref => clk12, clk_mon => clk_mon, snap => snap,
+      n_loss => n_loss, n_wd => n_wd, n_test => n_test,
+      last_out => last_out, max_out => max_out,
       vauxp4 => vauxp4, vauxn4 => vauxn4, vauxp12 => vauxp12, vauxn12 => vauxn12,
       sens => sens);
 
@@ -184,6 +196,7 @@ begin
   ctl_txd    <= ctx_reg;
   led1       <= led_reg(0);
   led2       <= pll_locked;
+  pll_lock_o <= pll_locked;
   led_r      <= led_reg(1);
   led_g      <= led_reg(2);
   led_b      <= led_reg(3);

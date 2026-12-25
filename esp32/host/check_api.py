@@ -11,9 +11,12 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
-  board sensors in units match selftest_proto.Sensors for the same record.
+  board sensors in units match selftest_proto.Sensors for the same record;
+- the monitor: the FPGA runs, its lock wire, its supplies over the last second.
 On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ;
 the input and bypass are restored at the end, the uploaded EQ bank is not.
+--lock-test also drops the PLL's lock on purpose (three times), which stops the audio and
+resets every setting.
 """
 
 from __future__ import annotations
@@ -90,20 +93,81 @@ def compare_record(api: Api) -> None:
     compare_sensors(s, rec["sensors"])
 
 
+def check_window(w, lo: float, hi: float, what: str) -> None:
+    ok = isinstance(w, dict) and lo <= w["min"] <= w["avg"] <= w["max"] <= hi
+    check(ok, f"{what}: " + (f"{w['avg']:.4f} V ({w['min']:.4f}..{w['max']:.4f})" if w else "none")
+          + f" within {lo}..{hi} V")
+
+
 def check_xiao(st: dict) -> None:
     x = st.get("xiao") or {}
     check(isinstance(x.get("uptime_s"), (int, float)) and x["uptime_s"] >= 0,
-          f"XIAO uptime {x.get('uptime_s')} s")
+          f"XIAO uptime {x.get('uptime_s')} s, last reset: {x.get('last_reset')}")
     t = x.get("temperature_c")
     check(t is not None and 0 < t < 90, f"XIAO temperature {t} degC (0..90)")
-    for key, name, lo, hi in (("rail_5v_v", "5 V rail (D1)", 4.5, 5.5),
-                              ("rail_3v3_v", "3.3 V rail (D2)", 3.135, 3.465)):
-        v = x.get(key)
-        # the ADC's full range through the divider; outside the rail's own limits is only
-        # a note, because without the dividers the pins float
-        check(isinstance(v, (int, float)) and 0 <= v < 7, f"XIAO {name}: {v} V")
-        if isinstance(v, (int, float)) and not lo <= v <= hi:
-            print(f"      note: {name} outside {lo}..{hi} V (dividers not fitted?)")
+    # the ADC's full range through the divider; outside the rail's own limits is only a note,
+    # because without the dividers the pins float
+    for key, name, lo, hi in (("rail_5v", "5 V rail (D1)", 4.5, 5.5),
+                              ("rail_3v3", "3.3 V rail (D2)", 3.135, 3.465)):
+        w, low = x.get(f"{key}_v"), x.get(f"{key}_lowest_v")
+        check_window(w, 0, 7, f"XIAO {name}")
+        if w:
+            check(low is not None and low <= w["min"], f"  its lowest since the start: {low} V")
+            if not (lo <= w["min"] and w["max"] <= hi):
+                print(f"      note: {name} outside {lo}..{hi} V (dividers not fitted?)")
+
+
+def check_monitor(st: dict) -> None:
+    m, k = st["monitor"], st["link"]
+    check(m["state"] == "running" and not k["stale"] and k["age_ms"] < 500 and m["uart_output_on"],
+          f"the FPGA is {m['state']}, its record {k['age_ms']} ms old")
+    w = m["lock_wire"]
+    if k["transport"] == "uart":
+        print(f"      lock wire {'high' if w['high'] else 'LOW'}, {w['dips']} dips, last "
+              f"{w['last_us']} us, longest {w['longest_us']} us, cut off {w['cut_offs']} times"
+              + ("" if w["driven"] else " (not connected)"))
+        if w["driven"]:
+            check(w["high"], "the lock wire is high")
+    check(len(m["events"]) == min(m["events_total"], 12), f"{m['events_total']} events logged")
+    for e in m["events"]:
+        print(f"      {e}")
+    n = st["fpga_sensors"]
+    if n:                                               # over the last second
+        for key, lo, hi in (("dip15_v", 3.135, 3.465), ("vccint_v", 0.95, 1.05),
+                            ("vccaux_v", 1.71, 1.89), ("vccbram_v", 0.95, 1.05)):
+            check_window(n[key], lo, hi, f"FPGA {key[:-2]}, last second")
+
+
+def lock_test(api: Api, cycles: int) -> None:
+    """Hold the PLL in reset for `cycles` of the watchdog's clock and check what the XIAO
+    makes of it, on its own wire and from the records."""
+    code, a = api.call("GET", "/api/status")
+    if not a["fpga_sensors"]["watchdog_clock_hz"]:
+        time.sleep(2.0)
+        a = api.call("GET", "/api/status")[1]
+    f = a["fpga_sensors"]["watchdog_clock_hz"]
+    hold_us = cycles / f * 1e6
+    # the reset takes the answer with it: a record from after it, or none within the time
+    code, _ = api.call("POST", "/api/debug/commands", {"commands": [["B", cycles]]})
+    check(code in (200, 504), f"lock test of {hold_us:.1f} us sent")
+    time.sleep(1.0)
+    b = api.call("GET", "/api/status")[1]
+    m, w0, w1 = b["monitor"], a["monitor"]["lock_wire"], b["monitor"]["lock_wire"]
+    e = next((e for e in m["events"] if e["kind"] == "lock_lost"), None)
+    check(m["events_total"] > a["monitor"]["events_total"] and e is not None and e["ago_s"] <= 2,
+          "  the loss is in the event list")
+    if e is None:
+        return
+    print(f"      {e}")
+    check(e["losses"] == 1 and e["lock_tests"] == 1, "  as one loss, by a test")
+    check(e["outage_us"] is not None and hold_us - 1 <= e["outage_us"],
+          f"  unlocked for {e['outage_us']} us by the FPGA's count")
+    if b["link"]["transport"] == "uart" and w0["driven"]:
+        check(w1["dips"] == w0["dips"] + 1 and e["wire_us"] == w1["last_us"], "  one dip on the wire")
+        # the FPGA's clock is known to about 0.1 % (it drifts); its count is good to 3 cycles
+        check(abs(w1["last_us"] - e["outage_us"]) <= 0.2 + 0.005 * e["outage_us"],
+              f"  the wire's time agrees: {w1['last_us']} us")
+    check(b["fpga"]["input"] == 1, "  the settings are the defaults again")
 
 
 def compare_sensors(s: sp.Status, d: dict | None) -> None:
@@ -112,27 +176,27 @@ def compare_sensors(s: sp.Status, d: dict | None) -> None:
     if n is None or d is None:
         check(n is None and d is None, "no board sensors in the record, none in the API")
         return
-    osc = n.osc_hz(clk) if n.osc_ok and n.osc_count else None
-    ref = n.ref_hz(clk) if n.osc_ok and n.osc_count else None
-    py = {"build": n.build,
-          "uptime_s": n.uptime_s, "since_reset_s": n.since_reset_s, "xadc_valid": n.xadc_ok,
-          "temperature_c": n.temp_c, "vccint_v": n.vccint, "vccaux_v": n.vccaux,
-          "vccbram_v": n.vccbram, "dip15_v": n.dip_v(15), "dip16_v": n.dip_v(16),
-          "dip15_full_scale": n.dip_full_scale(15), "dip16_full_scale": n.dip_full_scale(16),
-          "count_valid": n.osc_ok, "oscillator_hz": osc,
-          "oscillator_ppm": None if osc is None else (osc / sp.OSC_NOMINAL_HZ - 1) * 1e6,
-          "ref_12mhz_hz": ref, "pll_locked": n.pll_locked,
-          "pll_lock_losses": n.pll_losses, "watchdog_resets": n.wd_resets}
-    if not n.xadc_ok:
-        for k in ("temperature_c", "vccint_v", "vccaux_v", "vccbram_v", "dip15_v", "dip16_v"):
-            py[k] = None
+    py = {"build": n.build, "uptime_s": n.uptime_s, "since_reset_s": n.since_reset_s,
+          "temperature_c": n.temp_c if n.xadc_ok else None,
+          "dip16_v": n.dip16_v if n.xadc_ok else None,
+          "dip15_full_scale": bool(n.readings and n.rail("dip15").full_scale),
+          "ref_12mhz_hz": n.ref_hz(clk), "ref_12mhz_ppm": n.ref_ppm(clk),
+          "watchdog_clock_hz": n.mon_hz(clk),
+          "pll_lock_losses": n.pll_losses, "watchdog_resets": n.wd_resets,
+          "lock_tests": n.lock_tests, "last_outage_cycles": n.last_out,
+          "longest_outage_cycles": n.max_out}
+    for name in sp.RAILS:
+        r = n.rail(name)
+        py[f"{name}_v"] = None if r is None else {"min": r.lo, "avg": r.avg, "max": r.hi}
 
     def same(a, b):
+        if isinstance(a, dict) and isinstance(b, dict):
+            return a.keys() == b.keys() and all(same(a[k], b[k]) for k in a)
         if isinstance(a, float) and isinstance(b, (int, float)):
             return abs(a - b) <= 1e-9 * max(1.0, abs(a))
         return a == b
 
-    bad = [k for k in py if not same(py[k], d.get(k))]
+    bad = [k for k in py.keys() | d.keys() if k not in py or k not in d or not same(py[k], d[k])]
     check(not bad, "the firmware's sensor values equal selftest_proto.Sensors"
           + (f" (differs: {bad})" if bad else ""))
     print(f"      {n.line(clk)}")
@@ -225,6 +289,8 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", default="eq.local")
     ap.add_argument("--timeout", type=float, default=10.0)
+    ap.add_argument("--lock-test", action="store_true",
+                    help="also drop the PLL's lock (100, 100,000 and 7,000,000 cycles)")
     args = ap.parse_args()
     api = Api(args.host, args.timeout)
 
@@ -237,10 +303,16 @@ def main() -> int:
 
     compare_record(api)
     check_xiao(st)
+    check_monitor(st)
     original_input = check_input(api)
     original_bypass = check_bypass(api)
     check_upload(api)
     compare_record(api)   # again, with non-zero counters, CRC and bank
+
+    if args.lock_test:
+        for cycles in (100, 100_000, 7_000_000):
+            lock_test(api, cycles)
+            time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
 
     api.call("PUT", "/api/input", {"input": original_input})
     api.call("PUT", "/api/bypass", {"bypass": original_bypass})

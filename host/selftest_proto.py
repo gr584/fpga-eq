@@ -11,7 +11,7 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-The only type is the status record 'T' (0x54), format 6, len 100 (Status, Sensors; the
+The only type is the status record 'T' (0x54), format 7, len 140 (Status, Sensors; the
 layout is RECORD below), sent every 4096 outputs (85 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
@@ -31,6 +31,9 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
     'T' send a status record now (flagged `requested`; to both ports)
+    'B' 1 <= d < 2^24: lock test, hold the board's PLL in reset for d cycles of CFGMCLK
+        (about 15 ns each, Sensors.mon_hz()); the design then starts from its defaults, so
+        nothing answers this command. More than 2^20 cycles sets off the watchdog too
     'C' clear the error counters
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
@@ -70,7 +73,7 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-ST_VERSION = 6
+ST_VERSION = 7
 # The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
 # "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
 # cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
@@ -88,10 +91,14 @@ RECORD = struct.Struct("<"
                        "I"      # 56 EQ CRC-32
                        "2B"     # 60 EQ commits, EQ state
                        "2B"     # 62 sensors: flags, gate (log2)
-                       "6H"     # 64 XADC results
-                       "6I")    # 76 12 MHz count, build, uptime, since reset, losses, wd
+                       "4H"     # 64 temperature, DIP 16, lock tests, readings
+                       "8H"     # 72 lowest, highest: DIP 15, VCCINT, VCCAUX, VCCBRAM
+                       "4I"     # 88 sums, in the same order
+                       "2I"     # 104 cycles of the 12 MHz, of CFGMCLK
+                       "3I"     # 112 build, uptime, since reset
+                       "4I")    # 124 losses, watchdog, last and longest time unlocked
 LEN_STATUS = RECORD.size
-assert LEN_STATUS == 100
+assert LEN_STATUS == 140
 LEN_MAX = 200           # longer 'T' packets are taken for garbage, not for another format
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
@@ -228,17 +235,22 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse the payload of a format 6 record."""
+        """Parse the payload of a format 7 record."""
         (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
          ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
          eq_size, eq_crc_, commits, eq, sflags, gate_log2, *sens) = RECORD.unpack(p)
         sensors = None
         if sflags & 0x80:
-            count, build, up, since, losses, wd = sens[6:]
+            temp, dip16, tests, n = sens[:4]
+            win, sums = sens[4:12], sens[12:16]
+            refc, monc, build, up, since, losses, wd, last, longest = sens[16:]
             sensors = Sensors(
-                xadc_ok=bool(sflags & 1), osc_ok=bool(sflags & 2), pll_locked=bool(sflags & 4),
-                gate=1 << gate_log2, raw=tuple(sens[:6]), osc_count=count, build_id=build,
-                uptime_s=up, since_reset_s=since, pll_losses=losses, wd_resets=wd)
+                xadc_ok=bool(sflags & 1), count_ok=bool(sflags & 2), gate_log2=gate_log2,
+                temp_raw=temp, dip16_raw=dip16, lock_tests=tests, readings=n,
+                win=tuple((win[2 * i], win[2 * i + 1], sums[i]) for i in range(4)),
+                ref_count=refc, mon_count=monc, build_id=build, uptime_s=up,
+                since_reset_s=since, pll_losses=losses, wd_resets=wd, last_out=last,
+                max_out=longest)
         return cls(
             seq=seq, version=version,
             rx_locked=bool(flags & 1), track_locked=bool(flags & 2), muted=bool(flags & 4),
@@ -318,9 +330,14 @@ class Status:
 DIP_AIN_DIVIDER = 3.32
 
 
-# Clock plan D on the Cmod A7: the system clock is the 50 MHz oscillator X501 through a
-# PLL; the board sensors count the board's 12 MHz against it.
-OSC_NOMINAL_HZ = 50_000_000
+# The rails with a window of readings, in record order: name -> volts at full scale (AMD
+# UG480: supplies 3 V, auxiliary inputs 1 V, here behind the divider).
+RAILS = {"dip15": DIP_AIN_DIVIDER, "vccint": 3.0, "vccaux": 3.0, "vccbram": 3.0}
+FULL_SCALE = 0xFFF0         # a reading of 4095: the pin is at 3.32 V or above
+
+
+# The system clock is the 50 MHz oscillator X501 through a PLL (clock plan D). It is the
+# reference here: the board's 12 MHz (the USB chip's) is measured against it.
 REF_NOMINAL_HZ = 12_000_000
 
 
@@ -335,89 +352,101 @@ def build_name(build_id: int) -> str | None:
     return f"{build_id & 0xFFFFFFF:07x}" + ("-dirty" if kind == 0xD else "")
 
 
+@dataclass(frozen=True)
+class Reading:
+    """A rail over a window, in volts."""
+    lo: float
+    avg: float
+    hi: float
+    full_scale: bool            # it reached the end of the range: hi and avg may be too low
+
+
 @dataclass
 class Sensors:
-    """The board sensors in a status record (bytes 62..99; cmoda7/rtl/cmoda7_sensors.vhd).
+    """The board sensors in a status record (bytes 62..139; cmoda7/rtl/cmoda7_sensors.vhd).
 
-    The count compares the board's 12 MHz with the system clock, which comes from X501
-    (clock plan D): X501 = 12 MHz * gate / count * 50 MHz / clk_hz, with the 12 MHz as the
-    reference.
-
-    Conversions (AMD UG480, the 7-series XADC): temperature = code * 503.975 / 4096 -
-    273.15 degC; supplies = code / 4096 * 3 V; auxiliary inputs = code / 4096 * 1 V
-    (unipolar), times DIP_AIN_DIVIDER at the DIP pin. A pin voltage of 3.32 V or more
-    reads as full scale (code 4095)."""
-    xadc_ok: bool               # the XADC results are valid
-    osc_ok: bool                # the count is valid (a gate completed)
-    pll_locked: bool
-    gate: int                   # system clock cycles
-    raw: tuple                  # XADC result registers (12-bit result in bits 15..4):
-                                # temperature, VCCINT, VCCAUX, VCCBRAM, DIP 15, DIP 16
-    osc_count: int              # 12 MHz cycles in the last gate
+    Readings are XADC result registers, 65536 = full scale (AMD UG480: temperature = raw /
+    65536 * 503.975 - 273.15 degC; volts: RAILS). For the four rails a record carries the
+    lowest and highest reading and the sum of all since the record before."""
+    xadc_ok: bool               # XADC results have been read since the last reset
+    count_ok: bool              # the two clock counts are valid (a gate completed)
+    gate_log2: int              # the gate: 2^n system clock cycles
+    temp_raw: int               # temperature, DIP pin 16: the latest reading
+    dip16_raw: int
+    lock_tests: int             # 'B' commands since configuration, mod 65536
+    readings: int               # in the window
+    win: tuple                  # per rail (RAILS' order): lowest, highest, sum
+    ref_count: int              # cycles in the gate: the board's 12 MHz
+    mon_count: int              # CFGMCLK, the clock of the watchdog and the lock monitor
     build_id: int               # build_name()
     uptime_s: int               # since configuration
     since_reset_s: int          # since the design's last reset: the last lock loss, or
                                 # configuration if there was none
     pll_losses: int             # PLL lock losses since configuration
     wd_resets: int              # watchdog resets of the PLL since configuration
+    last_out: int               # how long the PLL was unlocked at the last loss, in CFGMCLK
+    max_out: int                # cycles (outage_s()), and at the longest one
 
     @property
     def build(self) -> str | None:
         return build_name(self.build_id)
 
-    def code(self, i: int) -> int:
-        return self.raw[i] >> 4
-
     @property
     def temp_c(self) -> float:
-        return self.code(0) * 503.975 / 4096 - 273.15
+        return self.temp_raw / 65536 * 503.975 - 273.15
 
     @property
-    def vccint(self) -> float:
-        return self.code(1) / 4096 * 3.0
+    def dip16_v(self) -> float:
+        return self.dip16_raw / 65536 * DIP_AIN_DIVIDER
 
-    @property
-    def vccaux(self) -> float:
-        return self.code(2) / 4096 * 3.0
+    def rail(self, name: str) -> Reading | None:
+        """A rail (RAILS) over the window; None if it holds no reading."""
+        if not self.readings:
+            return None
+        lo, hi, total = self.win[list(RAILS).index(name)]
+        k = RAILS[name] / 65536
+        return Reading(lo * k, total / self.readings * k, hi * k, hi >= FULL_SCALE)
 
-    @property
-    def vccbram(self) -> float:
-        return self.code(3) / 4096 * 3.0
+    def _hz(self, count: int, clk_hz: float) -> float | None:
+        return count * clk_hz / 2 ** self.gate_log2 if self.count_ok else None
 
-    def dip_v(self, pin: int) -> float:
-        """Voltage on DIP pin 15 or 16, through the board's divider."""
-        return self.code(4 if pin == 15 else 5) / 4096 * DIP_AIN_DIVIDER
+    def ref_hz(self, clk_hz: float) -> float | None:
+        """The board's 12 MHz, measured against X501 (the nominal system clock); 0 if it does
+        not run, None if not measured yet."""
+        return self._hz(self.ref_count, clk_hz)
 
-    def dip_full_scale(self, pin: int) -> bool:
-        return self.code(4 if pin == 15 else 5) >= 4095
+    def ref_ppm(self, clk_hz: float) -> float | None:
+        """Its deviation from 12 MHz; None if it was not measured or does not run."""
+        f = self.ref_hz(clk_hz)
+        return (f / REF_NOMINAL_HZ - 1) * 1e6 if f else None
 
-    def osc_hz(self, clk_hz: float) -> float:
-        """X501's frequency, with the board's 12 MHz as the reference."""
-        if not self.osc_count:
-            return float("nan")
-        return REF_NOMINAL_HZ * self.gate / self.osc_count * OSC_NOMINAL_HZ / clk_hz
+    def mon_hz(self, clk_hz: float) -> float | None:
+        """CFGMCLK (65 MHz nominal, +/-50 %)."""
+        return self._hz(self.mon_count, clk_hz)
 
-    def ref_hz(self, clk_hz: float) -> float:
-        """The 12 MHz measured against the nominal system clock."""
-        return self.osc_count * clk_hz / self.gate
+    def outage_s(self, cycles: int, clk_hz: float) -> float | None:
+        """last_out or max_out in seconds; None before CFGMCLK was measured (0.74 s after a
+        reset)."""
+        f = self.mon_hz(clk_hz)
+        return cycles / f if f else None
 
     def line(self, clk_hz: float) -> str:
-        def pin(n):
-            return (f">= {DIP_AIN_DIVIDER:.2f} V (full scale)" if self.dip_full_scale(n)
-                    else f"{self.dip_v(n):.3f} V")
-        x = (f"temp {self.temp_c:.1f} C, VCCINT {self.vccint:.3f} V, VCCAUX "
-             f"{self.vccaux:.3f} V, VCCBRAM {self.vccbram:.3f} V, DIP 15 {pin(15)}, "
-             f"DIP 16 {pin(16)}") if self.xadc_ok else "XADC not read yet"
-        if not self.osc_ok:
-            o = "not counted yet"
+        def rail(n):
+            r = self.rail(n)
+            return "no reading" if r is None else (f"{r.avg:.3f} V ({r.lo:.3f}..{r.hi:.3f}"
+                                                   + (", FULL SCALE)" if r.full_scale else ")"))
+        x = (f"temp {self.temp_c:.1f} C, 3.3 V rail {rail('dip15')}, VCCINT {rail('vccint')}, "
+             f"VCCAUX {rail('vccaux')}, VCCBRAM {rail('vccbram')}, DIP 16 {self.dip16_v:.3f} V, "
+             f"{self.readings} readings" if self.xadc_ok else "XADC not read yet")
+        if not self.count_ok:
+            o = "clocks not counted yet"
         else:
-            o = (f"12 MHz {self.ref_hz(clk_hz) / 1e6:.6f} MHz by the X501 clock "
-                 f"({self.osc_count} cycles in {self.gate} clocks) -> oscillator "
-                 f"{self.osc_hz(clk_hz) / 1e6:.6f} MHz")
-        return (f"sensors: {x}; {o}; PLL {'locked' if self.pll_locked else 'NOT locked'}, "
-                f"{self.pll_losses} lock losses, {self.wd_resets} watchdog resets; build "
-                f"{self.build or 'unknown'}; uptime {self.uptime_s} s, {self.since_reset_s} s "
-                "since the last reset")
+            o = (f"12 MHz {self.ref_hz(clk_hz) / 1e6:.6f} MHz against X501, watchdog clock "
+                 f"{self.mon_hz(clk_hz) / 1e6:.2f} MHz")
+        return (f"sensors: {x}; {o}; {self.pll_losses} lock losses (last {self.last_out}, longest "
+                f"{self.max_out} watchdog clock cycles), {self.wd_resets} watchdog resets, "
+                f"{self.lock_tests} lock tests; build {self.build or 'unknown'}; uptime "
+                f"{self.uptime_s} s, {self.since_reset_s} s since the last reset")
 
 
 @dataclass

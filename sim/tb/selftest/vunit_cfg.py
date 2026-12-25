@@ -8,8 +8,9 @@ parser (host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, o
 per output sample, written by the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    consecutive sequence numbers, at least two records, format version 6, and the board
-    sensor bytes of every record = the core's `sens` port (the testbench's pattern);
+    consecutive sequence numbers, at least two records, format version 7, and the board
+    sensor bytes of every record = the core's `sens` port (the testbench's pattern, and
+    the count of `snap` strobes, one per record);
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
     received channel-status fs code = the source's, no parity/coding errors, tracker
     period within 100 ppm of the NCO's exact period, command and per-port frame
@@ -112,9 +113,12 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
     ok = (p.crc_errors == 0 and p.skipped == 0 and len(p.buf) < pr.LEN_STATUS + 7 and len(st) >= 2
           and p.wrong_format == 0 and all(s.clk_hz == clk_hz for s in st)
           and [s.seq for s in st] == [i % 256 for i in range(len(st))])
-    sens = bytes((37 * i + 139) % 256 for i in range(38))      # tb_selftest's SENS_TB
-    want = pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(pr.LEN_STATUS - 39) + sens).sensors
-    if want is None or any(s.sensors != want for s in st):
+    # tb_selftest's sens port: SENS_TB, bytes 6 and 7 = the snap strobes before this record
+    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 62)]
+    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(61) + bytes(pat[:6])
+                            + n.to_bytes(2, "little") + bytes(pat[8:])).sensors
+            for n in range(len(st))]
+    if None in want or [s.sensors for s in st] != want:
         print("  FAILED: the records' sensor bytes are not the sens port's")
         ok = False
     for s in st:
@@ -536,8 +540,9 @@ def configure(vu, lib, root):
     tb.test("commands").add_config(
         name="44100Hz_to_96000Hz",
         generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),
-        # ok: I, R; bad: checksum, Q, L, W, I 0, I 4, R 6, M, V; frames: all but the checksum
-        post_check=_check(root, 5, 2, 9, 10))
+        # ok: I, R, B; bad: checksum, Q, L, W, I 0, I 4, R 6, M, V, B 0, B 2^24; frames: all
+        # but the checksum
+        post_check=_check(root, 5, 3, 11, 13))
     tb.test("robust").add_config(
         name="48000Hz_+100ppm_glitch_nonaudio",
         generics=dict(G_FS_CODE=3, G_PPM=100, G_GL_US=6000, G_NA_ON_US=8000,
@@ -556,11 +561,11 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
-    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7000, G_RUN_US=9500)
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7400, G_RUN_US=10500)
     tb.test("records").add_config(
         name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
-               G_P_T4_US=9100, G_P_T5_US=12300, G_RUN_US=15700, G_F_INC=194783098)
+               G_P_T4_US=9700, G_P_T5_US=12900, G_RUN_US=16500, G_F_INC=194783098)
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))

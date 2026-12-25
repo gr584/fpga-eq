@@ -5,23 +5,23 @@
 -- Both from the same VCO through BUFGs, so the core hands its 4-bit words to the
 -- serializers synchronously. Nothing in the design runs without X501.
 --
--- Reset: rst (synchronous to clk) is held while the PLL is not locked (LOCKED
--- synchronised into clk) and for 256 clocks after it locks; again whenever it loses lock.
+-- Reset: rst (synchronous to clk) is held while the PLL is not locked (lock_sync: a dip of
+-- LOCKED of any length counts, also while clk stands still) and for 256 clocks after it locks;
+-- again whenever it loses lock.
 --
--- locked: the PLL's LOCKED pin itself, for an LED: it needs no clock, so it shows a
--- missing or stopped oscillator, when nothing clocked can.
+-- locked: the PLL's LOCKED pin itself, for an LED and the wire to the XIAO: it needs no
+-- clock, so it shows a missing or stopped oscillator, when nothing clocked can.
 --
--- Watchdog: the PLL is reset (32 cycles) whenever it has stayed unlocked for 2^20 cycles
--- of CFGMCLK (the configuration logic's own oscillator, 65 MHz nominal, +/-50 %, from
--- STARTUPE2: 10.7 to 32 ms), so it locks again after the oscillator starts late or comes
--- back. That clock is independent of X501 and of the board's 12 MHz. The PLL locks in
--- well under 1 ms (it did in the trial build on the board, 2026-12-12), so the watchdog
--- does nothing while X501 runs.
+-- Everything that watches the lock is in rtl/common/lock_monitor.vhd and runs on CFGMCLK, the
+-- configuration logic's own oscillator (65 MHz nominal, +/-50 %, from STARTUPE2), which is
+-- independent of X501 and of the board's 12 MHz: the loss counter, the time each loss lasted,
+-- the test that holds the PLL in reset (the 'B' command), and the watchdog. The watchdog
+-- resets the PLL (32 cycles) whenever it has stayed unlocked for 2^20 cycles (10.7 to 32 ms),
+-- so it locks again after the oscillator starts late or comes back. By itself the PLL locks
+-- again in well under 1 ms, so the watchdog does nothing while X501 runs.
 --
--- Counters (32 bits, in the clk domain; neither is cleared by rst, only by
--- configuration, so a lock loss does not erase its own count):
---   n_loss: relocks after the first lock = lock losses survived
---   n_wd:   watchdog resets of the PLL (Gray-coded across from CFGMCLK)
+-- clk_mon: CFGMCLK, for the board sensors, which measure its frequency (it turns the outage
+-- times into seconds, and shows that the watchdog's clock runs).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -36,8 +36,15 @@ entity cmoda7_clock is
     clk_ser : out std_logic;              -- 362.5 MHz
     rst     : out std_logic;              -- synchronous to clk
     locked  : out std_logic;              -- the PLL's LOCKED, unregistered
-    n_loss  : out unsigned(31 downto 0);  -- clk domain
-    n_wd    : out unsigned(31 downto 0)   -- clk domain
+    clk_mon : out std_logic;              -- CFGMCLK, 65 MHz +/-50 %
+    -- lock_monitor's, all in the clk domain
+    tst_go  : in  std_logic;              -- test: hold the PLL in reset ...
+    tst_len : in  unsigned(23 downto 0);  -- ... for this many clk_mon cycles
+    n_loss  : out unsigned(31 downto 0);  -- lock losses since configuration
+    n_wd    : out unsigned(31 downto 0);  -- watchdog resets
+    n_test  : out unsigned(15 downto 0);  -- resets by the test
+    last_out : out unsigned(31 downto 0); -- time unlocked at the last loss, clk_mon cycles
+    max_out  : out unsigned(31 downto 0)  -- the longest one
   );
 end entity;
 
@@ -46,28 +53,14 @@ architecture rtl of cmoda7_clock is
   signal clk_i : std_logic;
 
   -- clk domain
-  signal lock_sync : std_logic_vector(1 downto 0) := (others => '0');
+  signal lk        : std_logic;
   signal rst_cnt   : unsigned(7 downto 0) := (others => '0');
   signal rst_i     : std_logic := '1';
   -- The reset reaches several thousand flip-flops; let synthesis replicate it.
   attribute max_fanout : integer;
   attribute max_fanout of rst_i : signal is 128;
-  signal lk_prev   : std_logic := '0';
-  signal lk_ever   : std_logic := '0';
-  signal loss_cnt  : unsigned(31 downto 0) := (others => '0');
-  signal wd_s1, wd_s2 : std_logic_vector(31 downto 0) := (others => '0');
-  signal wd_bin    : unsigned(31 downto 0) := (others => '0');
 
-  -- CFGMCLK domain
   signal cfgmclk_u, cfgmclk : std_logic;
-  signal wl_s      : std_logic_vector(1 downto 0) := (others => '0');
-  signal wl_wait   : unsigned(19 downto 0) := (others => '0');
-  signal wl_pulse  : unsigned(4 downto 0) := (others => '0');
-  signal wd_cnt    : unsigned(31 downto 0) := (others => '0');
-  signal wd_gray   : std_logic_vector(31 downto 0) := (others => '0');
-
-  attribute ASYNC_REG : string;
-  attribute ASYNC_REG of lock_sync, wd_s1, wd_s2, wl_s : signal is "TRUE";
 begin
 
   u_pll : PLLE2_BASE
@@ -88,11 +81,13 @@ begin
   locked <= pll_lock;
 
   -- Reset from the lock: held for 256 clocks after lock.
+  u_lk : entity work.lock_sync
+    port map (clk => clk_i, lock_a => pll_lock, lk => lk);
+
   p_rst : process (clk_i)
   begin
     if rising_edge(clk_i) then
-      lock_sync <= lock_sync(0) & pll_lock;
-      if lock_sync(1) = '0' then
+      if lk = '0' then
         rst_cnt <= (others => '0');
         rst_i   <= '1';
       elsif rst_cnt /= 255 then
@@ -104,35 +99,6 @@ begin
     end if;
   end process;
 
-  -- Lock losses, counted at the relock (while unlocked the clock may not run), and the
-  -- watchdog's count from CFGMCLK. No reset: both start from configuration.
-  p_cnt : process (clk_i)
-    variable b : std_logic_vector(31 downto 0);
-  begin
-    if rising_edge(clk_i) then
-      lk_prev <= lock_sync(1);
-      if lock_sync(1) = '1' and lk_prev = '0' then
-        if lk_ever = '1' then
-          loss_cnt <= loss_cnt + 1;
-        end if;
-        lk_ever <= '1';
-      end if;
-      wd_s1 <= wd_gray;
-      wd_s2 <= wd_s1;
-      b(31) := wd_s2(31);
-      for i in 30 downto 0 loop
-        b(i) := b(i + 1) xor wd_s2(i);
-      end loop;
-      wd_bin <= unsigned(b);
-    end if;
-  end process;
-
-  n_loss <= loss_cnt;
-  n_wd   <= wd_bin;
-
-  ---------------------------------------------------------------------------
-  -- Watchdog on CFGMCLK
-  ---------------------------------------------------------------------------
   u_startup : STARTUPE2
     generic map (PROG_USR => "FALSE", SIM_CCLK_FREQ => 0.0)
     port map (
@@ -143,28 +109,13 @@ begin
 
   u_bufg_cfg : BUFG port map (I => cfgmclk_u, O => cfgmclk);
 
-  pll_rst <= '1' when wl_pulse /= 0 else '0';
+  clk_mon <= cfgmclk;
 
-  p_wd : process (cfgmclk)
-    variable n : unsigned(31 downto 0);
-  begin
-    if rising_edge(cfgmclk) then
-      wl_s <= wl_s(0) & pll_lock;
-      if wl_pulse /= 0 then
-        wl_pulse <= wl_pulse - 1;
-      end if;
-      if wl_s(1) = '1' or wl_pulse /= 0 then
-        wl_wait <= (others => '0');
-      elsif wl_wait = 2 ** 20 - 1 then
-        wl_wait  <= (others => '0');
-        wl_pulse <= (others => '1');
-        n        := wd_cnt + 1;
-        wd_cnt   <= n;
-        wd_gray  <= std_logic_vector(n xor shift_right(n, 1));
-      else
-        wl_wait <= wl_wait + 1;
-      end if;
-    end if;
-  end process;
+  u_mon : entity work.lock_monitor
+    port map (
+      clk_mon => cfgmclk, lock_a => pll_lock, pll_rst => pll_rst,
+      clk => clk_i, rst => rst_i, tst_go => tst_go, tst_len => tst_len,
+      n_loss => n_loss, n_wd => n_wd, n_test => n_test,
+      last_out => last_out, max_out => max_out);
 
 end architecture;

@@ -33,6 +33,9 @@ bool fpga_link_last_packet(uint8_t buf[FPGA_PACKET_LEN], fpga_status_t *st);
 /* The last command frames sent, oldest first; returns how many (at most `max`). */
 size_t fpga_link_last_commands(uint8_t frames[][FPGA_CMD_LEN], size_t max);
 
+/* Drive the output to the FPGA, or leave its pin alone (monitor: an FPGA without power). */
+void fpga_link_tx_enable(bool on);
+
 typedef bool (*fpga_check_fn)(const fpga_status_t *st, void *arg);
 
 /* Send the commands cmds[i] with values[i], then 'T', and wait up to timeout_ms for a

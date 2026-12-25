@@ -22,6 +22,7 @@
 
 #include "board.h"
 #include "fpga_link.h"
+#include "monitor.h"
 #include "ota.h"
 #include "web.h"
 #include "wifi.h"
@@ -43,6 +44,8 @@ static void log_app(void)
 void app_main(void)
 {
     log_app();
+    ESP_LOGI(TAG, "last reset: %s", board_reset_reason());
+    monitor_init();
     board_init();
 
     /* The Wi-Fi driver needs NVS (calibration data) even with credentials in RAM. */
@@ -56,6 +59,7 @@ void app_main(void)
     ESP_ERROR_CHECK(esp_event_loop_create_default());
 
     fpga_link_start();
+    monitor_start();
     wifi_start();
     web_start();
 

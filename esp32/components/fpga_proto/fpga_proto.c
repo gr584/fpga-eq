@@ -138,17 +138,25 @@ void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t p[FPGA_STA
     }
     s->xadc_ok = p[62] & 1;
     s->count_ok = p[62] & 2;
-    s->pll_locked = p[62] & 4;
     s->gate_log2 = p[63];
-    for (int i = 0; i < 6; i++) {
-        s->raw[i] = get16(&p[64 + 2 * i]);
+    s->temp_raw = get16(&p[64]);
+    s->dip16_raw = get16(&p[66]);
+    s->lock_tests = get16(&p[68]);
+    s->readings = get16(&p[70]);
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        s->win[i].lo = get16(&p[72 + 4 * i]);
+        s->win[i].hi = get16(&p[74 + 4 * i]);
+        s->win[i].sum = get32(&p[88 + 4 * i]);
     }
-    s->count = get32(&p[76]);
-    s->build_id = get32(&p[80]);
-    s->uptime_s = get32(&p[84]);
-    s->since_reset_s = get32(&p[88]);
-    s->pll_losses = get32(&p[92]);
-    s->wd_resets = get32(&p[96]);
+    s->ref_count = get32(&p[104]);
+    s->mon_count = get32(&p[108]);
+    s->build_id = get32(&p[112]);
+    s->uptime_s = get32(&p[116]);
+    s->since_reset_s = get32(&p[120]);
+    s->pll_losses = get32(&p[124]);
+    s->wd_resets = get32(&p[128]);
+    s->last_out = get32(&p[132]);
+    s->max_out = get32(&p[136]);
 }
 
 void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
@@ -196,17 +204,26 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
 
     const fpga_sensors_t *s = &st->sensors;
     if (s->present) {
-        p[62] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | s->pll_locked << 2 | 0x80);
+        p[62] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | 0x80);
         p[63] = s->gate_log2;
-        for (int i = 0; i < 6; i++) {
-            put16(&p[64 + 2 * i], s->raw[i]);
+        put16(&p[64], s->temp_raw);
+        put16(&p[66], s->dip16_raw);
+        put16(&p[68], s->lock_tests);
+        put16(&p[70], s->readings);
+        for (int i = 0; i < FPGA_RAILS; i++) {
+            put16(&p[72 + 4 * i], s->win[i].lo);
+            put16(&p[74 + 4 * i], s->win[i].hi);
+            put32(&p[88 + 4 * i], s->win[i].sum);
         }
-        put32(&p[76], s->count);
-        put32(&p[80], s->build_id);
-        put32(&p[84], s->uptime_s);
-        put32(&p[88], s->since_reset_s);
-        put32(&p[92], s->pll_losses);
-        put32(&p[96], s->wd_resets);
+        put32(&p[104], s->ref_count);
+        put32(&p[108], s->mon_count);
+        put32(&p[112], s->build_id);
+        put32(&p[116], s->uptime_s);
+        put32(&p[120], s->since_reset_s);
+        put32(&p[124], s->pll_losses);
+        put32(&p[128], s->wd_resets);
+        put32(&p[132], s->last_out);
+        put32(&p[136], s->max_out);
     }
     const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_STATUS_LEN, 0xFFFF);
     out[5 + FPGA_STATUS_LEN] = (uint8_t)(crc >> 8);
@@ -225,43 +242,66 @@ bool fpga_build_name(char out[FPGA_BUILD_NAME_MAX], uint32_t build_id)
     return true;
 }
 
-static unsigned sens_code(const fpga_sensors_t *s, int i)
+/* Volts at full scale: supplies 3 V, DIP pin 15 1 V behind the board's divider. */
+static const double RAIL_FS[FPGA_RAILS] = {FPGA_DIP_AIN_DIVIDER, 3.0, 3.0, 3.0};
+
+void fpga_window_clear(fpga_window_t *w)
 {
-    return s->raw[i] >> 4;
+    memset(w, 0, sizeof *w);
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        w->rail[i].lo = 0xFFFF;
+    }
+}
+
+void fpga_window_add(fpga_window_t *w, const fpga_sensors_t *s)
+{
+    if (!s->readings) {
+        return;
+    }
+    w->n += s->readings;
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        if (s->win[i].lo < w->rail[i].lo) {
+            w->rail[i].lo = s->win[i].lo;
+        }
+        if (s->win[i].hi > w->rail[i].hi) {
+            w->rail[i].hi = s->win[i].hi;
+        }
+        w->rail[i].sum += s->win[i].sum;
+    }
+}
+
+bool fpga_window_rail(const fpga_window_t *w, int rail, fpga_reading_t *r)
+{
+    memset(r, 0, sizeof *r);
+    if (!w->n) {
+        return false;
+    }
+    const double k = RAIL_FS[rail] / 65536;
+    r->lo = w->rail[rail].lo * k;
+    r->hi = w->rail[rail].hi * k;
+    r->avg = (double)w->rail[rail].sum / w->n * k;
+    r->full_scale = w->rail[rail].hi >= FPGA_FULL_SCALE;
+    return true;
 }
 
 double fpga_sens_temp_c(const fpga_sensors_t *s)
 {
-    return sens_code(s, FPGA_SENS_TEMP) * 503.975 / 4096 - 273.15;
+    return s->temp_raw / 65536.0 * 503.975 - 273.15;
 }
 
-double fpga_sens_supply_v(const fpga_sensors_t *s, int which)
+double fpga_sens_dip16_v(const fpga_sensors_t *s)
 {
-    return sens_code(s, which) / 4096.0 * 3.0;
-}
-
-double fpga_sens_dip_v(const fpga_sensors_t *s, int pin)
-{
-    return sens_code(s, pin == 15 ? FPGA_SENS_DIP15 : FPGA_SENS_DIP16) / 4096.0 *
-           FPGA_DIP_AIN_DIVIDER;
-}
-
-bool fpga_sens_full_scale(const fpga_sensors_t *s, int pin)
-{
-    return sens_code(s, pin == 15 ? FPGA_SENS_DIP15 : FPGA_SENS_DIP16) >= 4095;
-}
-
-double fpga_sens_osc_hz(const fpga_sensors_t *s, uint32_t clk_hz)
-{
-    if (!s->count || !clk_hz) {
-        return 0;
-    }
-    return ldexp(FPGA_REF_NOMINAL_HZ, s->gate_log2) / s->count * FPGA_OSC_NOMINAL_HZ / clk_hz;
+    return s->dip16_raw / 65536.0 * FPGA_DIP_AIN_DIVIDER;
 }
 
 double fpga_sens_ref_hz(const fpga_sensors_t *s, uint32_t clk_hz)
 {
-    return ldexp((double)s->count * clk_hz, -s->gate_log2);
+    return s->count_ok ? ldexp((double)s->ref_count * clk_hz, -s->gate_log2) : 0;
+}
+
+double fpga_sens_mon_hz(const fpga_sensors_t *s, uint32_t clk_hz)
+{
+    return s->count_ok ? ldexp((double)s->mon_count * clk_hz, -s->gate_log2) : 0;
 }
 
 void fpga_parser_init(fpga_parser_t *p)
