@@ -1,13 +1,13 @@
-"""Draw the control module's diagram for docs/control-board.md as an SVG file.
+"""Draw the control module's diagrams for docs/control-board.md as SVG files.
 
 Standard library only. Run from the repo root:
 
     uv run python docs/img/control-board/make_svgs.py
 
 Shared drawing kit: docs/img/svgkit.py (also used by docs/img/cmoda7-wiring/ and
-docs/img/daughter-boards/). The drawing sits on a white card with rounded corners, so
+docs/img/daughter-boards/). Every drawing sits on a white card with rounded corners, so
 it stays legible in dark-mode Markdown viewers. Running the script rewrites the
-drawing and deletes any other .svg in this folder. Edit the script, not the SVG.
+drawings and deletes any other .svg in this folder. Edit the script, not the SVGs.
 
 The XIAO ESP32C6 (U401) sits on the breadboard with the Cmod A7 since 2026-12-14: its
 UART1 on D10 (RX, from ctl_txd on DIP pin 4 through R402) and D9 (TX, to ctl_rxd on
@@ -15,7 +15,7 @@ DIP pin 5 through R401), the PLL's lock on D8 (from DIP pin 6 through R407,
 since 2026-12-24), its 5V pad on the Cmod's VU (DIP pin 24) with its own USB-C
 unplugged, GND on DIP pin 25 (docs/control-board.md, "On the Cmod A7").
 
-Drawings: xiao-top.
+Drawings: xiao-top, lock-wire, rail-dividers.
 """
 
 import sys
@@ -23,7 +23,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import svgkit  # noqa: E402  (docs/img/svgkit.py: Sheet, colours, pads)
-from svgkit import BORDER, INK, KINDS, MUTED, SIG, WARN, Sheet, pad  # noqa: E402
+from svgkit import (BORDER, GND, INK, KINDS, MUTED, PWR, SIG, WARN,  # noqa: E402
+                    Sheet, chip, pad)
 
 svgkit.start(Path(__file__).resolve().parent)
 
@@ -150,6 +151,77 @@ def xiao_top():
     s.save()
 
 
+def lock_wire():
+    s = Sheet("lock-wire", 900, 380, "The lock wire: the PLL's lock to the XIAO",
+              "High = the FPGA's PLL is locked. Straight from the PLL, with no register, "
+              "so it works while the FPGA's clock stands still.")
+    y, yg = 170, 280
+    c = s.block(30, 84, 300, 226, [("r", y, "6", "pll_lock_o", SIG),
+                                   ("r", yg, "25", "GND", GND)],
+                title=("Cmod A7", "DIP pins"))
+    s.text(321, y + 21, "pio6 · H1", size=12, anchor="end", color=MUTED)
+    chip(s, 48, y - 24, 104, 48, "PLL", "LOCKED")
+    s.wire((152, y), (238, y), arrow=True)
+    x = s.block(560, 84, 310, 226, [("l", y, "D8", "GPIO19", SIG),
+                                    ("l", yg, "", "GND", GND)],
+                title=("XIAO ESP32C6 (U401)", "pads"))
+    s.wire(c["6"], (446, y))
+    s.resistor(446, y, "R407", "1 kΩ")
+    s.wire((506, y), x["D8"])
+    s.wire(c["25"], x[""], net=GND)
+    # inside the XIAO: the pull-down and the capture unit
+    s.wire((628, y), (738, y), arrow=True)
+    chip(s, 740, y - 24, 116, 48, "capture", "times the edges")
+    s.dot(666, y)
+    s.resistor(666, y, "pull-down", "≈ 45 kΩ", v=True, net=GND, side="left")
+    s.wire((666, y + 60), (666, yg), (602, yg), net=GND)
+    y = s.note(24, 330, 852, [
+        "R407 sits at the XIAO, like R401 and R402. The pull-down is the ESP32-C6's own "
+        "(value unverified): it holds the pin low when the wire is open."])
+    s.h = y + 16
+    s.save()
+
+
+def rail_dividers():
+    s = Sheet("rail-dividers", 900, 500, "Measuring the rails: a 1:1 divider for each",
+              "The XIAO's ADC reads half of each rail. All resistors 10 kΩ, 1 %.")
+    y1, y2 = 150, 330           # the two dividers' top wires
+    x = s.block(640, 90, 230, 330, [("l", y1, "D1", "GPIO1", SIG),
+                                    ("l", y2, "D2", "GPIO2", SIG)],
+                title=("XIAO ESP32C6 (U401)",), title_y=116)
+    for y, ch in ((y1, "1"), (y2, "2")):
+        s.text(649, y + 21, f"ADC channel {ch}", size=12, color=MUTED)
+    for y, name, where, (ra, rb, cap), out, pin in (
+            (y1, "5 V rail (VU)", "DIP pin 24", ("R403", "R404", "C401"), "D1",
+             "2.3–2.5 V"),
+            (y2, "3.3 V rail", "row of DIP pin 15", ("R405", "R406", "C402"), "D2",
+             "1.65 V")):
+        s.text(30, y - 3, name, size=13.5, weight="600", color=PWR)
+        s.text(30, y + 14, where, size=12, color=MUTED)
+        s.wire((150, y), (220, y), net=PWR)
+        s.el.append(f'<circle cx="150" cy="{y}" r="5" fill="#ffffff" stroke="{PWR}" '
+                    f'stroke-width="2"/>')
+        s.wire((220, y), (232, y), net=PWR)
+        s.resistor(220, y, ra, "10 kΩ", net=PWR)
+        s.wire((268, y), x[out])
+        s.dot(360, y)
+        s.resistor(360, y, rb, "10 kΩ", v=True, net=GND)
+        s.ground(360, y + 60)
+        s.dot(480, y)
+        s.wire((480, y), (480, y + 10), net=GND)
+        s.capacitor(480, y + 10, cap, "100 nF", v=True, net=GND)
+        s.wire((480, y + 50), (480, y + 60), net=GND)
+        s.ground(480, y + 60)
+        s.label(560, y - 10, pin)
+    y = s.note(24, 440, 852, [
+        "Never connect a rail to D1 or D2 without its series resistor (R403, R405): the "
+        "ESP32-C6 is a 3.3 V part. C401 and C402 sit at the XIAO. The grounds are the "
+        "breadboard's GND rail (DIP pin 25)."])
+    s.h = y + 16
+    s.save()
+
+
 if __name__ == "__main__":
-    xiao_top()
+    for f in (xiao_top, lock_wire, rail_dividers):
+        f()
     svgkit.finish()

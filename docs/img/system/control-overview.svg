@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="400" viewBox="0 0 900 400" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<defs>
+<marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
+</defs>
+<rect x="1" y="1" width="898" height="398" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">EQ control: who talks to whom</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">The whole design; what is built so far is in the status at the top of the document.</text>
+<rect x="24" y="90" width="200" height="104" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="38" y="113" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Browser, phone</text>
+<text x="38" y="131" font-size="12" text-anchor="start" fill="#57606a">the web page:</text>
+<text x="38" y="147" font-size="12" text-anchor="start" fill="#57606a">bands, response plot,</text>
+<text x="38" y="162" font-size="12" text-anchor="start" fill="#57606a">presets</text>
+<rect x="24" y="240" width="200" height="104" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="38" y="263" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">PC</text>
+<text x="38" y="281" font-size="12" text-anchor="start" fill="#57606a">REW, Python scripts</text>
+<text x="38" y="299" font-size="12" text-anchor="start" fill="#57606a">debug and tests over USB</text>
+<rect x="350" y="90" width="200" height="254" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="364" y="113" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">XIAO ESP32C6</text>
+<text x="364" y="131" font-size="12" text-anchor="start" fill="#57606a">U401</text>
+<rect x="366" y="146" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="450.0" y="170.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">web server</text>
+<rect x="366" y="194" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="450.0" y="218.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">JSON API</text>
+<rect x="366" y="242" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="450.0" y="266.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">presets</text>
+<rect x="366" y="290" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="450.0" y="314.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">filter design</text>
+<rect x="676" y="90" width="200" height="254" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
+<text x="690" y="113" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">FPGA</text>
+<text x="690" y="131" font-size="12" text-anchor="start" fill="#57606a">Cmod A7</text>
+<rect x="692" y="142" width="168" height="42" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="776.0" y="168.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">command port 2</text>
+<rect x="692" y="208" width="168" height="54" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="776.0" y="232.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">coefficient banks</text>
+<text x="776.0" y="249.0" font-size="12" text-anchor="middle" fill="#57606a">shadow and active</text>
+<rect x="692" y="286" width="168" height="42" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="776.0" y="312.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">EQ</text>
+<polyline points="776,184 776,206" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="776,262 776,284" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="224,142 346,142" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="287" y="132" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">Wi-Fi, HTTP</text>
+<polyline points="224,270 346,270" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="287" y="260" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">HTTP</text>
+<text x="287" y="288" font-size="12" text-anchor="middle" fill="#57606a">the same API</text>
+<polyline points="550,158 672,158" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="613" y="148" font-size="13" text-anchor="middle" fill="#0969da" font-weight="600">UART</text>
+<text x="613" y="176" font-size="12" text-anchor="middle" fill="#57606a">commands</text>
+<polyline points="676,210 554,210" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
+<text x="613" y="228" font-size="12" text-anchor="middle" fill="#57606a">status records</text>
+<polyline points="124,344 124,376 776,376 776,344" fill="none" stroke="#57606a" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="450" y="368" font-size="12" text-anchor="middle" fill="#57606a">USB UART (FT2232HQ): stays the PC's debug and test link</text>
+</svg>

@@ -1,5 +1,5 @@
 """Shared drawing kit for the diagrams under docs/img/ (cmoda7-wiring, daughter-boards,
-control-board: each folder's make_svgs.py).
+control-board, power-supply, system: each folder's make_svgs.py).
 
 Standard library only. A folder's script sets the output folder with start(), draws
 its sheets with Sheet, and calls finish(), which deletes any other .svg in that
@@ -308,3 +308,22 @@ def pad(s, cx, cy, kind, square, r=9, num=None, size=10):
     if num is not None:
         s.text(cx, cy + size * 0.36, str(num), size=size, anchor="middle",
                weight="700", color="#ffffff" if kind == "self" else INK)
+
+
+# Block diagrams: a container with its title at the top left, and a small block
+def box(s, x, y, w, h, title, sub=None, fill="#ffffff", stroke=INK, dash=None,
+        tsize=14):
+    s.rect(x, y, w, h, rx=10, fill=fill, stroke=stroke, sw=1.6, dash=dash)
+    s.text(x + 14, y + 23, title, size=tsize, weight="600")
+    if sub:
+        s.text(x + 14, y + 41, sub, size=12, color=MUTED)
+
+
+def chip(s, x, y, w, h, title, sub=None, fill="#ffffff", dash=None):
+    s.rect(x, y, w, h, rx=7, fill=fill, stroke=INK, sw=1.4, dash=dash)
+    if sub:
+        s.text(x + w / 2, y + h / 2 - 3, title, size=13, anchor="middle", weight="600")
+        s.text(x + w / 2, y + h / 2 + 14, sub, size=12, anchor="middle", color=MUTED)
+    else:
+        s.text(x + w / 2, y + h / 2 + 5, title, size=13, anchor="middle",
+               weight="600")

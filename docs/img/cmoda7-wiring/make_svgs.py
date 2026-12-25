@@ -23,7 +23,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import svgkit  # noqa: E402  (docs/img/svgkit.py: Sheet, colours, pads)
 from svgkit import (BORDER, FILL, GND, INK, KINDS, MUTED, PWR, SIG, WARN,  # noqa: E402,F401
-                    Sheet, pad)
+                    Sheet, box, chip, pad)
 
 svgkit.start(Path(__file__).resolve().parent)
 
@@ -385,24 +385,6 @@ def ja_header():
 # Test rig overview (docs/test-rig.md)
 # ---------------------------------------------------------------------------
 GREY_PAIRS = ((-3.2, "#8c959f", "#57606a", 13), (3.2, "#8c959f", "#57606a", 17))
-
-
-def box(s, x, y, w, h, title, sub=None, fill="#ffffff", stroke=INK, dash=None,
-        tsize=14):
-    s.rect(x, y, w, h, rx=10, fill=fill, stroke=stroke, sw=1.6, dash=dash)
-    s.text(x + 14, y + 23, title, size=tsize, weight="600")
-    if sub:
-        s.text(x + 14, y + 41, sub, size=12, color=MUTED)
-
-
-def chip(s, x, y, w, h, title, sub=None, fill="#ffffff", dash=None):
-    s.rect(x, y, w, h, rx=7, fill=fill, stroke=INK, sw=1.4, dash=dash)
-    if sub:
-        s.text(x + w / 2, y + h / 2 - 3, title, size=13, anchor="middle", weight="600")
-        s.text(x + w / 2, y + h / 2 + 14, sub, size=12, anchor="middle", color=MUTED)
-    else:
-        s.text(x + w / 2, y + h / 2 + 5, title, size=13, anchor="middle",
-               weight="600")
 
 
 def _densify(pts, r=12, step=2.0):
