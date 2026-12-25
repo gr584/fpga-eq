@@ -128,6 +128,9 @@ def find_port() -> str:
 class Link:
     def __init__(self, port: str, baud: int, verbose: bool):
         self.start(verbose)
+        self.open(port, baud)
+
+    def open(self, port: str, baud: int) -> None:
         self.ser = serial.Serial(port, baud, timeout=0.02)
         try:
             self.ser.set_buffer_size(rx_size=1 << 16, tx_size=4096)

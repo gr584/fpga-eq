@@ -190,3 +190,61 @@ def test_xiao_only():
     s.on_api(_answer([{"kind": "records_stopped", "ago_s": 0, "state": "no_power"}, LOST], 2,
                      state="no_power", crc_errors=1, age_ms=2000, stale=True))
     assert s.log.problems == {"fpga event": 2, "xiao uart": 1}
+
+
+def test_usb_lost_and_back(monkeypatch):
+    """A failing serial port does not end the run, and the records missed meanwhile are not
+    counted as lost; a lock loss in that time is still found."""
+    s = _Quiet()
+    s.on_record(_status(10))
+
+    def gone(*_):
+        raise soak.serial.SerialException("gone")
+    s.link = types.SimpleNamespace(pump=gone, open=gone, parser=pr.Parser(),
+                                   ser=types.SimpleNamespace(close=lambda: None))
+    s.args.port, s.crc = "COM99", 0
+    s.xiao.take, s.xiao.ident = list, None
+    monkeypatch.setattr(soak.time, "sleep", lambda _: None)
+    s.pump(0.1)
+    s.pump(0.1)
+    assert s.usb_down and s.log.problems == {"usb": 1}
+    s.link.open = lambda *_: None
+    s.pump(0.1)
+    assert not s.usb_down
+    s.on_record(_status(99))
+    assert s.log.problems == {"usb": 1}
+    s.usb_gap = True
+    s.on_record(_status(3, loss=1, since=0))
+    assert s.log.problems == {"usb": 1, "fpga reset": 1}
+
+
+def test_data_files(tmp_path, signal):
+    """Every column that is written has a place in its file, and the saved audio starts with
+    the block before."""
+    s = _Quiet()
+    s.data = soak.Data(tmp_path / "run")
+    s.on_record(_status(1))
+    a = _answer()
+    a["xiao"]["temperature_c"], a["link"]["records"] = 40.0, 5
+    a["monitor"]["lock_wire"] = {"high": True, "driven": True, "dips": 0, "last_us": None,
+                                 "longest_us": None}
+    s.data.answer(1.0, 0.02, a)
+    s.data.answer(2.0, 8.0, OSError("gone"))
+    x = signal[:2 * N]
+    s.tone = [soak.ToneCheck(NUM, 20 * np.log10(0.5)) for _ in range(2)]
+    s.r |= {k: soak.Range() for k in ("err", "rms", "level", "shift")}
+    s.pos, s.seen, s.seen_t, s.n_blocks, s.prev = 0, 0, 0.0, 0, None
+    s.rec = types.SimpleNamespace(eof=False, frames=lambda: 2 * N, drop=lambda _: None,
+                                  get=lambda f, g: (y[f:g], y[f:g]))
+    y = x.copy()
+    y[N + 777] += 400
+    old, soak.BLOCK_S = soak.BLOCK_S, 1
+    try:
+        assert not s.audio()
+    finally:
+        soak.BLOCK_S = old
+    rows = {k: (tmp_path / "run" / f"{k}.csv").read_text().splitlines() for k in soak.COLUMNS}
+    assert [len(v) for v in rows.values()] == [2, 3, 5]
+    f, = (tmp_path / "run").glob("audio_*.npz")
+    with np.load(f) as z:
+        assert z["start"] == -N and np.array_equal(z["a"], y)

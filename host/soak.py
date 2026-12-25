@@ -6,6 +6,7 @@ and the PLL's lock.
     uv run python host/soak.py --hours 0.1      # a short trial
     uv run python host/soak.py --wifi           # the same with no USB: the board on another supply
     uv run python host/soak.py --xiao-only      # over Wi-Fi alone, no audio, nothing changed
+    uv run python host/soak.py --until 08:00 --alternate 1 --data soak_runs/x   # overnight
 
 Needs the board on USB, the XIAO on Wi-Fi and the coax output on the test bed's Juli@
 (docs/test-rig.md). It selects the generator (input 3) and uploads an EQ; a PLL lock loss
@@ -37,15 +38,28 @@ and does not stop the audio check.
 --xiao-only: nothing is connected to the board but its supply; only the XIAO's status is
 watched (the FPGA's state and events, the rails, the 12 MHz) and nothing is changed.
 
+--alternate H: steady and load in turn, H hours each, instead of the two halves, so that the
+load is not mixed up with the time of day.
+
+--data DIR: every reading with this PC's time (seconds since 1970), to look for connections
+between them afterwards: log.txt (what is printed), records.csv (every status record),
+api.csv (every poll of the XIAO), audio.csv (every block and channel) and audio_*.npz (the
+recording around each lock loss and each bad block). The audio's times are accurate to a few
+hundredths of a second (the recording's delay on its way here).
+
 Every problem is printed when it happens, with the rails around it, and a progress line
-every REPORT_S seconds. Exit status 0 only if there was none.
+every REPORT_S seconds. No problem ends the run: when USB goes away, the audio and the XIAO are
+watched further and USB is opened again when it is back. Exit status 0 only if there was no
+problem.
 """
 
 from __future__ import annotations
 
 import argparse
 import collections
+import csv
 import ctypes
+import datetime
 import http.client
 import json
 import sys
@@ -85,6 +99,19 @@ LIMITS = {"dip15": (3.20, 3.315), "vu": (4.50, 5.25), "v33": (3.20, 3.40), "ref"
 RESET_S = 2.0               # what else a reset disturbs (cut-off records) is seen within this
 MAX_AGE_MS = 1000           # the XIAO's newest record from the FPGA (one comes per 85 ms)
 NET_ERRORS = (OSError, http.client.HTTPException)
+MAX_DUMPS = 300             # audio_*.npz files of a run (under 4 MB each)
+RAIL3 = ("dip15", "vccint", "vccaux", "vccbram")
+COLUMNS = {
+    "records": ["t", "load", "seq", "uptime_s", "since_reset_s", "pll_losses", "wd_resets",
+                "lock_tests", "last_out", "max_out", "input_sel", "rx_locked", "track_locked",
+                "muted", "parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad",
+                "eq_commits", "period", "temp_c", "ref_count", "mon_count"]
+               + [f"{r}_{x}" for r in RAIL3 for x in ("lo", "avg", "hi")],
+    "api": ["t", "took_ms", "error", "uptime_s", "vu_lo", "vu_avg", "vu_hi", "v33_lo", "v33_avg",
+            "v33_hi", "temp_c", "rssi", "state", "wire_high", "wire_driven", "dips", "last_us",
+            "longest_us", "events_total", "records", "records_lost", "crc_errors", "age_ms"],
+    "audio": ["t", "channel", "bad", "err_db", "err_t", "rms_db", "level_db", "shift", "zeros",
+              "load"]}
 
 
 class ToneCheck:
@@ -149,15 +176,81 @@ class Range:
         return f"{self.lo:{fmt}}..{self.hi:{fmt}}" if self.n else "-"
 
 
+class Data:
+    """The files of --data. Each CSV is written by one thread only."""
+
+    def __init__(self, folder: Path):
+        folder.mkdir(parents=True, exist_ok=False)      # a run never writes into another's
+        self.dir, self.dumps = folder, 0
+        self.csv = {}
+        for name, cols in COLUMNS.items():
+            f = open(folder / f"{name}.csv", "w", newline="", buffering=1, encoding="utf-8")
+            self.csv[name] = csv.DictWriter(f, cols)
+            self.csv[name].writeheader()
+
+    def row(self, name: str, **values) -> None:
+        self.csv[name].writerow(values)
+
+    def record(self, s: pr.Status, load: bool) -> None:
+        n = s.sensors
+        v = {k: getattr(s, k) for k in ("seq", "input_sel", "parity_err", "frame_err",
+                                        "rx_unlocks", "track_unlocks", "cmd_bad", "eq_commits",
+                                        "period")}
+        v |= {k: int(getattr(s, k)) for k in ("rx_locked", "track_locked", "muted")}
+        if n is not None:
+            v |= {k: getattr(n, k) for k in ("uptime_s", "since_reset_s", "pll_losses",
+                                             "wd_resets", "lock_tests", "last_out", "max_out")}
+            if n.count_ok:
+                v |= {"ref_count": n.ref_count, "mon_count": n.mon_count}
+            if n.xadc_ok:
+                v["temp_c"] = f"{n.temp_c:.3f}"
+            for name in RAIL3:
+                r = n.rail(name)
+                if r is not None:
+                    v |= {f"{name}_lo": f"{r.lo:.5f}", f"{name}_avg": f"{r.avg:.6f}",
+                          f"{name}_hi": f"{r.hi:.5f}"}
+        self.row("records", t=f"{time.time():.3f}", load=int(load), **v)
+
+    def answer(self, t: float, took: float, a) -> None:
+        """A poll of the XIAO: its status, or the error."""
+        v = {"t": f"{t:.3f}", "took_ms": round(took * 1e3)}
+        if isinstance(a, Exception):
+            self.row("api", error=f"{type(a).__name__}: {a}", **v)
+            return
+        x, m, k = a["xiao"], a["monitor"], a["link"]
+        w = m["lock_wire"]
+        for name, key in (("vu", "rail_5v_v"), ("v33", "rail_3v3_v")):
+            if x[key]:
+                v |= {f"{name}_{c}": f"{x[key][j]:.4f}"
+                      for c, j in (("lo", "min"), ("avg", "avg"), ("hi", "max"))}
+        v |= {f: k[f] for f in ("records", "records_lost", "crc_errors", "age_ms")}
+        self.row("api", uptime_s=x["uptime_s"], temp_c=x["temperature_c"],
+                 rssi=a["wifi"]["rssi_dbm"], state=m["state"], wire_high=int(w["high"]),
+                 wire_driven=int(w["driven"]), dips=w["dips"], last_us=w["last_us"],
+                 longest_us=w["longest_us"], events_total=m["events_total"], **v)
+
+    def dump(self, why: str, t: float, a: np.ndarray, b: np.ndarray, start: int) -> str:
+        """The recording from frame `start` on, whose first sample was taken at time t."""
+        if self.dumps >= MAX_DUMPS:
+            return "not saved, too many"
+        self.dumps += 1
+        name = f"audio_{time.strftime('%H%M%S', time.localtime(t))}_{self.dumps:03d}_{why}.npz"
+        np.savez_compressed(self.dir / name, t=t, fs=FS, start=start, a=a, b=b)
+        return name
+
+
 class Log:
-    def __init__(self):
+    def __init__(self, path: Path | None = None):
+        self.file = open(path, "w", buffering=1, encoding="utf-8") if path else None
         self.t0 = time.monotonic()
         self.problems: collections.Counter = collections.Counter()
 
     def line(self, text: str) -> None:
         s = int(time.monotonic() - self.t0)
-        print(f"{time.strftime('%H:%M:%S')} +{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d} {text}",
-              flush=True)
+        text = f"{time.strftime('%H:%M:%S')} +{s // 3600}:{s // 60 % 60:02d}:{s % 60:02d} {text}"
+        print(text, flush=True)
+        if self.file:
+            self.file.write(text + "\n")
 
     def problem(self, kind: str, text: str) -> None:
         self.problems[kind] += 1
@@ -168,8 +261,9 @@ class Log:
 class Xiao(threading.Thread):
     """Polls GET /api/status; main() reads the results through take()."""
 
-    def __init__(self, host: str):
+    def __init__(self, host: str, data: Data | None = None):
         super().__init__(daemon=True)
+        self.data = data
         self.host, self.lock, self.stop = host, threading.Lock(), False
         self.new: list = []
         self.recent: collections.deque = collections.deque(maxlen=8)
@@ -183,7 +277,7 @@ class Xiao(threading.Thread):
 
     def run(self) -> None:
         while not self.stop:
-            t = time.monotonic()
+            t, wall = time.monotonic(), time.time()
             try:
                 item = json.loads(self.get("/api/status"))
                 x = item["xiao"]
@@ -191,6 +285,8 @@ class Xiao(threading.Thread):
                                          for k in ("rail_5v_v", "rail_3v3_v"))))
             except Exception as e:  # noqa: BLE001  (reported as a problem by on_api)
                 item = e
+            if self.data:
+                self.data.answer(wall, time.monotonic() - t, item)
             with self.lock:
                 self.new.append(item)
             time.sleep(max(0.0, POLL_S - (time.monotonic() - t)))
@@ -220,12 +316,18 @@ class Load:
 
 
 class Soak:
+    data: Data | None = None
+    load: Load | None = None
+    usb_down = False                        # the serial port failed and is not open again yet
+    usb_gap = False                         # it was: the next record does not follow the last
+
     def __init__(self, args):
-        self.args, self.log = args, Log()
+        self.data = Data(args.data) if args.data else None
+        self.args, self.log = args, Log(args.data / "log.txt" if args.data else None)
         self.link = (None if args.xiao_only else stt.WifiLink(args.host, False) if args.wifi
                      else stt.Link(args.port or stt.find_port(), pr.BAUD, False))
         self.offline = False                # --wifi: the last fetch failed
-        self.xiao = Xiao(args.host)
+        self.xiao = Xiao(args.host, self.data)
         self.rec: juli.JuliRec | None = None
         self.last: pr.Status | None = None
         self.last_t = 0.0
@@ -261,6 +363,9 @@ class Soak:
         now, p, n = time.monotonic(), self.last, s.sensors
         self.last, self.last_t, t_prev = s, now, self.last_t
         self.n_rec += 1
+        if self.data:
+            self.data.record(s, self.load is not None)
+        gap, self.usb_gap = self.usb_gap, False
         if n is None:
             self.log.problem("sensors", "a record without board sensors")
             return
@@ -294,7 +399,7 @@ class Soak:
                                 f"the reset {dip.lo:.4f}..{dip.hi:.4f} V" if v and dip else "unknown")
                              + f"; XIAO VU/3.3 V: {api}")
             return
-        lost = 0 if self.args.wifi else (s.seq - p.seq - 1) % 256
+        lost = 0 if self.args.wifi or gap else (s.seq - p.seq - 1) % 256
         if lost:
             self.log.problem("usb records lost", f"{lost}")
         if self.expect_ok:
@@ -317,11 +422,36 @@ class Soak:
                 self.log.problem("wifi", f"no record: {type(e).__name__}: {e}")
             self.offline = True
 
+    def usb_lost(self, e: Exception) -> None:
+        self.log.problem("usb", f"the serial port failed: {type(e).__name__}: {e}")
+        self.usb_down, self.usb_t = True, time.monotonic()
+        try:
+            self.link.ser.close()
+        except (OSError, serial.SerialException):
+            pass
+
+    def usb_open(self) -> None:
+        """Without USB: open the port again if it is back."""
+        try:
+            self.link.open(self.args.port or stt.find_port(), pr.BAUD)
+        except (SystemExit, OSError, serial.SerialException):
+            return
+        self.link.parser, self.crc = pr.Parser(), 0
+        self.usb_down, self.usb_gap, self.last_t = False, True, time.monotonic()
+        self.log.line(f"  USB is back after {self.last_t - self.usb_t:.1f} s")
+
     def pump(self, seconds: float) -> None:
         if self.args.wifi:
             self.fetch(seconds)
+        elif self.usb_down:
+            time.sleep(max(seconds, 0.5))
+            self.last_t = time.monotonic()
+            self.usb_open()
         else:
-            self.link.pump(seconds)
+            try:
+                self.link.pump(seconds)
+            except serial.SerialException as e:
+                self.usb_lost(e)
         ps = self.link.parser
         if ps.crc_errors != self.crc:
             text = f"{self.crc} -> {ps.crc_errors}"
@@ -441,6 +571,7 @@ class Soak:
         self.pos = self.rec.frames()
         self.rec.drop(self.pos)
         self.seen, self.seen_t = self.pos, time.monotonic()
+        self.prev = None                        # the last whole block, for the saved audio
         self.tone = [ToneCheck(n, lv) for n, lv in zip(num, levels)]
         self.expect_ok = not self.reset_seen
         return self.expect_ok
@@ -449,7 +580,7 @@ class Soak:
     def audio(self) -> bool:
         """Check the complete blocks that have arrived; False: start again."""
         n = self.rec.frames()
-        now = time.monotonic()
+        now, wall = time.monotonic(), time.time()
         if n > self.seen:
             self.seen, self.seen_t = n, now
         if self.rec.eof or now - self.seen_t > 3.0:
@@ -462,34 +593,55 @@ class Soak:
         while n - self.pos >= BLOCK_S * FS:
             a, b = self.rec.get(self.pos, self.pos + BLOCK_S * FS)
             t = f"{(n - self.pos) / FS:.1f} s ago"
+            at, ok = wall - (n - self.pos) / FS, True
             self.pos += BLOCK_S * FS
             self.rec.drop(self.pos)
             self.n_blocks += 1
             z = juli.max_zero_run(a, b)
             if z > MAX_ZEROS:
                 self.log.problem("audio", f"{z} samples of zeros in the block started {t}")
-                good = False
+                ok = False
             for name, x, tone in (("A", a, self.tone[0]), ("B", b, self.tone[1])):
                 m = tone.block(x)
+                if self.data:
+                    self.data.row("audio", t=f"{at:.3f}", channel=name, bad=int(bad_block(m)),
+                                  err_db=f"{m['err_db']:.2f}", err_t=f"{at + m['err_at'] / FS:.4f}",
+                                  rms_db=f"{m['rms_db']:.2f}", level_db=f"{m['level']:.6f}",
+                                  shift=f"{m['shift']:.6f}", zeros=z,
+                                  load=int(self.load is not None))
                 if bad_block(m):
                     self.log.problem("audio", f"{name}, block started {t}: largest error "
                                      f"{m['err_db']:.1f} dBFS at sample {m['err_at']}, residual "
                                      f"{m['rms_db']:.1f} dBFS, level {m['level']:+.4f} dB, shift "
                                      f"{m['shift']:+.4f} samples")
-                    good = False
+                    ok = False
                 else:
                     for k, v in (("err", m["err_db"]), ("rms", m["rms_db"]), ("level", m["level"]),
                                  ("shift", m["shift"])):
                         self.r[k].add(v)
+            if not ok:
+                self.save("bad_block", a, b, at)
+            good, self.prev = good and ok, (a, b)
         return good
+
+    def save(self, why: str, a: np.ndarray, b: np.ndarray, t: float) -> None:
+        """--data: this audio, which began at time t, and the whole block before it."""
+        if self.data:
+            start = 0
+            if self.prev is not None:
+                start = -len(self.prev[0])
+                a, b = (np.concatenate([p, x]) for p, x in zip(self.prev, (a, b)))
+            self.log.line("  audio saved: " + self.data.dump(why, t + start / FS, a, b, start))
 
     def tail(self) -> None:
         """After a reset or the recorder's end: whether the audio was still right up to the moment it stopped."""
-        a, b = self.rec.get(self.pos, self.rec.frames())
+        n, wall = self.rec.frames(), time.time()
+        a, b = self.rec.get(self.pos, n)
         ga, gb = (t.good_until(x) for t, x in zip(self.tone, (a, b)))
         rest = juli.max_zero_run(a[min(ga, gb):], b[min(ga, gb):])
         self.log.line(f"  audio since the last whole block: A right for {ga / FS:.4f} s, B for "
                       f"{gb / FS:.4f} s of {len(a) / FS:.4f} s, then up to {rest / FS:.4f} s of zeros")
+        self.save("stop", a, b, wall - len(a) / FS)
 
     # --- load ----------------------------------------------------------------------------
     def upload(self) -> None:
@@ -563,8 +715,8 @@ class Soak:
     def verdict(self) -> int:
         if not self.log.problems and self.api_last is None:
             self.log.problem("xiao no answer", "never")
-        print("== soak " + ("FAIL: " + str(dict(self.log.problems)) if self.log.problems
-                            else "PASS: no problem"))
+        self.log.line("== soak " + ("FAIL: " + str(dict(self.log.problems)) if self.log.problems
+                                    else "PASS: no problem"))
         return 1 if self.log.problems else 0
 
     def run(self) -> int:
@@ -582,25 +734,36 @@ class Soak:
         self.log.line(f"FPGA build {s.build}, up {s.uptime_s} s, {s.pll_losses} lock losses, "
                       f"input {first.input_sel}; {self.args.hours:g} h")
         total = self.args.hours * 3600
-        load: Load | None = None
+        loads: list[Load] = []
         ready, t_rep, t_up = False, 0.0, 0.0
         try:
             while (t := time.monotonic() - self.log.t0) < total:
-                if load is None and t > total / 2:
-                    self.report("steady half done")
-                    load = Load(self.xiao)
+                want = (int(t / 3600 / self.args.alternate) % 2 == 1 if self.args.alternate
+                        else t > total / 2)
+                if want != (self.load is not None):
+                    self.report("load part done" if self.load else "steady part done")
+                    if self.load:
+                        self.load.on, self.load = False, None
+                    else:
+                        self.load = Load(self.xiao)
+                        loads.append(self.load)
                 if t - t_rep >= REPORT_S:
                     t_rep = t
-                    self.report("load" if load else "steady")
+                    self.report("load" if self.load else "steady")
                 try:
                     if not ready:
+                        if self.rec:                # not checked: don't pile it up
+                            self.rec.drop(self.rec.frames())
+                        if self.usb_down:
+                            self.pump(1.0)
+                            continue
                         ready = self.configure()
                         if ready:
                             self.log.line("running")
                         else:
                             self.pump(5.0)
                         continue
-                    if load and t - t_up >= UPLOAD_S:
+                    if self.load and not self.usb_down and t - t_up >= UPLOAD_S:
                         t_up = t
                         self.upload()
                     self.pump(0.2)
@@ -608,16 +771,16 @@ class Soak:
                         self.pump(0.5)
                         self.tail()
                     ready = not self.reset_seen and self.audio()
-                except serial.SerialException:
-                    raise                           # USB is gone: the run ends
+                except serial.SerialException as e:
+                    self.usb_lost(e)
                 except Exception as e:  # noqa: BLE001  (hours unattended: log it, set up again)
                     self.log.problem("soak error", f"{type(e).__name__}: {e}")
                     ready = False
                     self.pump(1.0)
         finally:
             self.expect_ok = False
-            if load:
-                load.on = False
+            if self.load:
+                self.load.on = False
             self.xiao.stop = True
             try:
                 if self.rec:
@@ -626,11 +789,13 @@ class Soak:
                 stt.eq_reset(self.link, stt.EqBoard(self.link.status))
                 self.link.send("I", first.input_sel)
                 self.link.pump(0.1)
+            except serial.SerialException as e:
+                self.log.problem("usb", f"the end state is not set: {e}")
             finally:
                 self.report("END")
-                if load:
-                    self.log.line(f"  load: {load.bytes / 1e6:.0f} MB fetched, {load.errors} "
-                                  "failed requests")
+                if loads:
+                    self.log.line(f"  load: {sum(x.bytes for x in loads) / 1e6:.0f} MB fetched, "
+                                  f"{sum(x.errors for x in loads)} failed requests")
         return self.verdict()
 
 
@@ -643,7 +808,20 @@ def main() -> int:
     ap.add_argument("--xiao-only", action="store_true",
                     help="watch the XIAO's status over Wi-Fi alone: no USB, no audio")
     ap.add_argument("--port", help="serial port (default: found by the board's FTDI serial)")
+    ap.add_argument("--until", type=datetime.time.fromisoformat, metavar="HH:MM",
+                    help="run until the next such time instead of --hours")
+    ap.add_argument("--alternate", type=float, metavar="H",
+                    help="steady and load in turn, H hours each, instead of half and half")
+    ap.add_argument("--data", type=Path, metavar="DIR",
+                    help="save every reading with its time, and the audio around problems, in "
+                         "this new folder")
     args = ap.parse_args()
+    if args.until:
+        now = datetime.datetime.now()
+        end = datetime.datetime.combine(now.date(), args.until)
+        if end <= now:
+            end += datetime.timedelta(days=1)
+        args.hours = (end - now).total_seconds() / 3600
     if sys.platform == "win32":     # keep this PC awake while the soak runs
         ctypes.windll.kernel32.SetThreadExecutionState(0x80000001)
     return Soak(args).run()

@@ -16,3 +16,6 @@ cmoda7/build/
 
 # VS Code settings (machine-specific paths)
 .vscode/
+
+# Data of soak runs (host/soak.py --data)
+soak_runs/

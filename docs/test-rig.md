@@ -151,6 +151,11 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
       uv run python host/soak.py --hours 0.05      # a three-minute trial
       uv run python host/soak.py --wifi --hours 8  # no USB: through the XIAO, the audio check as always
       uv run python host/soak.py --xiao-only       # only the XIAO's status over Wi-Fi: no USB, no audio
+      uv run python host/soak.py --until 08:00 --alternate 1 --data soak_runs/x   # overnight
+
+  `--alternate 1` changes between steady and load every hour; `--data` saves every reading
+  with its time, and the audio around problems, in a new folder (`soak_runs/` is ignored by
+  git). No problem ends the run, a failing USB port included.
 
 - **`host/juli.py`** streams the recording live over ssh: it starts `arecord -D hw:2,1
   -f S32_LE -r 48000 -c 2` on the test bed (period 480 frames), after switching the

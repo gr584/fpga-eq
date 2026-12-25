@@ -299,6 +299,19 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   before and after. So the capacitors and the shorter wire did not cure it. The FPGA now also
   reports how long each loss lasted and the rails' lowest readings around it, and the lock
   wire will show it live.
+- **Overnight soak without a loss** (2026-12-24 23:33 to 2026-12-25 08:00, status format 8, the
+  board on the PC's USB): in 8 h 27 min no lock loss and no dip on the lock wire, no watchdog
+  reset, no record lost, and no error in 30,410 s of checked audio. So there was nothing to
+  correlate, and this does not show that the fault is gone. What had changed since the failed
+  soak: the FPGA's build, the lock wire, the XIAO's ADC settings, and the board had been
+  unplugged and plugged in again (a loose contact would be affected by that).
+- **The XIAO's rail readings get noisy under Wi-Fi load:** that night quiet hours alternated
+  with hours of constant page fetches. A second's minimum and maximum on the 3.3 V rail were
+  45–58 mV apart in the quiet hours and 107–173 mV apart under load (15-minute medians); on VU
+  60–72 mV and 148–238 mV, about the same share of the reading. The FPGA saw the 3.3 V rail
+  move by 3.1 and 3.2 mV. So nearly all of it on that rail is the XIAO's own reading, and its
+  dips below 3.2 V (690 that night, down to 3.191 V) are false alarms. The averages stayed
+  within 3 mV. How much of VU's movement is real can't be told from this.
 
 ### D0 on GND
 
