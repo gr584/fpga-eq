@@ -10,14 +10,14 @@ records: [docs/uart-link.md](../docs/uart-link.md#commands).
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
 bypass, the S/PDIF errors, a XIAO card (whether it can be reached, firmware version,
 uptime, chip temperature, supply rails: 5 V on D1, 3.3 V on D2, Wi-Fi, the status
-records received), an FPGA card: whether it runs and if not why, its build and uptime,
-the Cmod A7's sensors (temperature, supplies, the USB chip's 12 MHz, the PLL's losses),
-the command frames and commands it counted, and, on a page of its own (`/events`), a
-list of what happened. Values that are no longer current are greyed out with their age
-(2026-12-24). Since 2026-12-14 the build uses the **UART link** (D9 TX, D10 RX) by
-default and runs on the XIAO, which sits on the breadboard with the Cmod A7, powered
-from its VU, with no USB cable: updates go over Wi-Fi only. The link to the real FPGA
-works: `host/check_api.py` passed over it the same day
+records received, the lock wire's dips), an FPGA card: whether it runs and if not why,
+its build and uptime, the Cmod A7's sensors (temperature, supplies, the USB chip's 12
+MHz, the PLL's losses), the command frames and commands it counted, and, on a page of
+its own (`/events`), a list of what happened. Values that are no longer current are
+greyed out with their age (2026-12-24). Since 2026-12-14 the build uses the **UART
+link** (D9 TX, D10 RX) by default and runs on the XIAO, which sits on the breadboard
+with the Cmod A7, powered from its VU, with no USB cable: updates go over Wi-Fi only.
+The link to the real FPGA works: `host/check_api.py` passed over it the same day
 ([control-board.md](../docs/control-board.md#checks-and-tests)). Until then the FPGA was
 the **mock** (in software), still available in menuconfig. Not yet: EQ settings and
 filter design, presets, WebSocket, the password on the other changing requests.

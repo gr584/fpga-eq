@@ -97,6 +97,13 @@ function renderMonitor(s) {
     setText("pll-lock", w.high ? "locked" : "unlocked", w.high ? "ok" : "bad");
   }
 
+  // Counted by the XIAO since its start. Not only lock losses: the wire also goes low while the
+  // FPGA is reloaded or without power.
+  setText("wire-dips", `${w.dips}` +
+          (w.dips ? `, last ${duration(w.last_us)}, longest ${duration(w.longest_us)}` : "") +
+          (w.cut_offs ? `; counting paused ${count(w.cut_offs, "time", "times")}: too many edges` : ""),
+          w.cut_offs ? "warn" : "");
+
   if (n) {
     let pll = "no lock loss since configuration";
     if (n.pll_lock_losses) {
