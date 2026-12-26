@@ -13,6 +13,7 @@
 
 #define TICK_MS       100
 #define RAIL_DOWN_V   1.0f  /* the 3.3 V rail below this: the FPGA has no power */
+#define IN_FLIGHT_US  20000 /* a record this soon after the wire fell was sent before it */
 
 static const char *TAG = "monitor";
 
@@ -32,7 +33,8 @@ const char *fpga_state_name(fpga_state_t s)
         [FPGA_NOT_SEEN] = "not_seen", [FPGA_RUNNING] = "running",
         [FPGA_NO_RECORDS] = "no_records", [FPGA_UNLOCKED] = "unlocked",
         [FPGA_NO_POWER] = "no_power", [FPGA_SILENT] = "silent",
-        [FPGA_WRONG_FORMAT] = "wrong_format",
+        [FPGA_WRONG_FORMAT] = "wrong_format", [FPGA_STARTING] = "starting",
+        [FPGA_WIRE_FAULT] = "wire_fault",
     };
     return NAMES[s];
 }
@@ -125,58 +127,92 @@ void monitor_second(void)
     xSemaphoreGive(s_lock);
 }
 
-static fpga_state_t judge(const lock_wire_t *wire, bool fresh, bool wrong, bool rail_down)
-{
-    if (fresh) {
-        return FPGA_RUNNING;
-    }
-    if (wrong) {
-        return FPGA_WRONG_FORMAT;
-    }
-    if (wire->high) {
-        return FPGA_NO_RECORDS;
-    }
-    if (rail_down) {
-        return FPGA_NO_POWER;
-    }
-    if (wire->driven) {
-        return FPGA_UNLOCKED;
-    }
-    return s_last_us ? FPGA_SILENT : FPGA_NOT_SEEN;
-}
-
 static bool recent(int64_t us)
 {
     return us && esp_timer_get_time() - us <= MONITOR_STALE_MS * 1000LL;
 }
 
+/* with s_lock held */
+static fpga_state_t judge(const lock_wire_t *wire, bool tx_on, bool rail_down)
+{
+    const bool wrong = recent(s_wrong_us);
+    if (!wire->high) {
+        /* It can't send without a lock: what still arrives says that the wire is wrong. */
+        const int64_t last = s_last_us > s_wrong_us ? s_last_us : s_wrong_us;
+        if (recent(last) && last > wire->fell_us + IN_FLIGHT_US) {
+            /* an old build may not drive the wire at all */
+            return last == s_wrong_us ? FPGA_WRONG_FORMAT : FPGA_WIRE_FAULT;
+        }
+        if (rail_down) {
+            return FPGA_NO_POWER;
+        }
+        if (wire->driven) {
+            return FPGA_UNLOCKED;
+        }
+        return s_last_us ? FPGA_SILENT : FPGA_NOT_SEEN;
+    }
+    /* high: it has power, whatever the rail's divider says */
+    const int64_t locked_us = esp_timer_get_time() - wire->steady_us;
+    if (tx_on && recent(s_last_us) && s_last_us > locked_us) {
+        return FPGA_RUNNING;
+    }
+    if (tx_on && wrong && s_wrong_us > locked_us) {
+        return FPGA_WRONG_FORMAT;
+    }
+    return wire->steady_us < MONITOR_STALE_MS * 1000LL ? FPGA_STARTING : FPGA_NO_RECORDS;
+}
+
+/* The lock wire, as the judging needs it. */
+static void get_wire(lock_wire_t *wire)
+{
+    lock_wire_get(wire);
+#if CONFIG_EQ_FPGA_LINK_MOCK    /* no wire: the mock FPGA is always locked */
+    wire->high = wire->driven = true;
+    wire->steady_us = esp_timer_get_time();
+#endif
+}
+
+/* Every TICK_MS, at once when the lock wire falls, and when its 100 ms are over. */
 static void monitor_task(void *arg)
 {
+    lock_wire_notify(xTaskGetCurrentTaskHandle());
+    int64_t service_us = 0;
+    int64_t wait_us = 0;
     for (;;) {
-        vTaskDelay(pdMS_TO_TICKS(TICK_MS));
-        lock_wire_service();
+        /* one tick more: a tick may be over at once */
+        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(wait_us / 1000) + 1);
+        int64_t now = esp_timer_get_time();
+        if (now >= service_us) {
+            lock_wire_service();
+            now = esp_timer_get_time();
+            service_us = now + TICK_MS * 1000;
+        }
         lock_wire_t wire;
-        lock_wire_get(&wire);
+        get_wire(&wire);
         float v33;
         const bool rail_down = board_rail_now(BOARD_RAIL_3V3, &v33) && v33 < RAIL_DOWN_V;
+        const bool tx_on = wire.steady_us >= MONITOR_STEADY_MS * 1000LL;
 
         xSemaphoreTake(s_lock, portMAX_DELAY);
-        const bool fresh = recent(s_last_us), wrong = recent(s_wrong_us);
-        s_mon.state = judge(&wire, fresh, wrong, rail_down);
-        if (s_last_us && !fresh && !s_silent) {
+        const bool change = tx_on != s_mon.tx_on;
+        s_mon.tx_on = tx_on;
+        s_mon.state = judge(&wire, tx_on, rail_down);
+        if (s_last_us && !recent(s_last_us) && !s_silent) {
             event_t e = {.kind = EV_SILENT, .state = s_mon.state};
             add_event(&e);
             s_silent = true;
         }
-        /* An FPGA without power must not be fed through its UART input. One that sends has
-         * power, whatever the rail's divider says. */
-        const bool tx_on = !rail_down || wire.high || fresh || wrong;
-        const bool change = tx_on != s_mon.tx_on;
-        s_mon.tx_on = tx_on;
         xSemaphoreGive(s_lock);
         if (change) {
             fpga_link_tx_enable(tx_on);
-            ESP_LOGW(TAG, "UART output to the FPGA %s", tx_on ? "on" : "off: it has no power");
+            ESP_LOGW(TAG, "UART output to the FPGA %s", tx_on ? "on" : "off: the PLL's lock is gone");
+        }
+        wait_us = service_us - now;
+        if (wire.high && !tx_on && MONITOR_STEADY_MS * 1000LL - wire.steady_us < wait_us) {
+            wait_us = MONITOR_STEADY_MS * 1000LL - wire.steady_us;
+        }
+        if (wait_us < 0) {
+            wait_us = 0;
         }
     }
 }
@@ -185,7 +221,6 @@ void monitor_init(void)
 {
     s_lock = xSemaphoreCreateMutex();
     assert(s_lock);
-    s_mon.tx_on = true;
     fpga_window_clear(&s_window);
     fpga_window_clear(&s_mon.window);
     lock_wire_start();
@@ -193,7 +228,8 @@ void monitor_init(void)
 
 void monitor_start(void)
 {
-    if (xTaskCreate(monitor_task, "monitor", 4096, NULL, 4, NULL) != pdPASS) {
+    /* above the link and the web server: a lost lock must stop them at once */
+    if (xTaskCreate(monitor_task, "monitor", 4096, NULL, 7, NULL) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the monitor task");
     }
 }

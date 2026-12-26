@@ -33,7 +33,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/ota.c` | updates over Wi-Fi: checks an image, writes the spare slot, makes it the boot app |
 | `main/board.c` | the XIAO's pins: RF switch, antenna select, LED; the chip's temperature sensor; the two supply rails on the ADC (D1, D2), 10,000 samples a second each |
 | `main/lock_wire.c` | the FPGA's PLL lock on D8: level, dips and their length ([control-board.md](../docs/control-board.md#the-lock-wire)) |
-| `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, the event list, its supplies over each second; stops driving the UART when the FPGA has no power |
+| `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, the event list, its supplies over each second; lets the UART output float unless the lock has been steady for 100 ms ([control-board.md](../docs/control-board.md#when-the-xiao-talks-to-the-fpga)) |
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
@@ -124,8 +124,10 @@ part for the address.
 
 A changing request answers once a status record newer than its command shows the
 change: **200** with the status; **409** if the FPGA did not apply it (rejected, or a
-crossfaded change running); **504** if no record came within 300 ms; **400** for a bad
-request, with the reason in `{"error": …}`.
+crossfaded change running); **504** if no record came within 300 ms; **503** if the FPGA's lock
+has not been steady for 100 ms (nothing was sent); **502** if the lock was lost meanwhile (the
+FPGA's settings are then its defaults); **400** for a bad request. The reason is in
+`{"error": …}`.
 
 Check from the PC:
 
@@ -144,7 +146,7 @@ it loads a flat EQ and sets the input and bypass back. An EQ that was loaded bef
 | `firmware`, `app` | version; running slot, version, build time, ELF SHA-256, `on_trial` |
 | `wifi` | address, signal |
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
-| `monitor` | `state`: `running`, or why not (`no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match); `uart_output_on`; `lock_wire`: `high`, `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total` and `events`, the last 12, newest first: `kind` (`lock_lost`, `configured`, `records_stopped`, `records_back`), `ago_s`, and what belongs to it (outage, watchdog resets, the rails' lowest values around it) |
+| `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total` and `events`, the last 12, newest first: `kind` (`lock_lost`, `configured`, `records_stopped`, `records_back`), `ago_s`, and what belongs to it (outage, watchdog resets, the rails' lowest values around it) |
 | `link` | transport, records, CRC errors, `records_lost` (gaps in the sequence numbers), `age_ms` of the last record; **`stale`: true if that is more than 0.5 s old: `fpga` and `fpga_sensors` are then the last known values, not the present ones** |
 | `fpga` | the latest record: input, lock and rate, mute, errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
 | `fpga_sensors` | `build`: the git commit of the FPGA's bitstream, written like the firmware's version (`"0ec0e0e"`, `"0ec0e0e-dirty"`), `null` if it has none; `uptime_s` since configuration, `since_reset_s` since the last lock loss; `temperature_c`; `dip15_v` (the 3.3 V rail), `vccint_v`, `vccaux_v`, `vccbram_v` as `{min, avg, max}` over the last second, from about 5,000 readings; `dip15_full_scale`: a reading reached the end of the range (3.32 V), so `avg` and `max` may be too low; `dip16_v`; `ref_12mhz_hz`, `ref_12mhz_ppm`: the USB chip's 12 MHz measured against the 50 MHz oscillator X501, which is the reference (0 Hz: it does not run); `watchdog_clock_hz`; `pll_lock_losses`, `watchdog_resets`, `lock_tests`, `last_outage_cycles`, `longest_outage_cycles`; `null` before the first record or without sensors |

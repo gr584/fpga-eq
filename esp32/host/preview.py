@@ -11,6 +11,7 @@ on. Only this PC can open it.
 --fake changes the status on its way to the page, to see what the board does not show now:
     events        one of each kind of event
     unlocked      the FPGA stopped, its PLL without lock: old values, greyed out
+    wire-fault    the FPGA runs, but the lock wire is off: no commands are sent
     not-seen      no record from the FPGA since the XIAO started
     unreachable   the first answer arrives, the later ones don't: the whole page greyed out
 """
@@ -62,14 +63,17 @@ def fake(kind: str, status: dict) -> None:
         mon["events"] = [dict(e, ago_s=e["ago_s"] + up) for e in EVENTS]
         mon["events_total"] = len(EVENTS)
     elif kind == "unlocked":
-        mon["state"] = "unlocked"
-        mon["lock_wire"].update(high=False, driven=True)
+        mon.update(state="unlocked", uart_output_on=False)
+        mon["lock_wire"].update(high=False, driven=True, steady_ms=None)
         link.update(stale=True, age_ms=int((time.monotonic() - T0) * 1000) + 1000)
     elif kind == "not-seen":
-        mon["state"] = "not_seen"
-        mon["lock_wire"].update(high=False, driven=False)
+        mon.update(state="not_seen", uart_output_on=False)
+        mon["lock_wire"].update(high=False, driven=False, steady_ms=None)
         link.update(stale=True, age_ms=None)
         status["fpga"] = status["fpga_sensors"] = None
+    elif kind == "wire-fault":
+        mon.update(state="wire_fault", uart_output_on=False)
+        mon["lock_wire"].update(high=False, driven=False, steady_ms=None)
 
 
 class Handler(http.server.SimpleHTTPRequestHandler):
@@ -136,7 +140,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--host", default="eq.local", help="the XIAO (default: %(default)s)")
     ap.add_argument("--port", type=int, default=8088, help="on this PC (default: %(default)s)")
-    ap.add_argument("--fake", choices=["events", "unlocked", "not-seen", "unreachable"])
+    ap.add_argument("--fake", choices=["events", "unlocked", "wire-fault", "not-seen", "unreachable"])
     args = ap.parse_args()
     Handler.host = args.host
     Handler.fake_kind = args.fake

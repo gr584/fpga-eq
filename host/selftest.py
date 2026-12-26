@@ -232,7 +232,12 @@ class WifiLink(Link):
     def send_raw(self, frames: bytes) -> None:
         cmds = [[chr(f[1]), int.from_bytes(f[2:6], "little")]
                 for f in (frames[i:i + 7] for i in range(0, len(frames), 7))]
-        code, answer = self.api("POST", "/api/debug/commands", {"commands": cmds})
+        end = time.monotonic() + 2.0
+        while True:
+            code, answer = self.api("POST", "/api/debug/commands", {"commands": cmds})
+            if code != 503 or time.monotonic() > end:   # 503: the FPGA's lock is not steady yet,
+                break                                   # nothing was sent
+            time.sleep(0.05)
         if code != 200 and cmds[0][0] != "B":   # after 'B' no record comes for a while
             raise RuntimeError(f"the XIAO answered {code} to {cmds[0]}: {answer}")
 

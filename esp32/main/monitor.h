@@ -1,5 +1,8 @@
 /* What the XIAO knows about the FPGA's health beyond its latest record: whether it runs, and
- * if not, why; a log of what happened; its supplies over each second.
+ * if not, why; a log of what happened; its supplies over each second. It also decides when the
+ * XIAO may talk to the FPGA: only while the lock wire has been high for MONITOR_STEADY_MS
+ * without a dip. Until then, and again from any dip on, the UART output floats: a high lock wire
+ * proves that the FPGA has power, is configured and has its clock.
  *
  * It puts three things together: the status records (fpga_link), the PLL's lock on its own
  * wire (lock_wire), and the supply rails (board). */
@@ -12,17 +15,21 @@
 #include "lock_wire.h"
 
 #define MONITOR_STALE_MS 500    /* one record comes per 85 ms */
+#define MONITOR_STEADY_MS 100   /* the lock wire high for this long: the UART output goes on */
 #define MONITOR_EVENTS   12
 
 typedef enum {
     FPGA_NOT_SEEN,      /* no record since the XIAO started, and the wire not driven */
-    FPGA_RUNNING,       /* records arrive */
+    FPGA_RUNNING,       /* the lock is steady and records arrive */
+    FPGA_STARTING,      /* the PLL locked just now: the lock not steady yet, or no record since */
     FPGA_NO_RECORDS,    /* the PLL is locked, but no records arrive: the UART */
     FPGA_UNLOCKED,      /* the FPGA holds the wire low: the PLL has no lock */
     FPGA_NO_POWER,      /* the wire is low and the 3.3 V rail is down */
     FPGA_SILENT,        /* no records, and nothing drives the wire: it is open, or the FPGA
                            lost its configuration */
     FPGA_WRONG_FORMAT,  /* it sends records of another format: the two builds don't match */
+    FPGA_WIRE_FAULT,    /* records arrive although the lock wire is low: it is open or shorted.
+                           The FPGA runs, but the UART output stays off */
 } fpga_state_t;
 
 const char *fpga_state_name(fpga_state_t s);
@@ -50,7 +57,7 @@ typedef struct {
 typedef struct {
     fpga_state_t state;
     lock_wire_t wire;
-    bool tx_on;                 /* the UART output to the FPGA is driven */
+    bool tx_on;                 /* the UART output to the FPGA is driven: commands go out */
     uint32_t lost;              /* records missing by their sequence numbers */
     fpga_window_t window;       /* the FPGA's rails over the last second that had records */
     double last_out_us;         /* the FPGA's last and longest time unlocked; 0: none, or */

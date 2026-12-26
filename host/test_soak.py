@@ -248,3 +248,17 @@ def test_data_files(tmp_path, signal):
     f, = (tmp_path / "run").glob("audio_*.npz")
     with np.load(f) as z:
         assert z["start"] == -N and np.array_equal(z["a"], y)
+
+
+def test_wifi_commands_wait_for_the_lock(monkeypatch):
+    """503: the XIAO sent nothing, because the FPGA's lock is not steady yet. The command is tried
+    again; after any other error it is not, because it may have arrived."""
+    ln = object.__new__(soak.stt.WifiLink)
+    monkeypatch.setattr(soak.stt.time, "sleep", lambda _: None)
+    codes = [503, 503, 200, 502]
+    ln.api = lambda *_: (codes.pop(0), {"error": "x"})
+    ln.send_raw(pr.command("I", 3))
+    assert codes == [502]
+    with pytest.raises(RuntimeError):
+        ln.send_raw(pr.command("I", 3))
+    assert not codes

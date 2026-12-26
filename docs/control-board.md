@@ -156,9 +156,9 @@ in [cmoda7-board.md](cmoda7-board.md)).
   (manual, Table 8.1; DS181: VCCO + 0.55 V). A XIAO powered on its own while the Cmod
   is off would drive `ctl_rxd` high through R401: about 3 mA into the pin's clamp diode.
   DS181 allows up to 10 mA of clamp current in an unpowered bank, but the pin then sits
-  above 0.55 V. So on the Cmod the XIAO is on only while the Cmod is on. If the Cmod's 3.3 V
-  fails while VU stays, the firmware notices (the rail on D2 under 1 V, no records, the lock
-  wire low) and stops driving D9 (since 2026-12-24).
+  above 0.55 V. So on the Cmod the XIAO is on only while the Cmod is on, and the firmware
+  drives D9 only while the lock wire shows an FPGA that runs
+  ([When the XIAO talks to the FPGA](#when-the-xiao-talks-to-the-fpga)).
 - **Power (chosen 2026-12-14): the XIAO's 5V pad from the Cmod's VU (DIP pin 24)**,
   the former option (a); the other option, separate supplies switched in order, is
   dropped. Both boards switch on and off together. VU comes straight from the Cmod's
@@ -214,6 +214,29 @@ R401 and R402. DIP pin 6 is next to the UART's pin 5, D8 next to its D9.
 - **Against the FPGA's own count:** the FPGA times each loss too, on its configuration
   oscillator ([cmoda7-board.md](cmoda7-board.md#watching-the-plls-lock)). Both lengths are
   on the page and in the API, and should agree.
+
+### When the XIAO talks to the FPGA
+
+Since 2026-12-25 (user's design) the lock wire decides it, because a high wire proves that the
+FPGA has power, is configured and has its clock:
+
+| Lock wire | The XIAO's TX pin (D9) | Shown as |
+|---|---|---|
+| low, or the XIAO just started | floats | not running, with the reason |
+| high for less than 100 ms | floats | starting |
+| high for 100 ms without a dip | driven: commands go out | running, once a status record has come since |
+| any dip, however short | floats again, the 100 ms start anew | as above |
+
+- **While D9 floats** the FPGA's own pull-up holds its input idle. A command asked for in that
+  time is refused at once (HTTP 503) and nothing is sent; one that a dip cuts off is reported
+  as failed (502), because the FPGA then has its default settings.
+- **The dip** wakes the firmware through the capture unit's interrupt, so the 7 µs ones count
+  too. While the capture pauses because of too many edges, D9 stays off.
+- **The wire is now essential:** without it the XIAO still shows the FPGA's status, but sends
+  nothing. If records arrive although the wire is low, the page says that the lock wire is
+  low or off.
+- **The 3.3 V rail on D2** is used only to tell "no power" from "no lock". Before, D9 was
+  driven from the start and floated only with the rail under 1 V, the wire low and no records.
 
 ## Measuring the rails
 

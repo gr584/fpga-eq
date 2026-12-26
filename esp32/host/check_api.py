@@ -127,6 +127,7 @@ def check_monitor(st: dict) -> None:
           f"the FPGA is {m['state']}, its record {k['age_ms']} ms old")
     w = m["lock_wire"]
     if k["transport"] == "uart":
+        check((w["steady_ms"] or 0) >= 100, f"the lock wire is steady for {w['steady_ms']} ms")
         print(f"      lock wire {'high' if w['high'] else 'LOW'}, {w['dips']} dips, last "
               f"{w['last_us']} us, longest {w['longest_us']} us, cut off {w['cut_offs']} times"
               + ("" if w["driven"] else " (not connected)"))
@@ -142,6 +143,25 @@ def check_monitor(st: dict) -> None:
             check_window(n[key], lo, hi, f"FPGA {key[:-2]}, last second")
 
 
+def check_gate(api: Api, hold_us: float) -> None:
+    """Right after a lock test: the XIAO sends nothing until the lock wire has been high for
+    100 ms, and then talks again."""
+    t0, refused, sent = time.monotonic(), 0, 0
+    while time.monotonic() - t0 < 2.0:
+        code, ans = api.call("PUT", "/api/bypass", {"bypass": True})    # the default anyway
+        if code == 200:
+            break
+        refused += code == 503
+        sent += code != 503
+    ms = (time.monotonic() - t0) * 1e3
+    check(code == 200 and not sent, f"  commands go through again {ms:.0f} ms later, {refused} "
+          "refused before (503)")
+    if hold_us > 50_000:                # long enough for the network's delay
+        check(refused > 0, "  none was sent while the lock was gone")
+    m = api.call("GET", "/api/status")[1]["monitor"]
+    check(m["uart_output_on"] and m["lock_wire"]["steady_ms"] >= 100, "  the lock is steady again")
+
+
 def lock_test(api: Api, cycles: int) -> None:
     """Hold the PLL in reset for `cycles` of the watchdog's clock and check what the XIAO
     makes of it, on its own wire and from the records."""
@@ -149,11 +169,17 @@ def lock_test(api: Api, cycles: int) -> None:
     if not a["fpga_sensors"]["watchdog_clock_hz"]:
         time.sleep(2.0)
         a = api.call("GET", "/api/status")[1]
+    code, _ = api.call("PUT", "/api/input", {"input": 3})               # something to lose
+    check(code == 200, "input 3 before the lock test")
     f = a["fpga_sensors"]["watchdog_clock_hz"]
     hold_us = cycles / f * 1e6
-    # the reset takes the answer with it: a record from after it, or none within the time
-    code, _ = api.call("POST", "/api/debug/commands", {"commands": [["B", cycles]]})
-    check(code in (200, 504), f"lock test of {hold_us:.1f} us sent")
+    uart = a["link"]["transport"] == "uart"
+    # the reset takes the answer with it (the mock FPGA has no lock wire and answers)
+    code, ans = api.call("POST", "/api/debug/commands", {"commands": [["B", cycles]]})
+    check(code == (502 if uart else 200), f"lock test of {hold_us:.1f} us sent: HTTP {code} "
+          f"{ans.get('error', '')}")
+    if uart:
+        check_gate(api, hold_us)
     time.sleep(1.0)
     b = api.call("GET", "/api/status")[1]
     m, w0, w1 = b["monitor"], a["monitor"]["lock_wire"], b["monitor"]["lock_wire"]
@@ -171,7 +197,8 @@ def lock_test(api: Api, cycles: int) -> None:
         # the FPGA's clock is known to about 0.1 % (it drifts); its count is good to 3 cycles
         check(abs(w1["last_us"] - e["outage_us"]) <= 0.2 + 0.005 * e["outage_us"],
               f"  the wire's time agrees: {w1['last_us']} us")
-    check(b["fpga"]["input"] == 1, "  the settings are the defaults again")
+    check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0,
+          "  the settings are the defaults again")
 
 
 def compare_sensors(s: sp.Status, d: dict | None) -> None:

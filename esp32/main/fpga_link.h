@@ -33,15 +33,20 @@ bool fpga_link_last_packet(uint8_t buf[FPGA_PACKET_LEN], fpga_status_t *st);
 /* The last command frames sent, oldest first; returns how many (at most `max`). */
 size_t fpga_link_last_commands(uint8_t frames[][FPGA_CMD_LEN], size_t max);
 
-/* Drive the output to the FPGA, or leave its pin alone (monitor: an FPGA without power). */
+/* Drive the output to the FPGA, or let its pin float (monitor). It starts off; while it is off,
+ * no command is sent, and one under way ends. */
 void fpga_link_tx_enable(bool on);
+
+#define FPGA_ERR_NOT_READY ESP_ERR_INVALID_STATE    /* the output is off: nothing was sent */
+#define FPGA_ERR_CUT_OFF   ESP_ERR_NOT_FINISHED     /* it went off meanwhile: the FPGA has lost
+                                                       its lock, and with it all settings */
 
 typedef bool (*fpga_check_fn)(const fpga_status_t *st, void *arg);
 
 /* Send the commands cmds[i] with values[i], then 'T', and wait up to timeout_ms for a
  * record newer than the commands that passes `check` (NULL: the record answering the
  * 'T'). One sequence at a time. Returns ESP_OK; ESP_ERR_TIMEOUT if no record came;
- * ESP_FAIL if records came but none passed. out (may be NULL): the last record seen. */
+ * ESP_FAIL if records came but none passed; FPGA_ERR_NOT_READY; FPGA_ERR_CUT_OFF. out (may be NULL): the last record seen. */
 esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
                          fpga_check_fn check, void *arg, uint32_t timeout_ms,
                          fpga_status_t *out);

@@ -10,7 +10,7 @@
 
 typedef struct {
     const char *name;
-    esp_err_t (*init)(void);
+    esp_err_t (*init)(void);            /* the output stays off until tx_enable(true) */
     /* Send bytes to the FPGA; returns once they are queued. */
     void (*write)(const uint8_t *data, size_t len);
     /* Read up to cap bytes from the FPGA, waiting at most `wait`; returns the count. */

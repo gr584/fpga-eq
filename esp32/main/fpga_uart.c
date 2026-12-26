@@ -7,6 +7,7 @@
 #include "driver/gpio.h"
 #include "driver/uart.h"
 #include "esp_intr_alloc.h"
+#include "fpga_proto.h"
 #include "sdkconfig.h"
 
 #define LINK_UART  UART_NUM_1
@@ -26,6 +27,22 @@
 #define INTR_FLAGS 0
 #endif
 
+/* Off: the pin floats, so an FPGA without power is not fed through its input. The FPGA's own
+ * pull-up then holds the line idle. */
+static void uart_tx_enable(bool on)
+{
+    if (on) {
+        uart_set_pin(LINK_UART, PIN_TX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+        /* The output may have gone off in the middle of a command. These bytes end what the FPGA
+         * has of it, which then fails its checksum; between commands they are ignored. */
+        static const uint8_t END[FPGA_CMD_LEN] = {0};
+        uart_write_bytes(LINK_UART, END, sizeof END);
+    } else {
+        gpio_set_direction(PIN_TX, GPIO_MODE_DISABLE);
+        gpio_set_pull_mode(PIN_TX, GPIO_FLOATING);
+    }
+}
+
 static esp_err_t uart_init(void)
 {
     const uart_config_t cfg = {
@@ -44,12 +61,14 @@ static esp_err_t uart_init(void)
         err = uart_set_rx_full_threshold(LINK_UART, RX_FULL);
     }
     if (err == ESP_OK) {
-        err = uart_set_pin(LINK_UART, PIN_TX, PIN_RX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+        err = uart_set_pin(LINK_UART, UART_PIN_NO_CHANGE, PIN_RX, UART_PIN_NO_CHANGE,
+                           UART_PIN_NO_CHANGE);
     }
     if (err == ESP_OK) {
         /* idle high while nothing is connected, instead of a floating input */
         err = gpio_pullup_en(PIN_RX);
     }
+    uart_tx_enable(false);
     return err;
 }
 
@@ -72,17 +91,6 @@ static size_t uart_read(uint8_t *buf, size_t cap, TickType_t wait)
     }
     const int n = avail ? uart_read_bytes(LINK_UART, buf + 1, avail, 0) : 0;
     return 1 + (n > 0 ? (size_t)n : 0);
-}
-
-/* Off: the pin floats, so an FPGA without power is not fed through its input. */
-static void uart_tx_enable(bool on)
-{
-    if (on) {
-        uart_set_pin(LINK_UART, PIN_TX, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
-    } else {
-        gpio_set_direction(PIN_TX, GPIO_MODE_DISABLE);
-        gpio_set_pull_mode(PIN_TX, GPIO_FLOATING);
-    }
 }
 
 const fpga_transport_t fpga_transport_uart = {

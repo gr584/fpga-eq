@@ -31,6 +31,8 @@ static struct {
     uint32_t cap[2];
     int64_t us[2];
     uint32_t edges;         /* since the last service */
+    int64_t moved_us;       /* the last edge, or the last time it was seen low */
+    TaskHandle_t task;      /* woken by a fall */
     bool stopped;
     lock_wire_t out;        /* dips, times, cut_offs */
 } s;
@@ -63,13 +65,31 @@ static void pair(void)
 }
 
 static bool on_edge(mcpwm_cap_channel_handle_t chan, const mcpwm_capture_event_data_t *ev,
+                    void *arg);
+
+/* The two channels share one interrupt. Their events are masked and unmasked here, always both
+ * together, with the handlers left in place: an event still pending behind a handler that is
+ * switched off would hold the shared interrupt active and the CPU in it for good. */
+static void capture_events(bool on)
+{
+    const mcpwm_capture_event_callbacks_t cbs = {.on_cap = on ? on_edge : NULL};
+    for (int i = 0; i < 2; i++) {
+        mcpwm_capture_channel_register_event_callbacks(s_chan[i], &cbs, (void *)(intptr_t)i);
+    }
+}
+
+static bool on_edge(mcpwm_cap_channel_handle_t chan, const mcpwm_capture_event_data_t *ev,
                     void *arg)
 {
     const int i = (int)(intptr_t)arg;
     portENTER_CRITICAL_ISR(&s_mux);
     s.have[i] = true;
     s.cap[i] = ev->cap_value;
-    s.us[i] = esp_timer_get_time();
+    s.us[i] = s.moved_us = esp_timer_get_time();
+    if (i == 0) {
+        s.out.fell_us = s.us[0];
+    }
+    const TaskHandle_t task = i == 0 ? s.task : NULL;
     pair();
     const bool stop = ++s.edges > EDGES_MAX && !s.stopped;
     if (stop) {
@@ -77,11 +97,14 @@ static bool on_edge(mcpwm_cap_channel_handle_t chan, const mcpwm_capture_event_d
         s.out.cut_offs++;
     }
     portEXIT_CRITICAL_ISR(&s_mux);
-    if (stop) {             /* both only switch registers, so they may run here */
-        mcpwm_capture_channel_disable(s_chan[0]);
-        mcpwm_capture_channel_disable(s_chan[1]);
+    if (stop) {             /* it only switches registers, so it may run here */
+        capture_events(false);
     }
-    return false;
+    BaseType_t woken = pdFALSE;
+    if (task) {
+        vTaskNotifyGiveFromISR(task, &woken);
+    }
+    return woken == pdTRUE;
 }
 
 static esp_err_t start_capture(void)
@@ -118,10 +141,18 @@ void lock_wire_start(void)
     const gpio_config_t in = {.pin_bit_mask = 1ULL << PIN_LOCK, .mode = GPIO_MODE_INPUT,
                               .pull_down_en = GPIO_PULLDOWN_ENABLE};
     ESP_ERROR_CHECK(gpio_config(&in));
+    s.moved_us = esp_timer_get_time();
     s_capture = start_capture() == ESP_OK;
     if (!s_capture) {                   /* the level still works */
         ESP_LOGE(TAG, "no edge capture");
     }
+}
+
+void lock_wire_notify(TaskHandle_t task)
+{
+    portENTER_CRITICAL(&s_mux);
+    s.task = task;
+    portEXIT_CRITICAL(&s_mux);
 }
 
 /* The pin is low: does the FPGA hold it there? The capture is off meanwhile, because on an open
@@ -132,6 +163,7 @@ static bool test_low(void)
     const bool on = s_capture && !s.stopped;
     portEXIT_CRITICAL(&s_mux);
     if (on) {
+        capture_events(false);
         mcpwm_capture_channel_disable(s_chan[0]);
         mcpwm_capture_channel_disable(s_chan[1]);
     }
@@ -144,17 +176,21 @@ static bool test_low(void)
     portENTER_CRITICAL(&s_mux);
     const bool resume = on && !s.stopped;   /* the last interrupt may have stopped them */
     portEXIT_CRITICAL(&s_mux);
-    if (resume) {
+    if (on) {
         mcpwm_capture_channel_enable(s_chan[0]);
         mcpwm_capture_channel_enable(s_chan[1]);
+    }
+    if (resume) {
+        capture_events(true);
     }
     if (!gpio_get_level(PIN_LOCK)) {
         return low;
     }
     /* It locked during the test, unseen by the capture. */
     portENTER_CRITICAL(&s_mux);
+    s.moved_us = esp_timer_get_time();
     if (s.have[0]) {
-        end_dip((double)(esp_timer_get_time() - s.us[0]));
+        end_dip((double)(s.moved_us - s.us[0]));
     }
     portEXIT_CRITICAL(&s_mux);
     return true;
@@ -167,14 +203,21 @@ void lock_wire_service(void)
     s.edges = 0;
     if (again) {
         s.stopped = false;
+        s.moved_us = esp_timer_get_time();
         s.have[0] = s.have[1] = false;
     }
     portEXIT_CRITICAL(&s_mux);
     if (again) {
-        mcpwm_capture_channel_enable(s_chan[0]);
-        mcpwm_capture_channel_enable(s_chan[1]);
+        capture_events(true);
     }
-    const bool driven = gpio_get_level(PIN_LOCK) || test_low();
+    bool driven = gpio_get_level(PIN_LOCK);
+    if (!driven) {
+        /* Before the test, whose pull-up lifts an open pin: nobody may take that for a lock. */
+        portENTER_CRITICAL(&s_mux);
+        s.moved_us = esp_timer_get_time();
+        portEXIT_CRITICAL(&s_mux);
+        driven = test_low();
+    }
     portENTER_CRITICAL(&s_mux);
     s.out.driven = driven;
     portEXIT_CRITICAL(&s_mux);
@@ -184,11 +227,9 @@ void lock_wire_get(lock_wire_t *w)
 {
     portENTER_CRITICAL(&s_mux);
     *w = s.out;
-    w->low_since_us = s.have[0] ? s.us[0] : 0;
-    portEXIT_CRITICAL(&s_mux);
     w->high = gpio_get_level(PIN_LOCK);
+    /* while the capture pauses, dips go unseen: not steady */
+    w->steady_us = w->high && !s.stopped ? esp_timer_get_time() - s.moved_us : 0;
+    portEXIT_CRITICAL(&s_mux);
     w->driven |= w->high;
-    if (w->high) {
-        w->low_since_us = 0;
-    }
 }

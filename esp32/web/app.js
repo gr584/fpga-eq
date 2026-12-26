@@ -75,19 +75,23 @@ function renderXiao(x) {
 // Whether the FPGA runs, from its records, the lock wire and the 3.3 V rail.
 const STATES = {
   running: ["running", "ok"],
+  starting: ["starting: its PLL locked just now", "warn"],
   no_records: ["PLL locked, but no records arrive: check the UART wires", "bad"],
   unlocked: ["stopped: the PLL has no lock", "bad"],
   no_power: ["stopped: the 3.3 V rail is down", "bad"],
   silent: ["no records arrive: the FPGA is not configured, or its wires are off", "bad"],
   not_seen: ["no record since the XIAO started", "bad"],
   wrong_format: ["sends records of another format: update the FPGA or the XIAO", "bad"],
+  wire_fault: ["running, but its lock wire is low or off: no commands are sent", "bad"],
 };
 
 function renderMonitor(s) {
   const m = s.monitor, w = m.lock_wire, n = s.fpga_sensors;
   const [text, cls] = STATES[m.state] || [m.state, "bad"];
-  setText("fpga-status", (s.link.transport === "mock" ? "mock FPGA, " : "") + text +
-          (m.uart_output_on ? "" : "; UART output off"), cls);
+  setText("fpga-status", (s.link.transport === "mock" ? "mock FPGA, " : "") + text, cls);
+  // The XIAO sends commands only while the FPGA's lock has been steady for 100 ms.
+  ready = m.uart_output_on;
+  updateButtons();
 
   // The PLL's lock on its own wire. Nothing drives the wire if it is open or the FPGA is not
   // configured; without power the FPGA's pin reads low and means nothing either.
@@ -254,13 +258,16 @@ function render(s) {
           e.parity || e.coding ? "warn" : "");
 }
 
-// While the XIAO can't be reached the page is greyed out and its buttons are off. A button
-// whose command is still running stays off too.
+// While the XIAO can't be reached the page is greyed out and its buttons are off. They are also
+// off while the XIAO sends the FPGA no commands, and a button whose command is still running.
 let reachable = true;
+let ready = true;
 let busy = null;
 
 function updateButtons() {
-  for (const b of document.querySelectorAll("button")) b.disabled = !reachable || b === busy;
+  for (const b of document.querySelectorAll("button")) {
+    b.disabled = !reachable || !ready || b === busy;
+  }
 }
 
 function setReachable(on) {

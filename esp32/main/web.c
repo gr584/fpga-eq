@@ -253,6 +253,7 @@ static cJSON *monitor_json(const monitor_t *m)
     cJSON *w = cJSON_AddObjectToObject(o, "lock_wire");
     cJSON_AddBoolToObject(w, "high", m->wire.high);
     cJSON_AddBoolToObject(w, "driven", m->wire.driven);
+    add_number_or_null(w, "steady_ms", m->wire.high, (double)(m->wire.steady_us / 1000));
     cJSON_AddNumberToObject(w, "dips", m->wire.dips);
     add_number_or_null(w, "last_us", m->wire.dips > 0, m->wire.last_us);
     add_number_or_null(w, "longest_us", m->wire.dips > 0, m->wire.longest_us);
@@ -376,11 +377,29 @@ static esp_err_t get_status(httpd_req_t *req)
     return send_json(req, "200 OK", status_json());
 }
 
+/* The error answer if fpga_link_exec() got no record; false: it got one. */
+static bool answer_no_record(httpd_req_t *req, esp_err_t res, esp_err_t *sent)
+{
+    if (res == FPGA_ERR_NOT_READY) {
+        *sent = send_error(req, "503 Service Unavailable",
+                           "the FPGA is not ready (its PLL's lock is not steady); nothing was sent");
+    } else if (res == FPGA_ERR_CUT_OFF) {
+        *sent = send_error(req, "502 Bad Gateway",
+                           "the FPGA's PLL lost its lock meanwhile: its settings are the defaults");
+    } else if (res == ESP_ERR_TIMEOUT) {
+        *sent = send_error(req, "504 Gateway Timeout", "no status record from the FPGA");
+    } else {
+        return false;
+    }
+    return true;
+}
+
 /* Answer a changing request from the result of fpga_link_exec(). */
 static esp_err_t answer_exec(httpd_req_t *req, esp_err_t res, const char *what)
 {
-    if (res == ESP_ERR_TIMEOUT) {
-        return send_error(req, "504 Gateway Timeout", "no status record from the FPGA");
+    esp_err_t sent;
+    if (answer_no_record(req, res, &sent)) {
+        return sent;
     }
     if (res != ESP_OK) {
         char msg[96];
@@ -514,9 +533,7 @@ static esp_err_t post_debug_commands(httpd_req_t *req)
     } else {
         fpga_status_t st;
         const esp_err_t r = fpga_link_exec(cmds, values, (size_t)n, NULL, NULL, CMD_TIMEOUT_MS, &st);
-        if (r == ESP_ERR_TIMEOUT) {
-            res = send_error(req, "504 Gateway Timeout", "no status record from the FPGA");
-        } else {
+        if (!answer_no_record(req, r, &res)) {
             cJSON *o = cJSON_CreateObject();
             cJSON_AddItemToObject(o, "record", fpga_json(&st));
             res = send_json(req, "200 OK", o);

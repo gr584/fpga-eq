@@ -12,6 +12,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+
 typedef struct {
     bool high;              /* the level now: the PLL is locked */
     bool driven;            /* the FPGA drives it, high or low; false: the wire is open, or
@@ -19,11 +22,15 @@ typedef struct {
     uint32_t dips;          /* times it went low and came back */
     double last_us;         /* how long the last one lasted; 0 if there was none */
     double longest_us;
-    int64_t low_since_us;   /* low now: esp_timer time of the fall (0: since the start) */
+    int64_t steady_us;      /* high now: for how long, without a dip of any length; 0: low */
+    int64_t fell_us;        /* esp_timer time of the last fall; 0: none since the start */
     uint32_t cut_offs;      /* times the capture was stopped because of too many edges */
 } lock_wire_t;
 
 void lock_wire_start(void);
+
+/* Wake this task (a notification) as soon as the wire falls. */
+void lock_wire_notify(TaskHandle_t task);
 
 /* Call about every 100 ms: tests a low pin with the pull-up, and takes the capture up again
  * after too many edges. */

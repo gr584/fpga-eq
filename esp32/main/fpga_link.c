@@ -33,6 +33,8 @@ static int64_t s_latest_us;
 static uint32_t s_count;
 static uint8_t s_hist[HISTORY][FPGA_CMD_LEN];
 static size_t s_hist_n;                 /* frames sent so far (ring index = n % HISTORY) */
+static bool s_tx_on;
+static uint32_t s_tx_offs;              /* times the output went off */
 
 /* parser callback; runs with s_lock held */
 static void on_record(const fpga_status_t *st, const uint8_t packet[FPGA_PACKET_LEN], void *ctx)
@@ -90,7 +92,26 @@ void fpga_link_start(void)
 
 void fpga_link_tx_enable(bool on)
 {
-    s_tr->tx_enable(on);
+    if (on) {                           /* the pin first, then the commands; off: the reverse */
+        s_tr->tx_enable(true);
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_tx_on = on;
+    s_tx_offs += !on;
+    xSemaphoreGive(s_lock);
+    if (!on) {
+        s_tr->tx_enable(false);
+        xSemaphoreGive(s_new_record);   /* a command waiting for its record ends */
+    }
+}
+
+/* The output is on, and has been since `offs` was read. */
+static bool tx_still_on(uint32_t offs)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = s_tx_on && s_tx_offs == offs;
+    xSemaphoreGive(s_lock);
+    return ok;
 }
 
 bool fpga_link_status(fpga_status_t *st, uint32_t *age_ms)
@@ -154,14 +175,24 @@ esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
                          fpga_status_t *out)
 {
     xSemaphoreTake(s_cmd_lock, portMAX_DELAY);
-    for (size_t i = 0; i < n; i++) {
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ready = s_tx_on;
+    const uint32_t offs = s_tx_offs;
+    xSemaphoreGive(s_lock);
+    if (!ready) {
+        xSemaphoreGive(s_cmd_lock);
+        return FPGA_ERR_NOT_READY;
+    }
+    for (size_t i = 0; i < n && tx_still_on(offs); i++) {
         send(cmds[i], values[i]);
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const uint32_t start = s_count;
     xSemaphoreGive(s_lock);
     xSemaphoreTake(s_new_record, 0); /* forget records from before */
-    send('T', 0);
+    if (tx_still_on(offs)) {
+        send('T', 0);
+    }
 
     const int64_t deadline = esp_timer_get_time() + (int64_t)timeout_ms * 1000;
     esp_err_t res = ESP_ERR_TIMEOUT;
@@ -170,7 +201,12 @@ esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
         xSemaphoreTake(s_lock, portMAX_DELAY);
         const bool fresh = s_count != start;
         st = s_latest;
+        const bool cut_off = s_tx_offs != offs;
         xSemaphoreGive(s_lock);
+        if (cut_off) {      /* also when a record came: it may be from after the reset */
+            res = FPGA_ERR_CUT_OFF;
+            break;
+        }
         if (fresh) {
             /* A record may be older than the commands (sent while they travelled):
              * then it fails the check, and the answer to the 'T' follows. */
@@ -186,7 +222,7 @@ esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
         }
         xSemaphoreTake(s_new_record, pdMS_TO_TICKS(left_us / 1000) + 1);
     }
-    if (out && res != ESP_ERR_TIMEOUT) {
+    if (out && (res == ESP_OK || res == ESP_FAIL)) {
         *out = st;
     }
     xSemaphoreGive(s_cmd_lock);

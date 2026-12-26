@@ -253,8 +253,9 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   wire of its own (D8) and the two supply rails, and tells the cases apart: running, no
   records although locked (the UART), not locked, no power. It keeps the last 12 events
   (lock losses with their length and the rails' lowest values around them, new
-  configuration, records stopped and back). When the FPGA has no power it also stops driving
-  its UART output, so it feeds nothing into the unpowered chip. Restoring the settings and the
+  configuration, records stopped and back). It talks to the FPGA only while the
+  lock has been steady for 100 ms, and lets its UART output float otherwise
+  ([control-board.md](control-board.md#when-the-xiao-talks-to-the-fpga), 2026-12-25). Restoring the settings and the
   EQ after a loss belongs to the presets (Start-up, above) and is not built.
 - **Mock FPGA:** a build option that answers the link in software, so the firmware and
   the web page can be developed and tested with the XIAO alone, nothing wired. Built
@@ -289,7 +290,8 @@ the bypass one.
 **Proposed behaviour:**
 
 - **After power-up** the XIAO restores the saved set by itself.
-- **After a PLL lock loss** it sends what was last *applied*, not what was saved, so that a loss
+- **After a PLL lock loss**, once the lock has been steady for 100 ms and a record has come, it
+  sends what was last *applied*, not what was saved, so that a loss
   does not undo adjustments that are not saved yet.
 - **Only an FPGA reset makes it send by itself.** When something else changes the FPGA (a test on
   the USB port), it leaves that alone and the page shows the difference.
@@ -314,7 +316,8 @@ years, ESP32-C6 datasheet), the XIAO's RAM for the applied one, the FPGA's block
 one in use. The Cmod's SRAM is not needed. A later option for a faster return: the block RAM has
 no reset, so the filters normally survive a lock loss, and the FPGA could switch them on again
 by itself after checking them against their CRC (about 0.4 ms, our estimate). Through the XIAO
-the music plays without the EQ for about a quarter of a second (our estimate).
+the music plays without the EQ for about a quarter of a second (our estimate, the 100 ms
+included).
 
 ## 6. HTTP API
 
