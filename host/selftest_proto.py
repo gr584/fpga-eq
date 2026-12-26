@@ -26,7 +26,10 @@ d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checks
 errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_p2).
     'I' d = input: 1 Pmod JA-1 (the optical board), 2 DIP pin 21 (the coax input), 3 the
         internal generator (test mode); every switch holds the receiver's line low for
-        2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires
+        2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires.
+        0x13 (INPUT_GEN_BYPASS): input 3 with the resampler bypassed. The source then runs at
+        exactly 48 kHz, whatever 'R' and 'U' say, and the EQ gets the generator's samples bit
+        for bit. Any other 'I', the button and a reset end it
     'R' d0 = internal source rate code (0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz);
         also loads that rate's generator defaults (k_a, k_b, F, sweep)
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
@@ -112,6 +115,7 @@ CS_FS = {32000: 0b0011, 44100: 0b0000, 48000: 0b0010, 88200: 0b1000, 96000: 0b10
 SINE_AMP = 7476354          # rtl/testgen/testgen_tables_pkg.vhd TG_SINE_AMP (-1 dBFS)
 PHASE_POINTS = 4096
 INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax input, generator
+INPUT_GEN_BYPASS = 0x13     # 'I': the generator, resampler bypassed (input_sel 3, asrc_byp)
 INPUT_NAME = {1: "JA-1", 2: "DIP 21", 3: "gen"}
 WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE = range(6)
 WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence"}
@@ -224,6 +228,7 @@ class Status:
     version: int
     clk_hz: int
     input_sel: int         # 1 = JA-1 (optical), 2 = DIP 21 (coax), 3 = generator
+    asrc_byp: bool         # the resampler is bypassed (input 3 only)
     act1: bool             # an edge on JA-1 in the last 2^16 clocks (0.72 ms)
     act2: bool             # an edge on DIP 21
     wave: int              # generator waveform (WAVE_*)
@@ -270,7 +275,7 @@ class Status:
             src_on=bool(flags & 8), requested=bool(flags & 0x10),
             mute=bool(flags & 0x20), mute_fade=bool(flags & 0x40),
             rx_rate=rates & 7, src_rate=(rates >> 4) & 7,
-            input_sel=inp & 3, act1=bool(inp & 0x10), act2=bool(inp & 0x20),
+            input_sel=inp & 3, asrc_byp=bool(inp & 4), act1=bool(inp & 0x10), act2=bool(inp & 0x20),
             clk_hz=clk_hz, out_count=out_count, period=period,
             parity_err=par, frame_err=frm, rx_unlocks=rxu, track_unlocks=tru,
             frames_p1=fr1, frames_p2=fr2, cmd_ok=ok, cmd_bad=bad,
@@ -291,12 +296,16 @@ class Status:
     def expected_period(self) -> float:
         """Exact period in clocks of the tracker's input samples, from the source NCO
         increment (88.2 / 96 kHz pass the 2:1 half-band decimator first)."""
+        if self.asrc_byp:                   # in step with the output
+            return float(self.out_div)
         if not self.ui_inc:
             return float("nan")
         return 128.0 * 2.0 ** 32 / self.ui_inc * (2 if self.src_rate >= 4 else 1)
 
     def frame_rate(self) -> float:
         """Exact internal source frame rate in Hz of the nominal clock (clk_hz)."""
+        if self.asrc_byp:
+            return self.clk_hz / self.out_div
         return self.ui_inc / 2.0 ** 32 * self.clk_hz / 128
 
     @property
@@ -311,6 +320,8 @@ class Status:
         frame * 2^32): cycles per 48 kHz output sample (source and output share the
         clock: inc / 2^32 per frame, ui_inc / 2^32 / 128 frames per clock, out_div
         clocks per output: inc * ui_inc * out_div / 2^71)."""
+        if self.asrc_byp:
+            return inc / 2.0 ** 32
         return inc * self.ui_inc * self.out_div / 2.0 ** 71
 
     def tone_cycles_per_output(self, k: int) -> float:
@@ -324,7 +335,7 @@ class Status:
         ppm = (per / exp - 1) * 1e6 if self.period and self.ui_inc else float("nan")
         act = ("1" if self.act1 else "-") + ("2" if self.act2 else "-")
         return (f"#{self.seq:3d} in {self.input_sel} ({INPUT_NAME.get(self.input_sel, '?')}, "
-                f"activity {act}) gen {WAVE_NAME.get(self.wave, '?')} "
+                f"activity {act}{', resampler bypassed' if self.asrc_byp else ''}) gen {WAVE_NAME.get(self.wave, '?')} "
                 f"src {RATE_NAME.get(self.src_rate, '?'):>5} "
                 f"rx {'L' if self.rx_locked else '-'} {RATE_NAME.get(self.rx_rate, '?'):>5} "
                 f"trk {'L' if self.track_locked else '-'} {'MUTED' if self.muted else 'live '} "

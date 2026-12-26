@@ -6,6 +6,7 @@
 import sys
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 HERE = Path(__file__).resolve().parent
@@ -64,3 +65,13 @@ def test_records_around_the_requested_one(monkeypatch, answer, n_stats, ok):
     seen = []
     stt.link_ok(lambda cond, what: seen.append(bool(cond)), cap, None)
     assert seen == [ok]
+
+
+def test_exact_match():
+    want = np.array([[0, 0], [5, 0], [0, 7], [-3, 2], [9, 9]])
+    a, b = (np.concatenate([np.zeros(6, int), want[:, k], [1, 1]]) for k in (0, 1))
+    assert stt.exact_match(a, b, want) == (5, 0, 6)
+    b[8] += 1
+    assert stt.exact_match(a, b, want) == (5, 1, 6)
+    assert stt.exact_match(a[:9], b[:9], want) == (3, 1, 6)         # recording too short
+    assert stt.exact_match(np.zeros(9), np.zeros(9), want) == (0, 0, -1)

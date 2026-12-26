@@ -335,3 +335,12 @@ LUTs, 1 DSP). Written to the flash and booted from it: the full `host/selftest.p
 every rate (THD+N of the dual sine -107.5 to -108.1 dB, no record lost; the mute's fades straight to
 82 LSB of 24 bits, exact zeros between them), `esp32/host/check_api.py --lock-test` and `--sensors`
 pass, and the mute stays on through each of six lock losses.
+
+2026-12-26, **the resampler bypass** (`I` 0x13, [docs/uart-link.md](../docs/uart-link.md#resampler-bypass)),
+a build with uncommitted changes on commit 838edb7: setup +0.951 ns, hold +0.012 ns, 5,660 LUTs
+(27.2 %), 8,469 registers, 9 block RAM tiles, 17 DSPs. Loaded into SRAM, not written to the flash.
+`host/selftest.py` with audio passes at every rate, and its new bit-exact checks too: white noise,
+pink noise and a sweep with the EQ bypassed, and white noise through an EQ using all 32 biquads of both
+channels, 96,000 samples each, equal the models in every bit. Also exact after each of six switches
+into the bypass. As a control, one of the EQ's coefficients was made wrong by 2^-22: 22,471 of
+24,000 samples differed, by at most 23 LSB of 24 bits.

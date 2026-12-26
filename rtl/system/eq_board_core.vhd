@@ -21,6 +21,14 @@
 -- reach the ASRC.
 -- Inputs not selected are ignored; their synchronisers run on for the activity bits.
 --
+-- Resampler bypass ('I' 16#13#, tests; docs/eq-fir-design.md section 8): input 3 with its
+-- samples taken past the resampler, so the EQ's input is the generator's output bit for bit.
+-- The source then runs from the output's own ui_tick instead of the NCO, so at exactly
+-- 48 kHz, and its transmitter is held in reset from the switch until the first out_tick after
+-- the gap, so its frames always lie the same way in the output period. Every other 'I', the
+-- button and a reset end the bypass. Inputs 1 and 2 cannot have it: their sources have
+-- clocks of their own.
+--
 -- Internal source: spdif_tx whose ui_tick is the carry of a 32-bit NCO (rate 128 * fs *
 -- (1 + ppm) from the system clock; single UIs jitter by one clock, as a real source's
 -- would by its own jitter). Its samples come from the test-signal generator
@@ -128,6 +136,11 @@ architecture rtl of eq_board_core is
   signal in2_sy   : std_logic_vector(1 downto 0) := (others => '0');
   signal sel      : unsigned(1 downto 0) := to_unsigned(G_INPUT, 2);
   signal gap      : unsigned(G_GAP_LOG2 - 1 downto 0) := (others => '0');
+  signal byp      : std_logic := '0';     -- resampler bypass (input 3 only)
+  signal src_hold : std_logic := '0';     -- the source waits for an out_tick (bypass)
+  signal src_rst  : std_logic;
+  signal sys_out_tick : std_logic;        -- the output's timing, from eq_rx_asrc
+  signal sys_ui_tick  : std_logic;
   signal rx_line  : std_logic := '0';
   signal in1_q    : std_logic := '0';
   signal in2_q    : std_logic := '0';
@@ -306,6 +319,7 @@ begin
     variable n_ok   : natural range 0 to 3;
     variable n_bad  : natural range 0 to 5;
     variable switch : boolean;
+    variable hold   : boolean;            -- a switch into the resampler bypass
   begin
     if rising_edge(clk) then
       c_go   <= '0';
@@ -318,6 +332,7 @@ begin
       n_ok   := b2u(tg_ok) + b2u(e_ok);
       n_bad  := b2u(tg_bad) + b2u(e_bad) + b2u(p1_bad) + b2u(p2_bad);
       switch := false;
+      hold   := false;
 
       -- the next checked frame (decoded on the next clock)
       if p1_take = '1' then
@@ -376,8 +391,10 @@ begin
             n_bad := n_bad + 1;
           end if;
         elsif c_cmd = CMD_INPUT then
-          if d >= 1 and d <= 3 then
+          if (d >= 1 and d <= 3) or d = 16#13# then
             sel    <= d(1 downto 0);
+            byp    <= d(4);
+            hold   := d(4) = '1';
             switch := true;
             n_ok   := n_ok + 1;
           else
@@ -402,6 +419,7 @@ begin
         btn_q <= btn_sy(1);
         if btn_q = '1' and btn_sy(1) = '0' then
           if sel >= 3 then sel <= "01"; else sel <= sel + 1; end if;
+          byp    <= '0';
           switch := true;
         end if;
       end if;
@@ -411,6 +429,13 @@ begin
         gap <= (others => '1');
       elsif gap /= 0 then
         gap <= gap - 1;
+      end if;
+
+      -- bypass: the source starts again on the first out_tick after the gap
+      if hold then
+        src_hold <= '1';
+      elsif byp = '0' or (gap = 0 and sys_out_tick = '1') then
+        src_hold <= '0';
       end if;
 
       if rst = '1' then
@@ -424,6 +449,8 @@ begin
         src_na   <= '0';
         tg_valid <= '0';
         sel      <= to_unsigned(G_INPUT, 2);
+        byp      <= '0';
+        src_hold <= '0';
         gap      <= (others => '0');
         set_rate(G_FS_CODE);
       end if;
@@ -487,17 +514,21 @@ begin
     if rising_edge(clk) then
       s        := ('0' & nco) + ('0' & ui_inc);
       nco      <= s(31 downto 0);
-      src_tick <= s(32);
+      if byp = '1' then
+        src_tick <= sys_ui_tick;              -- in step with the output
+      else
+        src_tick <= s(32);
+      end if;
       -- glitch: the line is inverted for 2 clocks (~20 ns) in the middle of a UI
       -- (line edges follow src_tick by 2 clocks; the inversion is at +5, +6), so it
       -- always splits an interval: one coding violation.  (At an edge it would only
       -- move that edge.)
-      gl_sr <= gl_sr(3 downto 0) & '0';
+      gl_sr <= gl_sr(3 downto 0) & '0';     -- (loaded one clock after src_tick)
       if gl_req = '1' then
         gl_pend <= '1';
-      elsif gl_pend = '1' and s(32) = '1' then
+      elsif gl_pend = '1' and src_tick = '1' then
         gl_pend <= '0';
-        gl_sr   <= "00011";
+        gl_sr   <= "00110";
       end if;
       if src_code = 0 then
         src_line <= '0';
@@ -516,14 +547,18 @@ begin
     end if;
   end process;
 
+  src_rst <= rst or src_hold;
+
   u_src : entity work.spdif_tx
     port map (
-      clk => clk, rst => rst, ui_tick => src_tick,
+      clk => clk, rst => src_rst, ui_tick => src_tick,
       sample_a => src_sa, sample_b => src_sb, sample_req => src_req,
       cs_bits => src_csx, spdif_o => src_o);
 
-  -- channel-status bit 1 = non-audio on request ('N' command)
-  src_csx <= src_cs(39 downto 2) & src_na & src_cs(0);
+  -- channel-status bit 1 = non-audio on request ('N' command); with the bypass the rate
+  -- is 48 kHz whatever 'R' says
+  src_csx <= CS_TAB(3)(39 downto 2) & src_na & CS_TAB(3)(0) when byp = '1' else
+             src_cs(39 downto 2) & src_na & src_cs(0);
 
   u_gen : entity work.testgen
     generic map (G_FS_CODE => G_FS_CODE, G_PINK => G_PINK)
@@ -546,13 +581,14 @@ begin
       G_LOCK_KP => G_LOCK_KP, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
     port map (
       clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
+      asrc_byp => byp,
       eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_byp => e_byp,
       eq_data => c_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad,
       eq_st_bypass => eq_bypass, eq_st_bank => eq_bank, eq_st_open => eq_open,
       eq_st_change => eq_change, eq_st_crc => eq_crc, eq_st_commits => eq_commits,
       mt_set => m_set, mt_data => c_dat, mt_st_on => m_on, mt_st_fade => m_fade,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
-      out_tick => open, ui_tick => open,
+      out_tick => sys_out_tick, ui_tick => sys_ui_tick,
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
       rx_parity_err => par_err, rx_frame_err => frm_err,
       rx_cs_valid => cs_valid, rx_cs_bits => cs_bits, track_period => period);
@@ -609,7 +645,8 @@ begin
   --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
   --          automatic mute: no valid input)
   --   2      b2..0 rx rate code, b6..4 internal source rate code
-  --   3      b1..0 selected input, b4 activity on input 1, b5 activity on input 2
+  --   3      b1..0 selected input, b2 resampler bypass, b4 activity on input 1, b5 activity
+  --          on input 2
   --   4..7   G_CLK_HZ (nominal system clock, Hz)
   --   8..11  output sample counter
   --   12..15 tracker period (clocks per input sample, UQ16.16)
@@ -639,7 +676,7 @@ begin
     a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
     a(1) := '0' & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
     a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
-    a(3) := "00" & act2 & act1 & "00" & std_logic_vector(sel);
+    a(3) := "00" & act2 & act1 & '0' & byp & std_logic_vector(sel);
     for i in 0 to 3 loop
       a(4 + i)  := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
       a(8 + i)  := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));

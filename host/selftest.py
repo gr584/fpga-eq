@@ -109,6 +109,7 @@ sys.path.insert(0, str(HERE.parent))
 import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
+from model import testgen_model as tm  # noqa: E402
 
 # The Cmod A7's USB UART: the FTDI serial number of the FT2232H's port B (COM5 on the
 # development PC), and where the bitstream comes from.
@@ -714,6 +715,106 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     return ok0
 
 
+def exact_match(a: np.ndarray, b: np.ndarray, want: np.ndarray) -> tuple[int, int, int]:
+    """The recording (a, b) against the samples `want` (n x 2), which follow exact zeros in
+    it: (samples compared, how many of them differ, index of the first in the recording).
+    (0, 0, -1) if the recording holds nothing but zeros."""
+    nz = np.nonzero((a != 0) | (b != 0))[0]
+    nw = np.nonzero(want.any(axis=1))[0]
+    if not len(nz) or not len(nw) or nz[0] < nw[0]:
+        return 0, 0, -1
+    i = int(nz[0] - nw[0])
+    n = min(len(a) - i, len(want))
+    bad = (a[i:i + n] != want[:n, 0]) | (b[i:i + n] != want[:n, 1])
+    return n, int(np.count_nonzero(bad)), i
+
+
+def _exact_eq(m, sl: int):
+    """An EQ that uses every biquad of both channels, all of them different."""
+    n = 1 << sl
+    f = 30.0 * (16000 / 30.0) ** (np.arange(n) / (n - 1))
+    ea = m.ChannelEq([m.stage_words(m.peak(float(x), 1.0 + 0.2 * i, 5.0 if i % 2 else -6.0))
+                      for i, x in enumerate(f)], m.gain_word_db(-9.0))
+    eb = m.ChannelEq([m.stage_words(m.low_shelf(120.0, 0.7, 4.0)),
+                      m.stage_words(m.high_pass(18.0, 0.7))]
+                     + [m.stage_words(m.peak(float(x), 4.0, -7.0 if i % 3 else 6.0))
+                        for i, x in enumerate(f[2:])], m.gain_word_db(-7.5))
+    return ea, eb
+
+
+def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
+    """With the resampler bypassed ('I' 0x13) every recorded sample must equal the models:
+    the generator's (model/testgen_model.py) with the EQ bypassed, and the same through an EQ
+    that uses all its biquads (model/eq_iir.py). Each run starts from silence and, for the
+    EQ, with cleared filters, so the models start in the hardware's state."""
+    print("== resampler bypass: the recording against the models, bit for bit")
+    ok = True
+
+    def check(cond: bool, what: str) -> None:
+        nonlocal ok
+        print(f"  {'ok  ' if cond else 'FAIL'} {what}")
+        ok &= bool(cond)
+
+    st0 = eq_wait(link) or link.status
+    eq = EqBoard(st0)
+    ok &= eq_reset(link, eq)
+    for c, v in (("W", pr.WAVE_SILENCE), ("L", 0), ("K", 3), ("I", pr.INPUT_GEN_BYPASS)):
+        link.send(c, v)
+    st = link.wait_status(lambda s: s.asrc_byp and s.rx_locked and s.track_locked
+                          and not s.muted, args.lock_timeout)
+    check(st is not None, "input 3 with the resampler bypassed: locked and unmuted")
+    if st is None:
+        print("  " + link.status.line())
+        link.send("I", pr.INPUT_GEN)
+        return False
+    check(st.rx_rate == 3 and abs(st.period / 65536 - st.out_div) < 1e-3,
+          f"the source runs at the output's rate: {pr.RATE_NAME[st.rx_rate]}, "
+          f"{st.period / 65536:.4f} clocks per sample (output {st.out_div})")
+    link.send("C")
+    n = int(args.exact_seconds * FS_OUT)
+
+    def run(wave: int, what: str, e=None) -> None:
+        g = tm.TestGen(3)
+        g.sw_lo, g.sw_hi, g.sw_step = st.sw_lo, st.sw_hi, st.sw_step
+        g.command("W", wave)
+        want = np.array([g.frame()[:2] for _ in range(n)], dtype=np.int64)
+        if e is not None:
+            want = np.stack([eq.m.run_mono(c.stages, want[:, i], c.gain)
+                             for i, c in enumerate(e)], axis=1)
+        link.send("W", pr.WAVE_SILENCE)
+        if e is not None:                       # its filters start cleared, in the silence
+            crc, s = eq_upload(link, eq, *e, clear=True)
+            eq_bypass(link, eq, False)
+            check(s is not None and s.eq_crc == crc, f"{what}: EQ uploaded")
+        link.pump(CMD_SETTLE)
+        f0 = rec.frames()
+        link.send("W", wave)
+        link.pump(args.exact_seconds + CMD_SETTLE)
+        a, b = rec.get(f0, rec.frames())
+        k, bad, i = exact_match(a, b, want)
+        peak = int(np.abs(want).max())
+        check(k == n and bad == 0, f"{what}: {k - bad} of {n} samples equal on both channels"
+              + (f", {bad} differ" if bad else "")
+              + f" (peak {20 * np.log10(peak / 2 ** 23):.1f} dBFS)")
+
+    for wave in (pr.WAVE_WHITE, pr.WAVE_PINK, pr.WAVE_SWEEP):
+        run(wave, f"{pr.WAVE_NAME[wave]}, EQ bypassed")
+    run(pr.WAVE_WHITE, f"white through the EQ, {1 << eq.sl} biquads per channel",
+        _exact_eq(eq.m, eq.sl))
+    s = link.request() or link.status
+    check(s.asrc_byp and s.parity_err == s.frame_err == s.rx_unlocks == s.track_unlocks == 0
+          and not rec.problems(), f"no errors: parity {s.parity_err}, coding {s.frame_err}, "
+          f"unlocks rx {s.rx_unlocks} tracker {s.track_unlocks}")
+    # back to the normal test source
+    link.send("I", pr.INPUT_GEN)
+    link.send("W", pr.WAVE_DUAL)
+    s = link.wait_status(lambda x: not x.asrc_byp and x.rx_locked and x.track_locked
+                         and not x.muted, args.lock_timeout)
+    check(s is not None, "resampler back: locked and unmuted")
+    ok &= eq_reset(link, eq)
+    return ok
+
+
 def _band_db(f: np.ndarray, p: np.ndarray, centres) -> np.ndarray:
     """Mean density (dB) per octave band (centre / sqrt 2 .. centre * sqrt 2)."""
     out = []
@@ -960,6 +1061,9 @@ def set_source(link: Link, name: str, ppm: float | None) -> bool:
 def select_only(link: Link, args) -> int:
     """--select N: select input N (and optionally set the generator / source), no checks."""
     n = args.select
+    if args.asrc_bypass and n != 3:
+        print("--asrc-bypass works with --select 3 only")
+        return 2
     rates = [r.strip() for r in args.rates.split(",") if r.strip() and r.strip() != "keep"]
     if len(rates) > 1 or any(r not in RATE_CODE for r in rates):
         print(f"--select takes at most one known rate with --rates, not {args.rates!r}")
@@ -969,10 +1073,10 @@ def select_only(link: Link, args) -> int:
     for c, v in (("W", args.wave), ("L", args.level), ("K", args.route)):
         if v is not None:
             link.send(c, v)
-    link.send("I", n)
+    link.send("I", pr.INPUT_GEN_BYPASS if args.asrc_bypass else n)
     link.pump(0.05)
     st = link.request()
-    if st is None or st.input_sel != n:
+    if st is None or st.input_sel != n or st.asrc_byp != args.asrc_bypass:
         print(f"FAIL: input {n} not selected (no requested status record with input {n})")
         return 1
     ok = all(v is None or v == got for v, got in ((args.wave, st.wave), (args.level, st.atten),
@@ -1144,6 +1248,8 @@ def main() -> int:
                     help="with --select: generator attenuation, dB")
     ap.add_argument("--route", type=int, choices=range(4), default=None,
                     help="with --select: generator channels (1 A, 2 B, 3 both)")
+    ap.add_argument("--asrc-bypass", action="store_true",
+                    help="with --select 3: bypass the resampler")
     ap.add_argument("--rates", default="keep",
                     help="comma list of off,32k,44.1k,48k,88.2k,96k or keep (default; input 3)")
     ap.add_argument("--ppm", type=float, default=None,
@@ -1162,6 +1268,10 @@ def main() -> int:
                     help="after each rate: EQ command checks (default on; input 3)")
     ap.add_argument("--mute", action=argparse.BooleanOptionalAction, default=True,
                     help="after each rate: mute checks (default on; input 3)")
+    ap.add_argument("--exact", action=argparse.BooleanOptionalAction, default=True,
+                    help="at the end: resampler bypassed, the recording equal to the models bit "
+                         "for bit (default on; input 3; needs the audio)")
+    ap.add_argument("--exact-seconds", type=float, default=2.0, help="length of each such run")
     ap.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True,
                     help="record the output on the test bed's Juli@ (default on; --no-audio: "
                          "status checks only)")
@@ -1207,8 +1317,8 @@ def main() -> int:
     print("  " + link.status.line())
     if args.select is not None:
         return select_only(link, args)
-    if any(v is not None for v in (args.wave, args.level, args.route)):
-        print("--wave, --level and --route need --select")
+    if any(v is not None for v in (args.wave, args.level, args.route)) or args.asrc_bypass:
+        print("--wave, --level, --route and --asrc-bypass need --select")
         return 2
     if args.sensors:
         return sensors_check(link, args)
@@ -1261,6 +1371,8 @@ def main() -> int:
                 print(f"unknown rate {name!r}")
                 return 2
             results[name] = run_rate(link, rec, name, args)
+        if args.exact and rec is not None:
+            results["exact"] = exact_checks(link, rec, args)
         print("== summary: " + ", ".join(f"{k} {'PASS' if v else 'FAIL'}" for k, v in results.items()))
         return 0 if all(results.values()) else 1
     finally:

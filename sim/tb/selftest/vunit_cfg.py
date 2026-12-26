@@ -22,6 +22,8 @@ per output sample, written by the testbench from inside the core), and checks:
     and the sweep counter, white noise level, final generator settings;
   * `records`: two 'T's that arrive while a periodic record is being sent are answered by
     one flagged record right after it, taken after both; a 'T' on an idle line at once;
+  * `bypass`: 'I' 16#13#: white noise past the resampler, dry and through the EQ, equal to
+    the models bit for bit; then the resampler again;
   * `mute`: 'M' fades the output to exact zeros and back in 2^code samples each, along a
     straight line (model.analysis.fade_check), with the status bits `mute` and `mute_fade`,
     while the receiver and the tracker stay locked and the automatic mute stays off;
@@ -403,6 +405,82 @@ def _check_mute(root: Path, g: dict):
     return post
 
 
+def _noise_eq():
+    """'bypass': an EQ of two biquads per channel, different on A and B."""
+    m = eq_iir
+    return (m.ChannelEq([m.stage_words(m.peak(900.0, 2.0, 7.0)),
+                         m.stage_words(m.low_shelf(300.0, 0.7, -5.0))], m.gain_word_db(-3.0)),
+            m.ChannelEq([m.stage_words(m.notch(5000.0, 3.0)),
+                         m.stage_words(m.high_shelf(4000.0, 0.7, 4.0))], m.gain_word_db(-6.0)))
+
+
+def _bypass_pre(g: dict):
+    def pre(output_path: str) -> bool:
+        img = eq_iir.bank_image(*_noise_eq(), g["G_EQ_STAGE_LOG2"])
+        s32 = lambda v: v - (1 << 32) if v & 1 << 31 else v   # noqa: E731
+        vals = [eq_iir.start_data(clear=True), len(img)] + [s32(w) for w in img] + [
+            s32(eq_iir.bank_crc(img))]
+        (Path(output_path) / EQ_FILE).write_bytes(("\n".join(map(str, vals)) + "\n").encode())
+        return True
+    return pre
+
+
+def _check_bypass(root: Path, g: dict, clk_hz: int = CLK_HZ):
+    """'bypass': with the resampler bypassed the output is the generator model's white noise
+    bit for bit, dry and through the EQ (against the EQ's model); then the resampler again."""
+    def post(output_path: str) -> bool:
+        from model import testgen_model as tm  # noqa: PLC0415
+        pr, st, out, ok = _load(root, output_path, clk_hz)
+        i1, i2, i3, i4 = (_idx(g[f"G_BY_T{k}_US"]) for k in (1, 2, 3, 4))
+        gen = tm.TestGen(g["G_FS_CODE"])
+        gen.command("W", tm.WHITE)
+        noise = np.array([gen.frame()[:2] for _ in range(i2 - i1 + 400)], dtype=np.int64)
+
+        def exact(what: str, lo: int, hi: int, want: np.ndarray) -> bool:
+            """Outputs lo..hi: zeros, then `want` from its first sample on."""
+            nz = np.nonzero(out.a[lo:hi])[0]
+            if not len(nz):
+                print(f"  {what}: nothing but zeros")
+                return False
+            i = lo + int(nz[0]) - int(np.nonzero(want[:, 0])[0][0])
+            n = min(hi - i, len(want))
+            same = (out.a[i:i + n] == want[:n, 0]) & (out.b[i:i + n] == want[:n, 1])
+            print(f"  {what}: from output {i}, {int(same.sum())} of {n} samples equal")
+            return n >= (hi - lo) - 60 and bool(same.all()) and not out.b[lo:i].any()
+
+        ea, eb = _noise_eq()
+        eqd = np.stack([eq_iir.run_mono(e.stages, noise[:, c], e.gain)
+                        for c, e in enumerate((ea, eb))], axis=1)
+        by = [x for x in st if x.asrc_byp]
+        s = st[-1]
+        ok &= _report({
+            "noise, EQ bypassed: the generator's, bit for bit": exact("dry", i1, i2, noise),
+            "noise through the EQ: the model's, bit for bit": exact("EQ", i3, i4, eqd),
+            "never muted meanwhile": out.good[i1:i4].all(),
+            "records with the bypass flag: input 3, 48 kHz, CS 48 kHz once locked": len(by) >= 3
+            and all(x.input_sel == 3 for x in by) and all(
+                x.rx_rate == 3 and x.cs_fs_code == pr.CS_FS[48000]
+                for x in by if x.rx_locked and x.out_count > i1),
+            "their tracker period = the output's": abs(
+                by[-1].period / 65536 / by[-1].expected_period() - 1) < 1e-6,
+            "final: resampler back, locked, unmuted, EQ bypassed": not s.asrc_byp and s.rx_locked
+            and s.track_locked and not s.muted and s.input_sel == 3 and s.eq_bypass
+            and s.rx_rate == g["G_FS_CODE"],
+            "no receiver errors": s.parity_err == 0 and s.frame_err == 0,
+            # ok: I 3, W, I 13, W, W, Y, A, D's, X, W, I 3, W, Y; bad: four I's
+            "commands": s.cmd_ok == 12 + 2 ** (g["G_EQ_STAGE_LOG2"] + 5) and s.cmd_bad == 4,
+        })
+        a, b = (x[_idx(g["G_BY_T4_US"]):] for x in (out.a, out.b))
+        good = out.good[_idx(g["G_BY_T4_US"]):]
+        k = len(good) - int(np.argmax(~good[::-1]))         # after the switch's mute
+        ok &= _tone_ok(pr, a[k:], s.tone_cycles_per_output(s.k_a), "resampled again: A",
+                       -3.0)        # the EQ bypass keeps the gain word
+        ok &= _tone_ok(pr, b[k:], s.tone_cycles_per_output(s.k_b), "resampled again: B",
+                       -6.0)        # the EQ bypass keeps the gain word
+        return bool(ok)
+    return post
+
+
 def _check_ports(root: Path, g: dict):
     """'ports': every command from both ports applied, per-port counters, 'T' records."""
     def post(output_path: str) -> bool:
@@ -600,6 +678,13 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
+    for name, g_by, clk in (
+            ("noise_exact", dict(G_FS_CODE=2, G_PPM=150), CLK_HZ),
+            ("noise_exact_planD", dict(G_FS_CODE=5, G_PPM=-300, G_PLAN_D=True), 90_624_000)):
+        g_by |= dict(G_EQ_STAGE_LOG2=1, G_BY_T1_US=9000, G_BY_T2_US=12000, G_BY_T3_US=17500,
+                     G_BY_T4_US=21500, G_RUN_US=32000)
+        tb.test("bypass").add_config(name=name, generics=g_by, pre_config=_bypass_pre(g_by),
+                                     post_check=_check_bypass(root, g_by, clk))
     g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=6,
                 G_RUN_US=22000)
     tb.test("mute").add_config(

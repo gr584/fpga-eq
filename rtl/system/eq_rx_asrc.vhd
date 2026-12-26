@@ -55,6 +55,13 @@
 --     rd_valid every tick). The V (validity) bits are not used: sources set them for
 --     concealed or paused PCM too, and muting per sample would click.
 --
+-- Resampler bypass (asrc_byp = '1', for tests: docs/eq-fir-design.md section 8): the EQ gets
+-- the receiver's samples as they are instead of the resampler's. That needs a source that
+-- runs at exactly the output's rate, i.e. from ui_tick (eq_board_core's internal source); its
+-- frames must arrive at a clock of the period well away from dp_valid, which takes them.
+-- The receiver, the tracker and the mute work as always, so the bypass changes nothing but
+-- the samples. Change it only while the output is muted.
+--
 -- Output stream: out_valid/out_a/out_b = the EQ's output after soft_mute: one strobe per
 -- out_tick, EQ_LAT + 6 clocks after the datapath's (which comes ~150..330 clocks after
 -- out_tick): EQ_LAT = 20N + 27 = 667 with N = 2^G_EQ_STAGE_LOG2 = 32 biquads, so at most
@@ -89,6 +96,7 @@ entity eq_rx_asrc is
     spdif_o      : out std_logic;     -- S/PDIF output, 48 kHz (registered; G_LANES = 1)
     spdif_o4     : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits
                                       -- per clock, bit 0 first (registered)
+    asrc_byp     : in  std_logic := '0';    -- resampler bypass, see above
     -- EQ commands (one-clock strobes, one at a time, none while eq_busy; eq_data held
     -- while eq_busy) and status
     eq_start     : in  std_logic := '0';
@@ -177,6 +185,12 @@ architecture rtl of eq_rx_asrc is
   signal dp_valid  : std_logic;
   signal dp_a      : sample_t;
   signal dp_b      : sample_t;
+
+  -- resampler bypass: the receiver's last frame, and the EQ's input
+  signal rx_a      : sample_t := (others => '0');
+  signal rx_b      : sample_t := (others => '0');
+  signal ei_a      : sample_t;
+  signal ei_b      : sample_t;
 
   -- control
   signal rate_q    : rate_t := RATE_UNKNOWN;
@@ -331,6 +345,22 @@ begin
       locked => trk_lock, period => track_period);
 
   ---------------------------------------------------------------------------
+  -- Resampler bypass: the frame received last, taken by the EQ with dp_valid
+  ---------------------------------------------------------------------------
+  p_byp : process (clk)
+  begin
+    if rising_edge(clk) then
+      if fr_valid = '1' then
+        rx_a <= fr_a;
+        rx_b <= fr_b;
+      end if;
+    end if;
+  end process;
+
+  ei_a <= dp_a when asrc_byp = '0' else rx_a when mute = '0' else (others => '0');
+  ei_b <= dp_b when asrc_byp = '0' else rx_b when mute = '0' else (others => '0');
+
+  ---------------------------------------------------------------------------
   -- EQ
   ---------------------------------------------------------------------------
   u_eq : entity work.eq_block
@@ -338,7 +368,7 @@ begin
     port map (
       clk => clk, rst => rst, start => eq_start, word => eq_word, commit => eq_commit,
       set_byp => eq_set_byp, data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
-      in_valid => dp_valid, in_a => dp_a, in_b => dp_b,
+      in_valid => dp_valid, in_a => ei_a, in_b => ei_b,
       out_valid => eq_valid, out_a => eq_a, out_b => eq_b,
       st_bypass => eq_st_bypass, st_bank => eq_st_bank, st_open => eq_st_open,
       st_change => eq_st_change, st_crc => eq_st_crc, st_commits => eq_st_commits);

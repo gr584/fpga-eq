@@ -1,7 +1,8 @@
 # FIR filter for the Cmod A7 — engine, path changes, commands, status format 9
 
-Status: **specification, nothing built** (step F0 of [fir-plan.md](fir-plan.md#10-work-plan),
-2026-12-26). It fixes what steps F2 and F7–F10 build. The reasons for the approach, the
+Status: **specification; built so far: the resampler bypass**
+([8](#8-test-generator-and-resampler-bypass), on the board 2026-12-26).
+Step F0 of [fir-plan.md](fir-plan.md#10-work-plan), 2026-12-26. It fixes what steps F2 and F7–F10 build. The reasons for the approach, the
 measurement and the filter design are in the plan; where the two differ, this page wins
 ([differences](#11-differences-from-the-plan)). Once the model exists (`model/eq_fir.py`,
 F7), the model wins over this page.
@@ -293,7 +294,7 @@ Unused bits of `A` and `Y` are ignored, as today.
 
 ## 8. Test generator and resampler bypass
 
-**The resampler bypass** (user decision, 2026-12-26; it comes ahead of the rest): the test
+**The resampler bypass** (user decision, 2026-12-26; built and tested on the board the same day): the test
 source's samples skip the resampler, so the input of the FIR and the EQ is known bit for
 bit. The generator still goes through the S/PDIF transmitter and the receiver, which pass
 all 24 bits on unchanged.

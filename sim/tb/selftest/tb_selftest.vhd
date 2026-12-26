@@ -119,6 +119,12 @@ entity tb_selftest is
     -- mute ('mute')
     G_MT_T1_US  : natural := 12000;
     G_MT_T2_US  : natural := 17000;
+    -- 'bypass': white noise, silence and an EQ upload, white noise again, input 3 without
+    -- the bypass
+    G_BY_T1_US  : natural := 9000;
+    G_BY_T2_US  : natural := 12000;
+    G_BY_T3_US  : natural := 17500;
+    G_BY_T4_US  : natural := 21500;
     G_MT_CODE   : natural := 6;
     -- the Cmod A7's clock plan D: 90.624 MHz (1888 * 48 kHz), 1888 clocks per output,
     -- four output bits per clock (the status record's clock tells the host the divider)
@@ -169,6 +175,7 @@ architecture tb of tb_selftest is
   signal tst_go    : std_logic;
   signal tst_len   : unsigned(23 downto 0);
   signal n_tst     : natural := 0;
+  signal byp_dist  : natural := 0;         -- clocks from a received frame to dp_valid
 begin
 
   p_clk : process
@@ -208,6 +215,18 @@ begin
   end process;
 
   -- External S/PDIF sources on inputs 1 (JA-1) and 2 (DIP pin 21)
+  p_dist : process (clk)
+    alias fr is << signal .tb_selftest.dut.u_sys.fr_valid : std_logic >>;
+    alias dp is << signal .tb_selftest.dut.u_sys.dp_valid : std_logic >>;
+    variable n : natural := 0;
+  begin
+    if rising_edge(clk) then
+      n := n + 1;
+      if dp = '1' then byp_dist <= n; end if;
+      if fr = '1' then n := 0; end if;
+    end if;
+  end process;
+
   g_ext : if G_EXT_ON generate
     type int_arr_t  is array (1 to 2) of natural;
     type code_arr_t is array (1 to 2) of natural;
@@ -530,6 +549,45 @@ begin
         send_cmd('D', 0);
         send_cmd('X', std_logic_vector(to_signed(w, 32)));   -- incomplete: rejected
         wait_until_us(G_EQ_T2_US);
+        send_cmd('Y', 1);
+        wait_until_us(G_RUN_US);
+      elsif run("bypass") then
+        send_cmd('W', 5);
+        send_cmd('I', 16#13#);
+        send_cmd('I', 16#11#);             -- rejected, like the next three
+        send_cmd('I', 16#12#);
+        send_cmd('I', 16#10#);
+        send_cmd('I', 16#33#);
+        wait_until_us(G_BY_T1_US);
+        send_cmd('W', 3);
+        wait_until_us(G_BY_T2_US);
+        send_cmd('W', 5);
+        send_cmd('Y', 0);
+        file_open(fe, output_path & G_EQ_FILE, read_mode);
+        readline(fe, le);
+        read(le, w);
+        send_cmd('A', std_logic_vector(to_signed(w, 32)));
+        readline(fe, le);
+        read(le, n_w);
+        for i in 1 to n_w loop
+          readline(fe, le);
+          read(le, w);
+          send_cmd('D', std_logic_vector(to_signed(w, 32)));
+        end loop;
+        readline(fe, le);
+        read(le, w);
+        file_close(fe);
+        send_cmd('X', std_logic_vector(to_signed(w, 32)));
+        wait_until_us(G_BY_T3_US);
+        check(byp_dist > 32 and byp_dist < 1888 - 32,
+              "bypass: the source's frames arrive " & integer'image(byp_dist)
+              & " clocks before the EQ takes them");
+        info("bypass: frames arrive " & integer'image(byp_dist)
+             & " clocks before the EQ takes them");
+        send_cmd('W', 3);
+        wait_until_us(G_BY_T4_US);
+        send_cmd('I', 3);
+        send_cmd('W', 0);
         send_cmd('Y', 1);
         wait_until_us(G_RUN_US);
       elsif run("mute") then

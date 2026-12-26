@@ -71,6 +71,20 @@ def test_parser_resync_and_crc():
     assert out[0].version == 8 and out[0].sensors is None    # flag clear: no sensors
 
 
+def test_resampler_bypass():
+    p = _record(b3=bytes([0x07]), b4=(90_625_000).to_bytes(4, "little"),
+                b56=(123_456_789).to_bytes(4, "little"))
+    s = pr.Status.parse(0, bytes(p))
+    assert s.input_sel == 3 and s.asrc_byp and "resampler bypassed" in s.line()
+    # the source runs from the output's clock, whatever the NCO is set to
+    assert s.expected_period() == 1888 and s.frame_rate() == 90_625_000 / 1888
+    assert s.inc_cycles_per_output(1 << 31) == 0.5
+    p[3] = 0x03
+    s = pr.Status.parse(0, bytes(p))
+    assert not s.asrc_byp and s.expected_period() != 1888
+    assert pr.command("I", pr.INPUT_GEN_BYPASS)[2] == 0x13
+
+
 def test_status_fields():
     le = lambda v, n: v.to_bytes(n, "little")   # noqa: E731
     p = _record(

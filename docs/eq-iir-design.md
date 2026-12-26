@@ -349,15 +349,15 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
   from the status record, uploads 1024-word banks and commits with 64-sample fades
   ([uart-link.md](uart-link.md#self-test)). It passed on the Cmod A7: status only on
   2026-12-11, with audio on 2026-12-12 and through that day's one-hour soak
-  ([cmoda7/README.md](../cmoda7/README.md#on-the-board)).
+  ([cmoda7/README.md](../cmoda7/README.md#on-the-board)). Since 2026-12-26 `--exact` also
+  compares white noise through all 32 biquads of both channels with the model: equal in
+  every bit, with the [resampler bypassed](uart-link.md#resampler-bypass).
 
 ## 9. Open points
 
 - The XIAO firmware chooses warm-up and fade per change ([3](#3-changes-bank-switches-bypass-crossfade));
   its filter design must reproduce `stage_words()` bit for bit (48-bit words), checked
   against the golden vectors of `model/eq_coef.py`.
-- A whole-response hardware check (pink noise or a sweep through a known EQ); so far
-  the hardware checks measure the response at the two dual-sine tones.
 - The FIR filter goes ahead of this EQ in the chain and writes into its node 0, one per
   bank. What changes in this engine is specified in
   [eq-fir-design.md](eq-fir-design.md#5-changes-to-the-iir-engine) (not built).

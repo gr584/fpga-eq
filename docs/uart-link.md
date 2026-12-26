@@ -112,6 +112,14 @@ capture showed a mute or an unlock, and (for tones and noise) the recording has 
 of more than 2 samples where A and B are both exactly 0 (a mute is at least one ASRC
 block of zeros).
 
+Bit-exact checks (`--exact`, on by default, once after the rates): with the
+[resampler bypassed](#resampler-bypass) every recorded sample must equal the models. White
+noise, pink noise and a sweep with the EQ bypassed against `model/testgen_model.py`, then white
+noise through an EQ that uses all 32 biquads of both channels, each a different one, against
+`model/eq_iir.py`; `--exact-seconds` (2) long each. Every run starts from silence, the one
+through the EQ with cleared filters, so that model and hardware start in the same state.
+`--select 3 --asrc-bypass` only selects this path.
+
 `--sensors` only checks the board sensors in the status record ([below](#record-format)):
 supplies (the lowest and highest reading of the window must be within the limits),
 temperature, the 3.3 V rail on DIP pin 15, the USB chip's 12 MHz measured against X501, and
@@ -179,6 +187,27 @@ increment is k × 2^20), independent of the oscillator's error
 (`Status.inc_cycles_per_output()` takes the 1888 from the record's clock). Likewise the
 tracker's input period must equal 128 × 2^32 / ui_inc clocks (× 2 at 88.2 / 96 kHz,
 after the half-band decimator).
+
+### Resampler bypass
+
+For tests that need to know the EQ's input bit for bit (`I` 0x13, input 3 only; since
+2026-12-26): the generator's samples go through the internal S/PDIF transmitter and the
+receiver, which pass all 24 bits on unchanged, and then past the resampler into the EQ.
+
+- **The source runs in step with the output:** its UI tick is the output's own, not the
+  NCO's, so its rate is exactly 48 kHz whatever `R` and `U` are set to (`R` 0 still switches
+  it off). Its channel status says 48 kHz. The generator's settings are not touched: `R` 3
+  loads the defaults that belong to 48 kHz.
+- **Its phase is fixed:** the transmitter is held in reset during the input switch's gap and
+  starts on an output tick, so each frame reaches the EQ's input 141 clocks before it is taken
+  there (simulation, both clock settings).
+- Receiver, tracker and automatic mute work as always; the record shows the bypass in byte 3
+  b2.
+- **Inputs 1 and 2 are refused:** their sources have clocks of their own, so without the
+  resampler samples would be lost or repeated. The next `I`, the button and a reset end the
+  bypass.
+- The reasons and the use for the FIR:
+  [eq-fir-design.md](eq-fir-design.md#8-test-generator-and-resampler-bypass).
 
 ## Test signals
 
@@ -259,7 +288,7 @@ record. Generator settings apply from the next source frame.
 
 | Letter | Data | Accepted when | Effect |
 |---|---|---|---|
-| `I` 0x49 | input | d ∈ {1, 2, 3} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax input) or 3 (generator); switch gap as above |
+| `I` 0x49 | input | d ∈ {1, 2, 3, 0x13} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax input) or 3 (generator); switch gap as above. 0x13 = input 3 with the [resampler bypassed](#resampler-bypass); every other `I` ends that |
 | `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`) |
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 1 b4); to both ports |
@@ -324,7 +353,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 0 | format version (8) |
 | 1 | b0 rx locked, b1 tracker locked, b2 muted automatically (no valid input), b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 the user's mute is on (`M`), b6 its fade runs (b5 and b6: since 2026-12-26, 0 before) |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
-| 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b4 activity on JA-1; b5 activity on DIP pin 21 |
+| 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b2 the resampler is bypassed (`I` 0x13; since 2026-12-26, 0 before); b4 activity on JA-1; b5 activity on DIP pin 21 |
 | 4..7 | nominal clock in Hz (90,625,000) |
 | 8..11 | output sample counter |
 | 12..15 | tracker period (clocks per input sample, UQ16.16) |
@@ -415,6 +444,7 @@ listed in `vunit_cfg.py`'s docstring; in short:
 | `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
 | `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |
 | `mute` | `M` on at 12 ms and off at 17 ms, both with a fade over 64 samples: each sample of both fades against the tone times a straight line, exact zeros between, the two status bits, never the automatic mute (the block alone: `tb_soft_mute`) |
+| `bypass` | `I` 0x13 (0x10, 0x11, 0x12 and 0x33 rejected): white noise, bypassing the EQ and through 2 biquads per channel, equal to the models bit for bit; when the source's frames arrive; then `I` 3: the resampler's tones again. Also with clock plan D's output |
 | `records` | two `T` commands while a periodic record is being sent: one flagged record right after it answers both; a `T` on an idle line: answered at once |
 | `ports` | both command ports: `L` 6 (port 1) and `K` 1 (port 2) with identical timing (both frames complete on the same clock, both go to the generator), `W` 1 and `F` half a byte apart, `N` 0 against a bad checksum on port 2, `T` on each port: all applied, the two requested records flagged and sent within 0.2 ms, no other flagged |
 | `eq` | the Cmod A7's EQ with 8 biquads (`G_EQ_STAGE_LOG2` 3, so a 256-word upload) and a crossfade over 2^8 samples: `Y` 0 and an upload with clear (`A`, 256 `D`, `X` at 3 ms), `T`, an incomplete upload that is rejected from its `A` on (the crossfade still runs), `Y` 1 at 30 ms: the requested record's EQ fields (bypass off, the CRC, 1 commit, still bank 0 with the change flag), the EQ kind and size in every record, counters; each tone's level = the quantized EQ's response times the gain word, then the gain word alone with bypass |
