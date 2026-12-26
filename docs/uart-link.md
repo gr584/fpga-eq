@@ -273,11 +273,16 @@ record. Generator settings apply from the next source frame.
 | `S` 0x53 | sweep step | 1 ≤ d < 2^24 | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
 | `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487 | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
 | `K` 0x4B | routing | d ≤ 3 | bit 0 channel A on, bit 1 channel B on |
-| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults, except the mute**. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
+| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults, except the mute** and the EQ's coefficient RAM: the bypass then plays with the gain word that bank 0 last held (unity only after configuration). No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
 | `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 84 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
 | `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, and no change is pending or running | the engine switches to the uploaded bank with the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
 | `Y` 0x59 | bit 0 = bypass, bits 7..4 = fade code | no change is pending or running | EQ bypass, crossfaded: the output is the input times the gain word (on after configuration and reset) |
+
+**Planned, not built:** the FIR's `H`, `J` and `Z`, the generator's `O` and `P`, waveforms 6
+and 7, and more in `X`'s image and in `Y`
+([eq-fir-design.md](eq-fir-design.md#7-commands)), with
+[status format 9](eq-fir-design.md#9-status-format-9).
 
 Any other letter is rejected. (`M` was the stream mode of status format 2; the mute has it since
 2026-12-26.) Letters the

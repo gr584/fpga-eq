@@ -121,12 +121,14 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
   record is 171 bytes every 21.3 ms (about 8.0 kB/s), a full biquad bank for both channels
-  4 KB as data (1026 frames: 72 ms), a 4096-tap stereo FIR about 24 KB as data, about
-  42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
+  4 KB as data (1026 frames: 72 ms), the planned 8,192-tap stereo FIR 36 KB as data, 64.5 KB
+  of 7-byte commands (9,218 frames: 0.645 s; [eq-fir-design.md](eq-fir-design.md#7-commands)).
+  Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
   the clock ([uart-link.md](uart-link.md#link)), so at the 90.625 MHz core up to about
   2.8 Mbaud (90.625 MHz / 32); the FT2232HQ makes 1, 2 and 3 Mbaud exactly, so 2 Mbaud is
-  the next step up (our arithmetic). Raise it only if FIR uploads become slow.
+  the next step up (our arithmetic). It stays at 1 Mbaud, also for the FIR (user decision,
+  2026-12-26).
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
@@ -229,7 +231,10 @@ no longer occurs). The frame formats are in
 **Room in the XC7A35T:** the clock-plan-D build with the EQ and its commands uses 4,681
 of 20,800 LUTs (22.5 %), 9.5 of 50 block RAM tiles and 16 of 90 DSP48E1 (2026-12-12,
 [cmoda7/README.md](../cmoda7/README.md#results)). The FIR filters are planned in the
-rest ([fir-plan.md](fir-plan.md)).
+rest ([eq-fir-design.md](eq-fir-design.md#resources-estimate)). With a FIR calibration, up to
+12 of the 32 biquads per channel belong to the calibration (written by the PC tool) and at
+least 20 stay for the page's bands ([fir-plan.md](fir-plan.md#31-what-corrects-what); proposed,
+not decided).
 
 ## 5. ESP32 firmware
 
@@ -504,7 +509,7 @@ runs the tests must reach it: on the same Wi-Fi, or wired to a router that bridg
 Wi-Fi and LAN (most home routers do; guest networks and "AP isolation" do not). The
 Windows development PC is on the same Wi-Fi as the XIAO (since 2026-12-07; it ran
 `check_api.py` against the XIAO from there). The test bed PC
-`phenom` (192.168.137.14, over SSH) could also run the HTTP tests if the XIAO's network
+`phenom` (192.168.137.248, over SSH) could also run the HTTP tests if the XIAO's network
 reaches it. `eq.local` (mDNS) resolves on this Windows PC (2026-12-07); on Debian it
 needs Avahi (**unverified** there); otherwise use the XIAO's DHCP address (its USB
 console prints it, but on the Cmod's VU the XIAO has no USB: then the router's lease

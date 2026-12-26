@@ -1,6 +1,6 @@
 # FIR room and speaker correction: research and plan
 
-Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on five research tracks (FPGA architecture, correction DSP, measurement, lip sync, and integration/control/testing) and on three reviews of the first draft. It replaces the rough FIR budget that the Cmod A7 transition plan (now [cmoda7-board.md](cmoda7-board.md), which points here for the FIR) had in its Phase 3. Once the user signs off, the detailed spec becomes `docs/eq-fir-design.md` (step F0).
+Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on five research tracks (FPGA architecture, correction DSP, measurement, lip sync, and integration/control/testing) and on three reviews of the first draft. It replaces the rough FIR budget that the Cmod A7 transition plan (now [cmoda7-board.md](cmoda7-board.md), which points here for the FIR) had in its Phase 3. The detailed spec is [eq-fir-design.md](eq-fir-design.md) (step F0, 2026-12-26, with the user's decisions on §11 questions 1, 3, 4, 5 and 18). **Where the two differ, the spec wins**; it lists the [differences](eq-fir-design.md#11-differences-from-the-plan).
 
 **unverified** marks facts that come from memory, from forums, or from sources that could not be read in full. Every number has its derivation in the text or in a table. Numbers marked "computed" were checked with numpy/scipy for this plan on 2026-12-13.
 
@@ -73,7 +73,7 @@ Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on f
   - A FIR upload is 9,218 frames = **0.645 s** at 1 Mbaud. It goes into the inactive bank while audio plays.
   - Switching costs an IIR re-upload (72 ms), a warm-up from the slowest new pole (0.41–2.1 s, §8.1), and a 21 ms fade.
 - **Measurement:**
-  - The FPGA's generator plays a bit-exactly modelled stimulus through new input 4 ("direct", after the ASRC): a non-looping sequence L, R, L+R, L of gated 8 s sweeps.
+  - The FPGA's generator plays a bit-exactly modelled stimulus through input 3 with the resampler bypass: a non-looping sequence L, R, L+R, L of gated 8 s sweeps.
   - The UMIK-1 records on a PC in WASAPI exclusive mode. Our Python tool deconvolves, removes the clock drift (about 0.01 ppm from the bookend sweeps) and applies the mic calibration.
   - REW is used for viewing and as a cross-check, not for the design.
 
@@ -115,7 +115,7 @@ Derived from the user's goals and the playback chain:
 
 ### 2.4 Measurement
 
-- M1: The stimulus is known bit-exactly at the FIR input (generator input 4).
+- M1: The stimulus is known bit-exactly at the FIR input (input 3 with the resampler bypass).
 - M2: Relative L/R timing is exact up to clock drift, and the drift is removed to ≤ 0.1 ppm.
 - M3: SNR ≥ 35 dB per 1/3 octave from 30 Hz to 10 kHz.
 - M4: Distortion: H2+H3 < 5 % from 30 to 100 Hz and H2 < 1 % from 100 Hz to 10 kHz, at the measurement level.
@@ -249,8 +249,8 @@ Derived from the user's goals and the playback chain:
 
 ### 3.5 Pre-ringing mask (project rule, to be validated by listening)
 
-**Metric, defined on the FIR, not on the room.**
-- For each band b of a fixed 1/3-octave analysis bank (6th-order Butterworth band-passes, causal, specified in `eq-fir-design.md`):
+**Metric, defined on the FIR, not on the room.** *(2026-12-26: this definition does not work and is to be replaced in F6. It ignores the delay of the causal analysis filters; with that corrected, even a minimum-phase filter fails it. [Details](eq-fir-design.md#12-open-points).)*
+- For each band b of a fixed 1/3-octave analysis bank (6th-order Butterworth band-passes, causal, to be specified in F6):
   - e_h(t) = band envelope (Hilbert) of h_FIR;
   - e_δ(t) = band envelope of a delta at D_c, scaled by the FIR's mean gain in that band.
 - Rule: the excess energy Σ_{t < D_c − W_pre(f_b)} max(0, e_h² − e_δ²) must be ≤ −30 dB relative to max_t e_h².
@@ -639,7 +639,7 @@ Repo facts ([testgen.vhd](../rtl/testgen/testgen.vhd), [testgen_model.py](../mod
 
 | # | Addition | Value | Cost (estimate) | Decision |
 |---|---|---|---|---|
-| G1 | **Input 4 "direct"**: `I 4`; generator `req` = `out_tick` (a new `out_tick` port out of `eq_rx_asrc` and a `req` mux in the core); its sample enters at the FIR input (clock 410), after the ASRC and its mute. `sel` widens to 3 bits (byte 3 b2..0); the button keeps cycling 1→3 only. `I 4` changes no generator parameter: `measure.py` always sets E, S, L, K, W, P, O explicitly for 48 kHz | bit-exact stimulus at the EQ → bit-exact Juli@ tests of the IIR now, FIR + IIR later; exact sample index | ~50–100 LUTs | **yes (F2)** |
+| G1 | *(Replaced 2026-12-26 by input 3 with a [resampler bypass](eq-fir-design.md#8-test-generator-and-resampler-bypass); "input 4" and "direct" elsewhere in this plan mean that.)* **Input 4 "direct"**: `I 4`; generator `req` = `out_tick` (a new `out_tick` port out of `eq_rx_asrc` and a `req` mux in the core); its sample enters at the FIR input (clock 410), after the ASRC and its mute. `sel` widens to 3 bits (byte 3 b2..0); the button keeps cycling 1→3 only. `I 4` changes no generator parameter: `measure.py` always sets E, S, L, K, W, P, O explicitly for 48 kHz | bit-exact stimulus at the EQ → bit-exact Juli@ tests of the IIR now, FIR + IIR later; exact sample index | ~50–100 LUTs | **yes (F2)** |
 | G2 | **W 7 measurement sequence**: segments of silence and sweep (channel mask L / R / L+R), raised-cosine fade-in over the lowest 1/3 octave, 5 ms fade-out, no looping. Default: 2 s, L, 2 s, R, 2 s, L+R, 2 s, L, 2 s = 5 × 2 + 4 × 8 = 42 s (2,016,000 samples), 8 s sweeps 15 Hz–22 kHz; sync strobe and segment counter | exact L/R offsets; drift from the bookend L; L+R for bass-managed systems; one command per measurement, so Wi-Fi jitter does not matter | ~200–400 LUTs + a small segment table; the fade is one more op on the shared multiplier (the sweep uses ≤ 108 of ~400 clocks) | **yes (F2)** |
 | G3 | **W 6 impulse train**: one sample at level `L` every `P` samples | tap-by-tap hardware check of the FIR (§9.4); quick electrical IR | low | **yes (F2)** |
 | G4 | New letters **`P`** (gap/period × 64 samples) and **`O`** (sequence options: pattern, repeats, fade); waveform field widened to 4 bits (byte 53 b3..0) for later waveforms | parameters for G2/G3 | low | **yes** |
@@ -913,7 +913,7 @@ Results go into [cmoda7/README.md](../cmoda7/README.md).
 1. **Direct, dry:** 60 s of white noise = the generator model delayed, bit for bit.
 2. **Direct through an uploaded IIR:** bit-exact. This is the first whole-response hardware check of the A7's IIR, an open point in [eq-iir-design.md](eq-iir-design.md) §9.
 3. **Impulse train through the FIR:**
-   - Settings: `Y` 2 (FIR only), unity gain word, amplitude 2^22 (`L` 6), period ≥ N + 64 (`P` 129 → 8,256 samples).
+   - Settings: `Y` 2 (FIR only), unity gain word, amplitude 2^22 (the native level, `L` 0), period ≥ N + 64 (`P` 129 → 8,256 samples).
    - Because |h| < 1, out = 2^22·m·2^−17 = 32·m exactly. Every one of the 2 × 8,192 taps must satisfy out/32 = m.
    - Then noise and a sweep through a known FIR × IIR, exact against `Chain`.
 4. **Transitions:** chain commits, FIR ↔ alignment-only switches and `Y` fades, recorded across the transition. The model is aligned at the commit sample and must then match exactly.
@@ -963,13 +963,13 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 **Dependencies:**
 - F0 → F1, F2, F4, F7.
 - F2 → F3; F3 + F4 → F5 → F6.
-- F7 → F8 → F9 → F10 → F11.
+- F7 → F8 → F9 → F10 → F11; F9 also needs F2 (status format 9), and F10 needs F2's impulses, the resampler bypass and, for its latency check, F1.
 - F12 needs F6 and F10. F11 is optional for F12: the PC can drive the box over USB.
-- F7–F10 run alongside F3–F6.
+- F7–F10 run alongside F3–F6. Proposed order (2026-12-26): F0, F7, F8, F2, F9, F10. None of them needs the optical board (F4), only F10's latency check needs F1's wiring.
 
 | Step | Deliverables | Acceptance | User |
 |---|---|---|---|
-| **F0 Decisions and spec** | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 9 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmoda7-board.md](cmoda7-board.md) §1 (its summary of this plan's FIR budget), [control-design.md](control-design.md) (§3 upload figures; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [uart-link.md](uart-link.md#commands); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
+| **F0 Decisions and spec** (done 2026-12-26, except the analysis bank, FDW and pre-ringing metric: moved to F6) | `docs/eq-fir-design.md` from this plan (formats, engine, timing, path model, D registers, commands with packing, status 9 frozen whole, generator additions, analysis bank and FDW, pre-ringing metric); corrections to [cmoda7-board.md](cmoda7-board.md) §1 (its summary of this plan's FIR budget), [control-design.md](control-design.md) (§3 upload figures; stage split), [eq-iir-design.md](eq-iir-design.md) §9 (FIR first); the command and status tables in [uart-link.md](uart-link.md#commands); CLAUDE.md conventions ("~42 bits per tap", "4k taps ≈ 43 ms") and dated decisions in its Memories | user signs off §11 | **yes (decisions)** |
 | **F1 Bench latency rig and input 2** | J305 wired from the Juli@ coax out; first test of input 2; `juli.py` play-and-record; cross-correlation latency script | input 2 passes the status and audio checks at 48 kHz; latency equal within ±0.1 sample across today's IIR presets, bypass and relocks; absolute total reported | **yes (wiring)** |
 | **F2 Generator measurement features and status 9** | model first: G1–G7 in `testgen_model.py` with vectors; RTL (`testgen.vhd`, `out_tick` port, `I 4`, 3-bit `sel`, 4-bit wave field, meters, output saturation counter, the whole status 9 with FIR bytes 0); hard ASRC latency bound with assertion and late flag; `tb_testgen`, `tb_selftest` (`direct`, new reject list); parsers updated (`selftest_proto`, `fpga_proto`, `fpga_mock`, `check_api.py`); `selftest.py --direct` | NVC suite passes; `cmoda7/build.sh` meets timing; **bench §9.4 steps 1–2 bit-exact**; `selftest.py --sensors` and `check_api.py` pass on the board | no |
 | **F3 Measurement tool** | `measure.py` (WASAPI exclusive), `model/meas.py`, `fdw.py`; pytest (§9.1); REW IR import | synthetic tests pass; electrical loopback (direct sequence → Juli@ as a "perfect mic") recovers an uploaded IIR's response within 0.01 dB and its group delay within 1 µs; at ±100 ppm resampling, GD error < 10 µs | no |
@@ -990,11 +990,11 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 
 | # | Question | Recommended default |
 |---|---|---|
-| 1 | Latency class | **1,024 (22.2 ms box total)** for the first calibration; 512 or 256 after F5/F12 if lip sync or the A/B test say so (no rebuild) |
+| 1 | Latency class (decided 2026-12-26: as recommended) | **1,024 (22.2 ms box total)** for the first calibration; 512 or 256 after F5/F12 if lip sync or the A/B test say so (no rebuild) |
 | 2 | Phase correction: option A (LF linearization from ~100 Hz), B (crossover only), or magnitude only | **build all three, A as the default**, decided by the blind test in F12 |
-| 3 | Taps per channel | **8,192**; 10,240 only if F6's data show a gain |
-| 4 | Chain order FIR → IIR, with per-bank IIR node 0 (an IIR model and RTL change) | **yes** |
-| 5 | 18-bit coefficients with normalization (8k taps) vs 25-bit (4k taps) | **18-bit, 8k** |
+| 3 | Taps per channel (decided 2026-12-26: as recommended) | **8,192**; 10,240 only if F6's data show a gain |
+| 4 | Chain order FIR → IIR, with per-bank IIR node 0 (an IIR model and RTL change) (decided 2026-12-26: as recommended) | **yes** |
+| 5 | 18-bit coefficients with normalization (8k taps) vs 25-bit (4k taps) (decided 2026-12-26: as recommended) | **18-bit, 8k** |
 | 6 | Split of the 32 IIR stages; limits on calibration cuts | **≤ 12 calibration (f0 ≥ 20 Hz, Q ≤ 20, cuts only), ≥ 20 user** |
 | 7 | Default house curve | **+4 dB low shelf below ~100 Hz**, editable |
 | 8 | TV (answered 2026-12-13: **LG OLED C1**), AVR and speaker models; port tuning; is there a subwoofer with bass management? | needed for F4/F5: decides the L+R rule, the subsonic corner and the AVR settings |
@@ -1007,7 +1007,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | 15 | Seats: main seat only, or the whole sofa? | **main seat ±30 cm** (9 positions); add other seats as extra positions at weight 1 if wanted |
 | 16 | Folder for new host tools | **`host/`**, beside `selftest.py` (moved there from `max1000/host/` in the clean-up of 2026-12-22) |
 | 17 | Apple TV Audio Format | try **Stereo Only** and **Auto** by ear; Enhance Dialogue and Reduce Loud Sounds **off** |
-| 18 | UART speed | **keep 1 Mbaud** (0.645 s per packed FIR upload) |
+| 18 | UART speed (decided 2026-12-26: as recommended) | **keep 1 Mbaud** (0.645 s per packed FIR upload) |
 | 19 | Default preset in the Cmod's QSPI flash (MX25L3233F, room beside the bitstream), so the box comes up corrected without the XIAO | **later (F13)**; until then it boots to dry at the same latency |
 | 20 | REW Pro | **not needed** |
 | 21 | Lip-sync method | **phone at 240 fps**; the FPGA A/V probe only if needed |

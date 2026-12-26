@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="549" viewBox="0 0 1080 549" font-family="Segoe UI, Helvetica, Arial, Liberation Sans, sans-serif">
+<defs>
+<marker id="as" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#0969da"/></marker>
+<marker id="ag" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#57606a"/></marker>
+<marker id="ap" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#cf222e"/></marker>
+<marker id="ak" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f2328"/></marker>
+</defs>
+<rect x="1" y="1" width="1078" height="547" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
+<text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">FIR and IIR: two banks each, one crossfade</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Planned (steps F2, F8, F9). Blue = audio, grey = control. Both channels run the same way.</text>
+<rect x="85" y="145" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<text x="78" y="154.5" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">ASRC</text>
+<rect x="85" y="305" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
+<text x="78" y="309" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">receiver</text>
+<text x="78" y="324" font-size="12" text-anchor="end" fill="#57606a">ASRC bypass</text>
+<rect x="130" y="202" width="110" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="185.0" y="227.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">input</text>
+<text x="185.0" y="244.0" font-size="12" text-anchor="middle" fill="#57606a">taken at T_IN</text>
+<polyline points="95,150 185,150 185,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="95,310 185,310 185,260" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="280" y="202" width="110" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="335.0" y="227.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">history</text>
+<text x="335.0" y="244.0" font-size="12" text-anchor="middle" fill="#57606a">8,192 samples</text>
+<polyline points="240,230 278,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="440" y="102.0" width="130" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="505.0" y="127.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">FIR bank F0</text>
+<text x="505.0" y="144.0" font-size="12" text-anchor="middle" fill="#57606a">8,192 taps</text>
+<rect x="440" y="202.0" width="130" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="505.0" y="227.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">FIR bank F1</text>
+<text x="505.0" y="244.0" font-size="12" text-anchor="middle" fill="#57606a">8,192 taps</text>
+<rect x="440" y="302.0" width="130" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="505.0" y="327.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">delay taps</text>
+<text x="505.0" y="344.0" font-size="12" text-anchor="middle" fill="#57606a">x[n - D]</text>
+<polyline points="390,230 438,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="415,230 415,130 438,130" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="415,230 415,330 438,330" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="415" cy="230" r="4" fill="#0969da"/>
+<polyline points="570,130 588,130" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="588,130 588,284" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="588,144 648,144" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="588" cy="144" r="4" fill="#0969da"/>
+<polyline points="588,284 648,284" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="588" cy="284" r="4" fill="#0969da"/>
+<polyline points="570,230 603,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="603,160 603,300" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="603,160 648,160" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="603" cy="160" r="4" fill="#0969da"/>
+<polyline points="603,300 648,300" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="603" cy="300" r="4" fill="#0969da"/>
+<polyline points="570,330 618,330" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="618,176 618,330" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="618,176 648,176" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="618" cy="176" r="4" fill="#0969da"/>
+<polyline points="618,316 648,316" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<circle cx="618" cy="316" r="4" fill="#0969da"/>
+<rect x="650" y="128" width="74" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="687.0" y="157.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">source</text>
+<text x="687.0" y="174.0" font-size="12" text-anchor="middle" fill="#57606a">of bank 0</text>
+<rect x="758" y="128" width="124" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="820.0" y="157.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">IIR bank 0</text>
+<text x="820.0" y="174.0" font-size="12" text-anchor="middle" fill="#57606a">32 biquads, gain</text>
+<polyline points="724,160 756,160" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="650" y="268" width="74" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="687.0" y="297.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">source</text>
+<text x="687.0" y="314.0" font-size="12" text-anchor="middle" fill="#57606a">of bank 1</text>
+<rect x="758" y="268" width="124" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="820.0" y="297.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">IIR bank 1</text>
+<text x="820.0" y="314.0" font-size="12" text-anchor="middle" fill="#57606a">32 biquads, gain</text>
+<polyline points="724,300 756,300" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<rect x="906" y="202" width="140" height="56" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="976.0" y="227.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">tap, crossfade</text>
+<text x="976.0" y="244.0" font-size="12" text-anchor="middle" fill="#57606a">rounding to 24 bits</text>
+<polyline points="882,160 976,160 976,200" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="882,300 976,300 976,260" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="1046,230 1068,230" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="1064" y="276" font-size="12" text-anchor="end" fill="#57606a">to the mute</text>
+<text x="1064" y="291" font-size="12" text-anchor="end" fill="#57606a">and S/PDIF</text>
+<rect x="650" y="404" width="232" height="50" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="766.0" y="426.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">path control</text>
+<text x="766.0" y="443.0" font-size="12" text-anchor="middle" fill="#57606a">source, D, tap; changes at T_IN</text>
+<polyline points="687,404 687,334" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
+<polyline points="650,429 505,429 505,360" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
+<text x="515" y="421" font-size="12" text-anchor="start" fill="#57606a">D_A, D_B per bank</text>
+<polyline points="882,429 926,429 926,260" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
+<rect x="24" y="476" width="1032" height="57" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
+<text x="40" y="500" font-size="12.5" text-anchor="start" fill="#1f2328">Every IIR bank has a source (F0, F1 or the delay) and delays of its own, so one commit replaces the FIR, the IIR, the gain and the latency</text>
+<text x="40" y="519" font-size="12.5" text-anchor="start" fill="#1f2328">together. The taps are chain (after the IIR), dry (the input, delayed by D) and FIR only (before the IIR).</text>
+</svg>

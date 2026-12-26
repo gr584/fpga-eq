@@ -358,5 +358,6 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
   against the golden vectors of `model/eq_coef.py`.
 - A whole-response hardware check (pink noise or a sweep through a known EQ); so far
   the hardware checks measure the response at the two dual-sine tones.
-- The FIR filter: planned ahead of this EQ in the chain, writing into its node 0
-  ([fir-plan.md](fir-plan.md)), which changes the engine's input path and timing.
+- The FIR filter goes ahead of this EQ in the chain and writes into its node 0, one per
+  bank. What changes in this engine is specified in
+  [eq-fir-design.md](eq-fir-design.md#5-changes-to-the-iir-engine) (not built).

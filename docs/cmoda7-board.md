@@ -53,9 +53,10 @@ and 6): an Artix-7 XC7A35T with room for FIR filters next to the receiver, resam
 | Tools | Vivado (free tier); openXC7 / openFPGALoader possible | Vivado 2026.2 ([4.1](#41-toolchain)) |
 
 Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.625 /
-362.5 MHz, setup +2.791 ns). The FIR budget is in [fir-plan.md](fir-plan.md#54-resources):
-8,192 taps per channel would bring the design to about 36.5 of 50 block RAM tiles,
-48 of 90 DSP48E1 and about 6,700 LUTs (32 %) (that plan's estimate).
+362.5 MHz, setup +2.791 ns). The FIR is specified in
+[eq-fir-design.md](eq-fir-design.md#resources-estimate): 8,192 taps per channel would bring
+the design of 2026-12-26 to about 36 of 50 block RAM tiles, 49 of 90 DSP48E1 and 7,100–7,900
+LUTs (34–38 %) (estimate).
 
 ## 2. The board
 
@@ -487,7 +488,8 @@ series resistors** (schematic, R14–R22; manual section 9) and the DIP pins hav
   wire on JA-12, and pin 1's position on the real board (only the 3.3 V corner, pin 12, is checked).
 - A carrier for the Cmod (48-pin DIP in sockets on perfboard; 0.7 × 2.75 inch, 100 mil
   pitch, manual); the DIP row spacing is still to be measured.
-- The FIR: [fir-plan.md](fir-plan.md#10-work-plan) (steps F0–F13), which replaces the
+- The FIR: [eq-fir-design.md](eq-fir-design.md) (specification) and
+  [fir-plan.md](fir-plan.md#10-work-plan) (steps F0–F13), which replaces the
   rough FIR budget this document had before 2026-12-13.
 
 ## 9. Open questions

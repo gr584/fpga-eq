@@ -1,6 +1,6 @@
 """Draw the block diagrams of the design as SVG files: the signal chain
-(docs/rx-asrc-design.md), the board core (docs/uart-link.md) and the EQ's control
-(docs/control-design.md).
+(docs/rx-asrc-design.md), the board core (docs/uart-link.md), the EQ's control
+(docs/control-design.md) and the planned FIR with the IIR (docs/eq-fir-design.md).
 
 Standard library only. Run from the repo root:
 
@@ -14,7 +14,7 @@ any other .svg in this folder. Edit the script, not the SVGs.
 The blocks and signal names are the RTL's: rtl/system/eq_rx_asrc.vhd (signal-chain) and
 rtl/system/eq_board_core.vhd with cmoda7/rtl/cmoda7_top.vhd (board-core).
 
-Drawings: signal-chain, board-core, control-overview.
+Drawings: signal-chain, board-core, control-overview, fir-chain.
 """
 
 import sys
@@ -213,7 +213,61 @@ def control_overview():
     s.save()
 
 
+# ---------------------------------------------------------------------------
+# The FIR and IIR path (docs/eq-fir-design.md), planned
+# ---------------------------------------------------------------------------
+def fir_chain():
+    s = Sheet("fir-chain", 1080, 520, "FIR and IIR: two banks each, one crossfade",
+              "Planned (steps F2, F8, F9). Blue = audio, grey = control. Both channels run "
+              "the same way.")
+    h = 56
+    pin(s, 90, 150, "ASRC")
+    pin(s, 90, 310, "receiver", "ASRC bypass")
+    chip(s, 130, 202, 110, h, "input", "taken at T_IN")
+    s.wire((95, 150), (185, 150), (185, 200), arrow=True)
+    s.wire((95, 310), (185, 310), (185, 260), arrow=True)
+    chip(s, 280, 202, 110, h, "history", "8,192 samples")
+    s.wire((240, 230), (278, 230), arrow=True)
+    # readers of the history
+    for y, a, b in ((130, "FIR bank F0", "8,192 taps"), (230, "FIR bank F1", "8,192 taps"),
+                    (330, "delay taps", "x[n - D]")):
+        chip(s, 440, y - h / 2, 130, h, a, b)
+    s.wire((390, 230), (438, 230), arrow=True)
+    s.wire((415, 230), (415, 130), (438, 130), arrow=True)
+    s.wire((415, 230), (415, 330), (438, 330), arrow=True)
+    s.dot(415, 230)
+    # each reader's bus, with a tap into both source selectors (at y 160 and 300)
+    for x, y, d in ((588, 130, -16), (603, 230, 0), (618, 330, 16)):
+        ys = (y, 160 + d, 300 + d)
+        s.wire((570, y), (x, y))
+        s.wire((x, min(ys)), (x, max(ys)))
+        for yy in ys[1:]:
+            s.wire((x, yy), (648, yy), arrow=True)
+            s.dot(x, yy)
+    for y, n in ((160, "0"), (300, "1")):
+        chip(s, 650, y - 32, 74, 64, "source", "of bank " + n)
+        chip(s, 758, y - 32, 124, 64, "IIR bank " + n, "32 biquads, gain")
+        s.wire((724, y), (756, y), arrow=True)
+    chip(s, 906, 202, 140, h, "tap, crossfade", "rounding to 24 bits")
+    s.wire((882, 160), (976, 160), (976, 200), arrow=True)
+    s.wire((882, 300), (976, 300), (976, 260), arrow=True)
+    s.wire((1046, 230), (1068, 230), arrow=True)
+    tag(s, 1064, 276, ["to the mute", "and S/PDIF"], "end")
+    # control
+    chip(s, 650, 404, 232, 50, "path control", "source, D, tap; changes at T_IN")
+    s.wire((687, 404), (687, 334), net=CTL, arrow=True)
+    s.wire((650, 429), (505, 429), (505, 360), net=CTL, arrow=True)
+    s.text(515, 421, "D_A, D_B per bank", size=12, color=MUTED)
+    s.wire((882, 429), (926, 429), (926, 260), net=CTL, arrow=True)
+    y = s.note(24, 476, 1032, [
+        "Every IIR bank has a source (F0, F1 or the delay) and delays of its own, so one commit "
+        "replaces the FIR, the IIR, the gain and the latency together. The taps are chain (after "
+        "the IIR), dry (the input, delayed by D) and FIR only (before the IIR)."])
+    s.h = y + 16
+    s.save()
+
+
 if __name__ == "__main__":
-    for f in (signal_chain, board_core, control_overview):
+    for f in (signal_chain, board_core, control_overview, fir_chain):
         f()
     svgkit.finish()

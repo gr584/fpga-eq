@@ -73,8 +73,8 @@ Cmod A7's wiring drawings.
 
 ## The test bed PC
 
-Reached as `ssh -l user 192.168.137.14` (key login; host `phenom`; this address since
-2026-12-23, 192.168.137.196 before). Debian 13 (trixie), Python 3.13; uv, alsa-utils, sox and the build
+Reached as `ssh -l user 192.168.137.248` (key login; host `phenom`; this address since
+2026-12-26, 192.168.137.14 before). Debian 13 (trixie), Python 3.13; uv, alsa-utils, sox and the build
 packages are installed. There is no sudo, by the user's choice: anything that needs
 root goes through the user (`su -`). `user` is in the `audio` group.
 

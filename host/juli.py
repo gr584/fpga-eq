@@ -7,7 +7,7 @@ output bit for bit, so it can stand in for the old UART audio stream.
 
 Wiring (docs/test-rig.md): the coax output (DIP pin 43, panel RCA J304) to the
 Juli@'s coax input; the optical output (Pmod JA-3) carries the same stream. Test bed:
-`ssh -l user 192.168.137.14` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
+`ssh -l user 192.168.137.248` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
 device 1.
 
     rec = JuliRec()                 # starts the remote recording, waits for audio
@@ -35,7 +35,7 @@ import time
 
 import numpy as np
 
-HOST = "192.168.137.14"
+HOST = "192.168.137.248"
 USER = "user"
 CARD = 2
 DEVICE = 1
