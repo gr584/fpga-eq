@@ -198,13 +198,19 @@ R401 and R402. DIP pin 6 is next to the UART's pin 5, D8 next to its D9.
 - **Why:** the FPGA's design runs on the PLL's clock, so when the lock goes, the records stop
   and the XIAO can only learn afterwards what happened. This wire comes straight from the
   PLL's LOCKED pin with no register, so it works while the FPGA's logic stands still.
-- **No lock or no wire:** the XIAO's pull-down (about 45 kΩ, **unverified**) holds an open pin
+- **No lock or no wire:** the XIAO's pull-down (45 kΩ typical, datasheet) holds an open pin
   low, so the level alone can't tell. While the pin is low the firmware therefore turns its
   pull-up on instead for 20 µs, ten times a second. If the FPGA drives the pin low, it stays
   low (1 kΩ against 45 kΩ): no lock. If it goes high, nothing drives it: the wire is
   open, or the FPGA is not configured (the Cmod ties PUDC_B high, so its pins float until
-  then); while records arrive it can only be the wire. A missing 3.3 V supply shows on D2.
+  then); while records arrive it can only be the wire. The Cmod has no resistors of its own on
+  the DIP pins. An FPGA design that does not use pin 6 (any before 2026-12-24) has its weak
+  pull-down there (68–330 µA, DS181), about as strong as the XIAO's pull-up, so the test may then
+  say either; nothing is sent in both cases. A missing 3.3 V supply shows on D2.
   The page's "PLL lock" says "locked", "unlocked", or "no signal" for everything else.
+- **What of this was tested** (2026-12-24, with the firmware of that day): the open wire, before it
+  was fitted, read "no signal"; losses of 1 s each read "unlocked". Not tested: an FPGA without
+  configuration, one without its 3.3 V while VU is there, and a wire shorted to GND.
 - **How fast:** the edges are timed by the ESP32-C6's MCPWM capture unit at 160 MHz (6.25 ns
   steps), so the length of a dip is measured however busy the CPU is; one too short for that is
   still counted. If the line chatters (more than 400 edges in 100 ms), the capture pauses
@@ -230,6 +236,24 @@ FPGA has power, is configured and has its clock:
 - **While D9 floats** the FPGA's own pull-up holds its input idle. A command asked for in that
   time is refused at once (HTTP 503) and nothing is sent; one that a dip cuts off is reported
   as failed (502), because the FPGA then has its default settings.
+- **Why D9 floats, although the XIAO pulls the lock wire up while it is low:** the two differ in
+  strength and time (currents: our estimate).
+
+  | | TX (D9), if it were driven | The lock wire's test (D8) |
+  |---|---|---|
+  | Pushes up | the output, through R401 (1 kΩ) | the internal pull-up (45 kΩ typical, datasheet) |
+  | Current into an FPGA without power | about 3 mA | about 0.07 mA |
+  | How long | all the time: an idle UART line is high | 20 µs, ten times a second (0.02 %) |
+  | On average | about 3 mA | about 0.00001 mA |
+
+  Such a current goes through the FPGA pin's protection diode into its unpowered 3.3 V rail and
+  lifts it, which can leave the FPGA half powered. 3 mA is below DS181's 10 mA clamp limit, but
+  the pin is then above the 0.55 V allowed while the Cmod is off. The test's current is far too
+  small and short for that. It can't fight a running FPGA either: that drives the wire through
+  1 kΩ and wins, which is what the test looks for. And it sends nothing, while a driven TX
+  could bring commands to an FPGA that is just losing or regaining its lock.
+- **Before the firmware runs** D9 is no output either: its weak pull-up is on while the chip is in
+  reset and off afterwards (datasheet, SDIO_DATA0).
 - **The dip** wakes the firmware through the capture unit's interrupt, so the 7 µs ones count
   too. While the capture pauses because of too many edges, D9 stays off.
 - **The wire is now essential:** without it the XIAO still shows the FPGA's status, but sends
@@ -392,7 +416,8 @@ idea of using it for common-mode rejection. **The firmware does not use it:**
 
 What does reduce a ground shift: a short, thick GND wire from the XIAO's GND pad to the
 dividers' GND point. **The wire is gone since 2026-12-25** (user), so D0 is open and
-free again. A noise check right after (4 to 5 min after power-up) showed no clear change.
+free again. It floats: input off, no pull-up or pull-down (the datasheet's default, which the
+firmware leaves alone). A noise check right after (4 to 5 min after power-up) showed no clear change.
 
 ## Checks and tests
 
@@ -437,11 +462,12 @@ The Cmod A7's whole bring-up is in its
 - Seeed Studio, XIAO ESP32-C6 schematic V1.0, dated 2026-01-14 (read 2026-12-25), sheets 3
   (power) and 4 (ESP32-C6).
   <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/XIAO_ESP32_C6_v1.0_SCH_260114.pdf>.
-  Of the ESP32-C6 datasheet only the ADC section was read (next
-  entry); other items taken from the datasheet are marked **unverified**.
+  Of the ESP32-C6 datasheet only the ADC section, the pin tables and
+  the pull resistors' value were read (next entry); other items taken from the datasheet are marked **unverified**.
 - Espressif, *ESP32-C6 Series Datasheet* v1.6, section 5.5 (read 2026-12-24): ADC ranges and
   total error after calibration (table 5-6), measured with 100 nF at the pin; the pin
-  tables: GPIO1 is ADC1 channel 1, GPIO2 channel 2.
+  tables: GPIO1 is ADC1 channel 1, GPIO2 channel 2; the pins' pulls at and after reset (table
+  2-2); internal pull-up and pull-down 45 kΩ typical.
   <https://www.espressif.com/sites/default/files/documentation/esp32-c6_datasheet_en.pdf>
 - Seeed Studio, XIAO ESP32C6 pinout drawing, front and back (image in
   <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/res/XIAO_ESP32C6_Pinout.xlsx>,
