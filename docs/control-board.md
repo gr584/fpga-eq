@@ -305,6 +305,21 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   correlate, and this does not show that the fault is gone. What had changed since the failed
   soak: the FPGA's build, the lock wire, the XIAO's ADC settings, and the board had been
   unplugged and plugged in again (a loose contact would be affected by that).
+- **Three losses the next day, all 6.85 µs long** (2026-12-25 at 10:42:16, 11:53:08 and
+  12:49:07, the board idle on the PC's USB; read from the XIAO's event list at 17:08, none
+  after 12:49): 6.85 µs each on the lock wire, 6.87–6.89 µs by the FPGA. The rails' lowest
+  readings were normal (VU 4.741 V, 3.3 V 3.256 V by the XIAO, 3.281 V by the FPGA), the
+  watchdog did nothing, and this PC's event log shows nothing they have in common.
+  - **What the length says:** for the PLL's multiplier of 29, AMD's tables
+    (`mmcm_pll_drp_func_7s_pll.vh` in Vivado) let LOCKED drop after 1 bad reference cycle and
+    return after 325 good ones, 6.50 µs at 50 MHz. That leaves 0.35 µs, about 17 cycles, for the
+    disturbance and the PLL's own delays. So each was one very short disturbance of the
+    50 MHz or of the PLL, not an outage; the rail readings (10 ms averages) can't show one
+    that short. A contact that opens for longer would give longer and differing times.
+  - **When:** all losses so far fell between late morning and evening, none in the night
+    (23:33 to 08:00, with load every other hour). That fits a disturbance from outside, such
+    as something being switched nearby, but is no proof.
+  - **The effect:** the design resets, so the input goes back to 1 and the EQ to bypass.
 - **The XIAO's rail readings get noisy under Wi-Fi load:** that night quiet hours alternated
   with hours of constant page fetches. A second's minimum and maximum on the 3.3 V rail were
   45–58 mV apart in the quiet hours and 107–173 mV apart under load (15-minute medians); on VU
