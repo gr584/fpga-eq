@@ -353,9 +353,10 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   but not yet a result: the quiet noise was still rising after the cold start, and it also
   changed by itself during the night. To be repeated with the board warm.
 
-### D0 on GND
+### D0 on GND (until 2026-12-25)
 
-The user tied D0 (GPIO0, ADC channel 0) to GND close to the dividers (2026-12-24), with the
+The user had D0 (GPIO0, ADC channel 0) tied to GND close to the dividers (2026-12-24 to
+2026-12-25), with the
 idea of using it for common-mode rejection. **The firmware does not use it:**
 
 - The ADC measures each pin against the chip's own ground, one pin after the other.
@@ -367,9 +368,8 @@ idea of using it for common-mode rejection. **The firmware does not use it:**
   left scatters by 1–2 mV at the pins.
 
 What does reduce a ground shift: a short, thick GND wire from the XIAO's GND pad to the
-dividers' GND point. The D0 wire is harmless while GPIO0 is an input, as it is now, but
-**the firmware must never drive GPIO0**: a high output would be shorted to GND. Remove the
-wire before using D0 for anything else.
+dividers' GND point. **The wire is gone since 2026-12-25** (user), so D0 is open and
+free again. A noise check right after (4 to 5 min after power-up) showed no clear change.
 
 ## Checks and tests
 

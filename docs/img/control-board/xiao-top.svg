@@ -32,10 +32,10 @@
 <text x="605.2" y="474.0" font-size="11.5" text-anchor="middle" fill="#57606a">ceramic antenna</text>
 <text x="564.6" y="492.0" font-size="12" text-anchor="middle" fill="#3d7a46">↓ antenna end: away from the FPGA board</text>
 <polyline points="441.7,200.3 429.7,200.3" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
-<circle cx="451.7" cy="200.3" r="10" fill="#eaeef2" stroke="#57606a" stroke-width="2"/>
+<circle cx="451.7" cy="200.3" r="10" fill="#ffffff" stroke="#57606a" stroke-width="2"/>
 <text x="423.7" y="204.8" font-size="13" text-anchor="end" fill="#57606a" font-weight="600">D0</text>
 <text x="385.7" y="204.8" font-size="12" text-anchor="end" fill="#57606a">GPIO0 (A0)</text>
-<text x="285.7" y="204.8" font-size="12.5" text-anchor="end" fill="#57606a">tied to GND: never drive it</text>
+<text x="285.7" y="204.8" font-size="12.5" text-anchor="end" fill="#57606a">free</text>
 <polyline points="441.7,235.9 429.7,235.9" fill="none" stroke="#d0d7de" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round"/>
 <circle cx="451.7" cy="235.9" r="10" fill="#ddf4ff" stroke="#0969da" stroke-width="2"/>
 <text x="423.7" y="240.4" font-size="13" text-anchor="end" fill="#0969da" font-weight="600">D1</text>

@@ -82,7 +82,7 @@ Pins (Seeed's pin map; where they sit on the board:
 
 | Pad | GPIO | Seeed's label | Use here |
 |---|---|---|---|
-| D0 | GPIO0 | ADC | tied to GND on the breadboard (user, 2026-12-24), not used: never drive it (later: W5500 interrupt, if wired Ethernet) |
+| D0 | GPIO0 | ADC | free, open (tied to GND on the breadboard from 2026-12-24 to 2026-12-25; later: W5500 interrupt, if wired Ethernet) |
 | D1 | GPIO1 | ADC | the 5 V rail (VU) through a 1:1 divider (since 2026-12-24: [control-board.md](control-board.md#measuring-the-rails)) |
 | D2 | GPIO2 | ADC | the 3.3 V rail through a 1:1 divider (since 2026-12-24) |
 | D3 | GPIO21 | – | free |
@@ -112,7 +112,7 @@ page does not say); Wi-Fi transmit peaks of a few hundred mA.
 **Wired LAN:** the ESP32-C6 has no Ethernet MAC. If Wi-Fi is not good enough in the
 final place, add a WIZnet W5500 module on SPI, which ESP-IDF supports: data and
 chip select on D3–D5, the clock on D7 (UART0's receive pin, which the boot ROM does not
-drive; **unverified**), the interrupt on D0 once its wire to GND is gone. D9/D10 carry the
+drive; **unverified**), the interrupt on D0. D9/D10 carry the
 FPGA's UART, D8 its lock and D1/D2 the rail
 dividers, so no pad is left for its reset, which is optional in ESP-IDF
 (`reset_gpio_num = -1`). Not planned for now.

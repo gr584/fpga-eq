@@ -37,7 +37,7 @@ XIAO_W, XIAO_L = 17.8, 21.0
 XIAO_ROWS = (0.835, 17.0)       # pad centres across the board, from the left edge
 XIAO_FIRST = 2.88               # first pad centre from the USB edge
 # (pad, GPIO (Seeed's label), use, kind), USB end first
-XIAO_LEFT = [("D0", "GPIO0 (A0)", "tied to GND: never drive it", "gnd"),
+XIAO_LEFT = [("D0", "GPIO0 (A0)", "free", "free"),
              ("D1", "GPIO1 (A1)", "5 V rail: VU, 10k/10k divider", "sig"),
              ("D2", "GPIO2 (A2)", "3.3 V rail, 10k/10k divider", "sig"),
              ("D3", "GPIO21", "free", "free"),
