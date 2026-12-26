@@ -46,7 +46,7 @@ XIAO_LEFT = [("D0", "GPIO0 (A0)", "tied to GND: never drive it", "gnd"),
              ("D6", "GPIO16 (TX)", "UART0 TX, boot log: not used", "dnc")]
 XIAO_RIGHT = [("5V", "VBUS", "← Cmod A7 VU (DIP 24); USB-C unplugged", "pwr"),
               ("GND", "", "GND → Cmod A7 GND (DIP 25)", "gnd"),
-              ("3V3", "3V3_OUT", "regulator output: leave unwired", "pwr"),
+              ("3V3", "3V3_OUT", "regulator output: only C403 to GND", "pwr"),
               ("D10", "GPIO18 (MOSI)", "UART1 RX ← R402 ← DIP 4 ctl_txd", "sig"),
               ("D9", "GPIO20 (MISO)", "UART1 TX → R401 → DIP 5 ctl_rxd", "sig"),
               ("D8", "GPIO19 (SCK)", "PLL lock ← R407 ← DIP 6 pll_lock_o", "sig"),
@@ -128,7 +128,7 @@ def xiao_top():
     y = by(XIAO_L) + 80
     x = 30
     for kind, t in (("sig", "UART and lock from the FPGA; the rails' dividers"), ("gnd", "GND"),
-                    ("pwr", "power: 5V from the Cmod's VU, 3V3 unwired"),
+                    ("pwr", "power: 5V from the Cmod's VU; 3V3: C403 only"),
                     ("dnc", "UART0: not used"), ("free", "free")):
         pad(s, x + 9, y, kind, False, r=8)
         s.text(x + 24, y + 4.5, t, size=12.5, color=MUTED)

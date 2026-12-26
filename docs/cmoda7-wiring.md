@@ -59,6 +59,10 @@ contact strip of its own. "Row 43" below means DIP pin 43's strip.
   xc7a35tcpg236 (read 2026-12-11). Left side: banks 35 (most pins) and 16 (`pio3`,
   `pio5`, `pio7`, `pio8`, `pio9`); right side: bank 34. All banks run at 3.3 V
   (LVCMOS33).
+- **Pin 13 is tied to GND: never drive it** (`pio13`, L1, bank 35; user, 2026-12-25). The ground
+  side of the 100 nF supply capacitor (C501) is in its breadboard row. An output there would be
+  shorted to GND whenever it is high, with no resistor in between. The design doesn't use the
+  pin, so it is an input with a weak pull-down, which GND does not disturb.
 - **Pins 15 and 16** are the XADC inputs (AIN15 = VAUX4, AIN16 = VAUX12), each through a
   2.32 kΩ / 1 kΩ divider (then 140 Ω and 1 nF; schematic R6–R13): analog only, not GPIO.
   3.3 V on either one is safe: about 1 mA through the divider and 0.99 V at the FPGA.
@@ -199,7 +203,8 @@ there (2026-12-12).
 - **GND: X501 pins 4 and 1 on the breadboard's GND rail, fed from DIP pin 25.** Pin 1
   is NC on this part, so grounding it does nothing (on a part with the tri-state option
   it would only switch the output off).
-- **C501, 100 nF** (ceramic) between 3.3 V and GND next to the oscillator. The datasheet
+- **C501, 100 nF** (ceramic) between 3.3 V and GND next to the oscillator; its ground side is
+  in DIP pin 13's row, so that pin must never be driven ([1](#1-the-dip-header)). The datasheet
   recommends "approximately 0.01 µF between PIN 2 and 4" (the part has no pin 2: VDD and
   GND are pins 8 and 4); 100 nF works as well (our estimate: with the leads' few nH both
   values behave the same at 50 MHz).
@@ -382,7 +387,8 @@ The DIP pins have **no series resistor**, so a wire in the wrong breadboard row 
 the FPGA pin directly. The rows on the left side that carry something (from
 [1](#1-the-dip-header), [3](#3-the-50-mhz-oscillator-x501) and
 [4](#4-the-coax-circuit-on-the-breadboard)): 4 and 5 (the XIAO's UART through R402 and
-R401), 15 (the 3.3 V tap from JA-12: X501's VDD, the coax input's 3.3 V), 18 (X501's
+R401), 13 (GND, C501: never drive `pio13`), 15 (the 3.3 V tap from JA-12: X501's
+VDD, the coax input's 3.3 V), 18 (X501's
 output), 21 (the coax input, planned: U301 through R308 47 Ω), 24 (VU, 5 V: the XIAO's
 5V pad), and the GND rail fed from pin 25. Rows 14, 16, 17, 19, 20, 22 and 23 hold
 nothing; 16 is the XADC divider (analog only). On the right side only row 43 (the coax

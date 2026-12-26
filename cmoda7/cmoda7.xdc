@@ -41,6 +41,9 @@ set_property -dict {PACKAGE_PIN C17 IOSTANDARD LVCMOS33} [get_ports led_r]
 set_property -dict {PACKAGE_PIN B16 IOSTANDARD LVCMOS33} [get_ports led_g]
 set_property -dict {PACKAGE_PIN B17 IOSTANDARD LVCMOS33} [get_ports led_b]
 
+## DIP pin 13 (pio13, L1) is tied to GND on the breadboard (the 100 nF supply capacitor's
+## ground side): never assign an output to it.
+
 ## Oscillator X501 (50 MHz, Abracon ACHL-50.000MHZ-EK) on DIP pin 18 = pio18, N3
 ## (IO_L12P_T1_MRCC_35), wired 2026-12-11 (docs/cmoda7-wiring.md): the design's clock
 ## through the PLL in cmoda7_clock (90.625 and 362.5 MHz; Vivado derives both).

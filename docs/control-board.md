@@ -41,7 +41,7 @@ Marks: **unverified** (no primary source read, or our own design or calculation)
 
 ## Top view
 
-![XIAO ESP32C6 seen from above, USB-C up: pads D0 to D6 down the left edge, 5V, GND, 3V3 and D10 to D7 down the right; the UART to the FPGA on D9 (TX) and D10 (RX), 5V from the Cmod A7's VU, GND to the Cmod's GND, D6/D7 (UART0) not used, 3V3 unwired](img/control-board/xiao-top.svg)
+![XIAO ESP32C6 seen from above, USB-C up: pads D0 to D6 down the left edge, 5V, GND, 3V3 and D10 to D7 down the right; the UART to the FPGA on D9 (TX) and D10 (RX), 5V from the Cmod A7's VU, GND to the Cmod's GND, D6/D7 (UART0) not used, 3V3 with only C403 to GND](img/control-board/xiao-top.svg)
 
 Seen from above with the USB-C connector at the top, the left edge runs D0 (USB end)
 to D6 and the right edge 5V, GND, 3V3, D10, D9, D8, D7. The link to the FPGA is on the
@@ -62,6 +62,7 @@ antenna are placed roughly from the same drawing.
 | R403, R404 | 10 kΩ, 1 % (fitted 2026-12-24) | VU's divider: VU → R403 → D1 → R404 → GND ([Measuring the rails](#measuring-the-rails)) |
 | R405, R406 | 10 kΩ, 1 % (fitted 2026-12-24) | the 3.3 V rail's divider: row 15 → R405 → D2 → R406 → GND |
 | C401, C402 | 100 nF ceramic (fit not confirmed) | D1 to GND, D2 to GND, at the XIAO |
+| C403 | 4.7 µF ceramic (fitted 2026-12-25) | XIAO 3V3 pad to its GND pad: more capacitance on the XIAO's own 3.3 V ([The XIAO's own supply](#the-xiaos-own-supply)) |
 | R407 | 1 kΩ (fitted 2026-12-24) | series, `pll_lock_o` (DIP pin 6) → XIAO D8 ([The lock wire](#the-lock-wire)) |
 | W401 | breadboard wires, short | the Cmod A7's `ctl_txd`, `ctl_rxd`, GND and VU ↔ U401 ([On the Cmod A7](#on-the-cmod-a7)) |
 
@@ -93,10 +94,29 @@ to D9/D10 for the breadboard. GPIO18 and GPIO20 are not strapping pins either
   figures **unverified**). Both are 3.3 V parts; the ESP32-C6 is not 5 V tolerant.
 - **Power:** U401 **never** takes power from the Cmod's 3.3 V rail: its Wi-Fi transmit
   peaks (a few hundred mA, **unverified**) are not in that rail's budget, and its 3V3
-  pad is a regulator output that must not meet the Cmod's 3.3 V. Its 3V3 pad stays
-  unwired. It runs from the Cmod's VU on its 5V pad, with its own USB-C unplugged
+  pad is a regulator output that must not meet the Cmod's 3.3 V. Its 3V3 pad gets
+  no wire, only C403 to GND. It runs from the Cmod's VU on its 5V pad, with its own USB-C unplugged
   ([On the Cmod A7](#on-the-cmod-a7)).
 - **Connect and disconnect only with both boards unpowered**, as for the optical board.
+
+### The XIAO's own supply
+
+From Seeed's schematic (V1.0, dated 2026-01-14, read 2026-12-25; that the board in hand is
+this revision is **unverified**). The designators in this section are Seeed's, except C403:
+
+- **From 5 V to 3.3 V:** the 5V pad feeds the buck converter U1 (SGM6029C, 0.47 µH) through the
+  Schottky diode D1. The converter's output has 10 µF (C4) and is the XIAO's 3.3 V net.
+- **The ESP32-C6 sits directly on that net,** its analog supply pins (VDDA1, VDDA2: 1 µF and
+  10 nF) included. Only the radio's supply pins (VDDA3P3) have a coil in between, of 2 nH, with
+  10 µF, 1 µF and 100 nF before and 100 nF after it. So nothing filters the converter's ripple or
+  the radio's current pulses away from the analog supply. That may be why the ADC gets noisy
+  under Wi-Fi load ([Rail results](#rail-results)); the XIAO's 3.3 V itself was not measured.
+- **The 3V3 pad is that net,** the converter's output: never join it to the Cmod's 3.3 V.
+- **The 5V pad and the USB-C's VBUS are the same net,** with nothing in between: a USB cable on
+  the XIAO would connect straight to VU.
+- **C403** (user, 2026-12-25): 4.7 µF ceramic from the 3V3 pad to GND, against that noise. It does
+  nothing for the Cmod's 3.3 V, which feeds the FPGA and X501. First result in
+  [Rail results](#rail-results).
 
 ## On the Cmod A7
 
@@ -146,8 +166,8 @@ in [cmoda7-board.md](cmoda7-board.md)).
   peaks load the PC's USB port (500 mA on USB 2), not the Cmod's regulators (our
   reading of the manual and schematic). **Keep the XIAO's USB-C unplugged** while it
   runs from VU: its USB 5 V would meet VU, and Digilent warns that nothing may drive VU
-  while the Cmod's USB is attached; whether the XIAO's 5V pad and its USB-C's VBUS are
-  joined directly needs the XIAO schematic (**unverified**). The 5V pad is wired
+  while the Cmod's USB is attached. The XIAO's 5V pad and its USB-C's VBUS are one net
+  ([The XIAO's own supply](#the-xiaos-own-supply)). The 5V pad is wired
   **straight to VU, with no diode** (user, 2026-12-14; the Schottky D401 planned
   for this is not fitted), so the rule is strict: **firmware goes on over Wi-Fi only**
   ([esp32/README.md](../esp32/README.md#updates-over-wi-fi), user decision
@@ -327,6 +347,11 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   move by 3.1 and 3.2 mV. So nearly all of it on that rail is the XIAO's own reading, and its
   dips below 3.2 V (690 that night, down to 3.191 V) are false alarms. The averages stayed
   within 3 mV. How much of VU's movement is real can't be told from this.
+- **With C403** (2026-12-25, 1.5 to 3 min after power-up, four parts of 16 s in turn): the
+  3.3 V minimum and maximum were 9 and 33 mV apart in the two quiet parts and 35 and 40 mV under
+  the same page fetches; VU 23 and 44 mV, and 83 and 74 mV. That is less than in the night above,
+  but not yet a result: the quiet noise was still rising after the cold start, and it also
+  changed by itself during the night. To be repeated with the board warm.
 
 ### D0 on GND
 
@@ -354,7 +379,7 @@ wire before using D0 for anything else.
    ([On the Cmod A7](#on-the-cmod-a7)).
 2. **Before power,** both boards unpowered: about 1 kΩ from each signal wire's Cmod end
    to its XIAO pad (R401, R402); GND ≈ 0 Ω; the two signal wires not shorted to each
-   other or to GND; nothing on the XIAO's 3V3 pad; its 5V pad only on VU (DIP pin 24);
+   other or to GND; nothing but C403 on the XIAO's 3V3 pad; its 5V pad only on VU (DIP pin 24);
    nothing in the XIAO's USB-C.
 3. **Powered** (both together, from the Cmod's USB): both lines idle high; the XIAO
    receives status records; the commands it sends show in the accepted counter of the
@@ -386,7 +411,10 @@ The Cmod A7's whole bring-up is in its
 - Seeed Studio, "Getting Started with Seeed Studio XIAO ESP32C6" (wiki, page dated
   2024-08-05, read 2026-12-03): pin map (D0–D10 to GPIO), RF switch GPIO3/GPIO14, power
   and battery notes, size. <https://wiki.seeedstudio.com/xiao_esp32c6_getting_started/>.
-  The XIAO schematic was not read, and of the ESP32-C6 datasheet only the ADC section (next
+- Seeed Studio, XIAO ESP32-C6 schematic V1.0, dated 2026-01-14 (read 2026-12-25), sheets 3
+  (power) and 4 (ESP32-C6).
+  <https://files.seeedstudio.com/wiki/SeeedStudio-XIAO-ESP32C6/XIAO_ESP32_C6_v1.0_SCH_260114.pdf>.
+  Of the ESP32-C6 datasheet only the ADC section was read (next
   entry); other items taken from the datasheet are marked **unverified**.
 - Espressif, *ESP32-C6 Series Datasheet* v1.6, section 5.5 (read 2026-12-24): ADC ranges and
   total error after calibration (table 5-6), measured with 100 nF at the pin; the pin

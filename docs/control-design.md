@@ -93,7 +93,7 @@ Pins (Seeed's pin map; where they sit on the board:
 | **D8** | **GPIO19** | SCK | **the FPGA's PLL lock** (Cmod A7 DIP pin 6), high = locked (since 2026-12-24: [control-board.md](control-board.md#the-lock-wire)) |
 | **D9** | **GPIO20** | MISO | **UART1 TX → FPGA `ctl_rxd`** (Cmod A7 DIP pin 5) |
 | **D10** | **GPIO18** | MOSI | **UART1 RX ← FPGA `ctl_txd`** (Cmod A7 DIP pin 4) |
-| 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the Cmod's DIP pin 25; 3V3 unused |
+| 5V, GND, 3V3 | – | power | 5V from the Cmod A7's VU (DIP pin 24) since 2026-12-14, with the XIAO's USB-C unplugged; GND to the Cmod's DIP pin 25; 3V3 only has a capacitor to GND (C403) |
 
 Why not the pads labelled TX/RX: on the ESP32-C6, GPIO16/GPIO17 are UART0,
 where the boot ROM prints its log at every reset and where ESP-IDF puts its console by
