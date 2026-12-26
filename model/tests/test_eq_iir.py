@@ -91,7 +91,7 @@ def test_quantized_response(bq):
 def test_layout_and_init():
     w = eq.bank_writes(1, eq.ChannelEq(), eq.ChannelEq(), 5)
     addrs = [a for a, _ in w]
-    assert len(addrs) == len(set(addrs)) == 2 * (32 * 5 + 1)
+    assert len(addrs) == len(set(addrs)) == 2 * (32 * 5 + 3)
     assert all(512 <= a < 1024 for a in addrs)
     assert eq.coef_addr(1, 1, 31, 5, 5) == 0b1_1_11111_101
     init = eq.coef_ram_init(5)
@@ -100,7 +100,7 @@ def test_layout_and_init():
             for s in range(32):
                 base = eq.coef_addr(bank, ch, s, 0, 5)
                 assert init[base:base + 5] == list(eq.IDENTITY)
-                assert init[base + 5] == (eq.UNITY_GAIN if s == 0 else 0)
+                assert init[base + 5:base + 8] == ([eq.UNITY_GAIN, 0, eq.UNITY_GAIN] if s == 0 else [0] * 3)
     with pytest.raises(ValueError):
         eq.bank_writes(0, eq.ChannelEq([eq.IDENTITY] * 3), eq.ChannelEq(), 1)
     with pytest.raises(ValueError):
@@ -117,7 +117,7 @@ def test_bank_image_and_crc():
     img = eq.bank_image(a, b)
     assert len(img) == eq.bank_words() == 1024
     vals = [eq.image_value(img[2 * i], img[2 * i + 1]) for i in range(512)]
-    assert vals[0:5] == list(st) and vals[5] == g and vals[6] == vals[7] == 0
+    assert vals[0:5] == list(st) and vals[5] == vals[7] == g and vals[6] == 0
     assert vals[8:13] == list(eq.IDENTITY) and vals[13] == 0
     assert vals[256:261] == list(eq.IDENTITY) and vals[261] == eq.UNITY_GAIN
     assert vals[264:269] == list(st)

@@ -171,7 +171,8 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
 
 - **Upload format:** always a whole bank, 2^(G+5) words: 1024 for 32 biquads. Each RAM
   word (address ch & stage & k in the bank, k = 0..4 the stage words, k = 5 of stage 0
-  the gain, the rest 0) as its 64-bit two's complement value in two words, low word
+  the gain; k = 6 and 7 of stage 0 the path (0) and the gain of the bypass, both ignored until the
+  FIR is there ([eq-fir-design.md](eq-fir-design.md#6-path-changes)); the rest 0) as its 64-bit two's complement value in two words, low word
   first; the FPGA keeps bits 47..0 (the high word's bits 31..16 are the sign extension
   and ignored, but in the CRC). An upload is 1026 frames, 72 ms at 1 Mbaud.
   `bank_image()` makes the words, `bank_crc()` the CRC, `start_data()` and

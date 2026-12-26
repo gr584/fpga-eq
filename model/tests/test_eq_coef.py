@@ -77,7 +77,7 @@ def test_settings_images_rebuild_from_the_reference_doubles(golden_file):
             for name in ("L", "R"):
                 stages = [ec.biquad_words(biquad.Biquad(*(float.fromhex(x) for x in c)), kind)
                           for c in d[name]]
-                chans.append(m.ChannelEq(stages, gain))
+                chans.append(m.ChannelEq(stages, gain, min(gain, m.UNITY_GAIN)))
             img = m.bank_image(chans[0], chans[1], m.STAGE_LOG2)
             assert ec.image_hex(img) == s[kind]["image"], (s["name"], kind)
             assert f"{sp.eq_crc(img):08x}" == s[kind]["crc"]

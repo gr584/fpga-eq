@@ -321,8 +321,9 @@ clocks).
 
 An EQ upload is always a whole bank: `A`, then the bank's words in address order
 (channel, stage, word: [`model.eq_iir.bank_image()`](../model/eq_iir.py); two words per
-48-bit coefficient, low word first; 5 coefficients per stage, the gain as word 5 of
-stage 0, the other unused words 0), then `X` with zlib's CRC-32 over the words as
+48-bit coefficient, low word first; 5 coefficients per stage; in stage 0 the gain as word 5 and,
+for the FIR to come and ignored until then, the path as word 6 (0) and the bypass's gain as
+word 7; the other unused words 0), then `X` with zlib's CRC-32 over the words as
 little-endian bytes (`selftest_proto.eq_upload()` builds the frames: 1026 for the
 build's 32 biquads, 72 ms at 1 Mbaud). `model.eq_iir.start_data()` and `bypass_data()`
 make the data of `A` and `Y`. A host sends a change, then `T`, and waits for a record

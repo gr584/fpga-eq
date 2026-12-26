@@ -84,6 +84,10 @@ UNITY_GAIN = ONE
 IDENTITY = (ONE, 0, 0, 0, 0)        # a stage that passes its input unchanged
 
 K_GAIN = 5                  # word 5 of stage 0 = the channel's output gain
+# Words 6 and 7 of stage 0 are for the chain with the FIR (docs/eq-fir-design.md, model/
+# eq_fir.py): today's hardware stores and ignores them.
+K_PATH = 6                  # bits 15..0 the channel's delay; channel A bits 17..16 the source
+K_DRY = 7                   # the gain of the dry tap
 STAGE_LOG2 = 5              # default: 32 stages per channel (generic G_STAGE_LOG2)
 
 EQ_KIND = 1                 # status byte 75 b3 (always 1; 0 was the retired MAX1000's EQ)
@@ -140,17 +144,28 @@ def coef_addr(bank: int, ch: int, stage: int, k: int, stage_log2: int = STAGE_LO
 
 @dataclass
 class ChannelEq:
-    """One channel's settings: up to 2^stage_log2 stages (missing ones = identity) and
-    the output gain word."""
+    """One channel's settings: up to 2^stage_log2 stages (missing ones = identity), the
+    output gain word, and the gain word of the dry tap (default: the same)."""
     stages: list[tuple[int, int, int, int, int]] = field(default_factory=list)
     gain: int = UNITY_GAIN
+    dry: int | None = None
 
 
-def bank_writes(bank: int, a: ChannelEq, b: ChannelEq,
-                stage_log2: int = STAGE_LOG2) -> list[tuple[int, int]]:
+def path_words(source: int = 0, d_a: int = 0, d_b: int = 0) -> tuple[int, int]:
+    """The K_PATH words of channels A and B: source 0 keeps the current source and delays
+    (eq_fir.KEEP), 1 F0, 2 F1, 3 the delayed input."""
+    if not (0 <= source <= 3 and 0 <= d_a < 1 << 16 and 0 <= d_b < 1 << 16):
+        raise ValueError("source 0..3, delays 0..65535")
+    return source << 16 | d_a, d_b
+
+
+def bank_writes(bank: int, a: ChannelEq, b: ChannelEq, stage_log2: int = STAGE_LOG2,
+                path: tuple[int, int, int] = (0, 0, 0)) -> list[tuple[int, int]]:
     """(address, word) writes that load a whole bank: every stage of both channels
-    (identity where none is given) and both gain words."""
+    (identity where none is given), and the gain, path (source, D_A, D_B) and dry gain
+    words."""
     n = 1 << stage_log2
+    pw = path_words(*path)
     out = []
     for ch, eq in enumerate((a, b)):
         if len(eq.stages) > n:
@@ -160,6 +175,9 @@ def bank_writes(bank: int, a: ChannelEq, b: ChannelEq,
             for k in range(5):
                 out.append((coef_addr(bank, ch, s, k, stage_log2), w[k]))
         out.append((coef_addr(bank, ch, 0, K_GAIN, stage_log2), eq.gain))
+        out.append((coef_addr(bank, ch, 0, K_PATH, stage_log2), pw[ch]))
+        out.append((coef_addr(bank, ch, 0, K_DRY, stage_log2),
+                    eq.gain if eq.dry is None else eq.dry))
     for _, w in out:
         if not -(1 << (COEF_W - 1)) <= w < (1 << (COEF_W - 1)):
             raise ValueError(f"word {w} is not a 48-bit coefficient")
@@ -171,14 +189,15 @@ def bank_words(stage_log2: int = STAGE_LOG2) -> int:
     return 1 << (stage_log2 + 5)
 
 
-def bank_image(a: ChannelEq, b: ChannelEq, stage_log2: int = STAGE_LOG2) -> list[int]:
+def bank_image(a: ChannelEq, b: ChannelEq, stage_log2: int = STAGE_LOG2,
+               path: tuple[int, int, int] = (0, 0, 0)) -> list[int]:
     """A whole bank as the command layer (rtl/eq/eq_ctl.vhd) uploads it: for each RAM
     word in address order (ch & stage & k) its value as a 64-bit two's complement
     number in two 32-bit words, low word first (the FPGA keeps bits 47..0: the high
-    word's bits 31..16 are the sign extension, ignored); unused words (k = 5..7, except
-    the gain word) 0. Each word as an unsigned 32-bit value."""
+    word's bits 31..16 are the sign extension, ignored); unused words (k = 5..7 of the
+    stages from 1 on) 0. Each word as an unsigned 32-bit value."""
     vals = [0] * (1 << (stage_log2 + 4))
-    for addr, w in bank_writes(0, a, b, stage_log2):
+    for addr, w in bank_writes(0, a, b, stage_log2, path):
         vals[addr] = w
     img = []
     for v in vals:
@@ -234,14 +253,17 @@ def settle_samples(stages: Sequence[Sequence[int]], db: float = 60.0) -> int:
 def warm_code(stages_a: Sequence[Sequence[int]], stages_b: Sequence[Sequence[int]] = (),
               db: float = 60.0) -> int:
     """The 'A' warm-up code (x 16 samples) for a commit with clear: long enough for both
-    channels' new filters to settle by `db` (settle_samples), at most 65535."""
+    channels' new filters to settle by `db` (settle_samples), at most 65535. A commit's
+    deviation from the ideal crossfade is then about db + 10 dB below the signal: 90 dB keeps it
+    below -100 dBFS even for a full-scale tone at the slowest pole."""
     n = max(settle_samples(stages_a, db), settle_samples(stages_b, db))
     return min((n + WARM_UNIT - 1) // WARM_UNIT, 0xFFFF)
 
 
 def coef_ram_init(stage_log2: int = STAGE_LOG2) -> list[int]:
     """The coefficient RAM's contents after configuration (the RTL's init function):
-    identity stages and unity gain in both banks, every other word 0."""
+    identity stages and unity gains in both banks, every other word 0. (The dry gain word,
+    which today's engine never reads, is in the RTL's init from step F9 on.)"""
     mem = [0] * (1 << (stage_log2 + 5))
     for bank in (0, 1):
         for addr, w in bank_writes(bank, ChannelEq(), ChannelEq(), stage_log2):
@@ -355,6 +377,15 @@ class EqIir:
         for v in (xa, xb):
             if not -(1 << (SAMPLE_W - 1)) <= v < (1 << (SAMPLE_W - 1)):
                 raise ValueError(f"input {v} is not a {SAMPLE_W}-bit sample")
+        x = (xa << NODE_F, xb << NODE_F)
+        return self._step((x, x))
+
+    def _side(self, nodes, bank: int, ch: int, tap: int) -> tuple[int, int]:
+        """(value, gain word) of a side: its bank and tap (0 the last node, 1 the input)."""
+        return nodes[bank][ch][0 if tap else self.n], self._gain(bank, ch)
+
+    def _step(self, x) -> tuple[int, int]:
+        """One sample with x[bank][ch] as node 0 of the banks (the same for both here)."""
         # --- control, at in_valid ---
         was_trans = self.trans
         if self.trans and self.g == FULL:                    # the change is over
@@ -398,15 +429,15 @@ class EqIir:
         assert self.valid[self.cur_bank] and self.valid[self.nxt_bank], "output from garbage"
 
         # --- stages, both banks ---
-        x = (xa << NODE_F, xb << NODE_F)
         cur_nodes = [[None, None], [None, None]]        # [bank][ch] -> nodes 0..N at n
+        self.node_sat = [False, False]                  # per bank: a node saturated
         for b in (0, 1):
             st = self.bank[b]
             base = coef_addr(b, 0, 0, 0, self.sl)
             for ch in (0, 1):
                 cf = self.coef
                 p1, p2, e1 = st.p1[ch], st.p2[ch], st.e1[ch]
-                v = [x[ch]] + [0] * self.n
+                v = [x[b][ch]] + [0] * self.n
                 e = [0] * (self.n + 1)
                 ca = base + (ch << (self.sl + 3))
                 for s in range(self.n):
@@ -418,6 +449,7 @@ class EqIir:
                     y = _sat(r, NODE_W)
                     if y != r:
                         self.sat[NODE_W] += 1
+                        self.node_sat[b] = True
                     v[s + 1] = y
                     e[s + 1] = acc & ((1 << COEF_F) - 1)
                 cur_nodes[b][ch] = v
@@ -427,18 +459,20 @@ class EqIir:
 
         # --- output: crossfade of cur and next ---
         gn = self.g if self.trans else 0
+        self.out_sat = False
         out = []
         for ch in (0, 1):
-            wc = (self._gain(self.cur_bank, ch) * (FULL - gn)) >> FADE_F
-            wn = (self._gain(self.nxt_bank, ch) * gn) >> FADE_F
-            vc = cur_nodes[self.cur_bank][ch][0 if self.cur_bypass else self.n]
-            vn = cur_nodes[self.nxt_bank][ch][0 if self.nxt_bypass else self.n]
+            vc, gc = self._side(cur_nodes, self.cur_bank, ch, self.cur_bypass)
+            vn, gx = self._side(cur_nodes, self.nxt_bank, ch, self.nxt_bypass)
+            wc = (gc * (FULL - gn)) >> FADE_F
+            wn = (gx * gn) >> FADE_F
             acc = ROUND_OUT + vc * wc + vn * wn
             assert -(1 << (ACC_W - 1)) <= acc < (1 << (ACC_W - 1)), "accumulator overflow"
             r = acc >> OUT_SHIFT
             y = _sat(r, SAMPLE_W)
             if y != r:
                 self.sat[SAMPLE_W] += 1
+                self.out_sat = True
             out.append(y)
         return out[0], out[1]
 
@@ -460,14 +494,20 @@ def run_mono(stages: Sequence[Sequence[int]], x: Iterable[int], gain: int = UNIT
     """One channel through a cascade of `stages` and the gain, as the engine computes
     it with no change running and no bypass (the same arithmetic as EqIir, one bank
     and one channel only, for long quality runs)."""
+    return run_nodes(stages, (int(v) << NODE_F for v in x), gain)
+
+
+def run_nodes(stages: Sequence[Sequence[int]], x0: Iterable[int],
+              gain: int = UNITY_GAIN) -> np.ndarray:
+    """run_mono() with node 0 given (48-bit values, sample * 2^20)."""
     n = len(stages)
     p1 = [0] * (n + 1)
     p2 = [0] * (n + 1)
     e1 = [0] * (n + 1)
     mask = (1 << COEF_F) - 1
     out = []
-    for xv in x:
-        v = [int(xv) << NODE_F] + [0] * n
+    for xv in x0:
+        v = [xv] + [0] * n
         e = [0] * (n + 1)
         for s, c in enumerate(stages):
             acc = (e1[s + 1] + c[3] * p1[s + 1] + c[4] * p2[s + 1]
@@ -519,7 +559,7 @@ class EqCtl:
         return self.e.busy
 
     def start(self, data: int) -> bool:
-        if self.e.busy:
+        if self.change:
             self.open = False
             return False
         self.open, self.words = True, []

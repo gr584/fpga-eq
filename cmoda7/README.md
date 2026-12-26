@@ -344,3 +344,5 @@ pink noise and a sweep with the EQ bypassed, and white noise through an EQ using
 channels, 96,000 samples each, equal the models in every bit. Also exact after each of six switches
 into the bypass. As a control, one of the EQ's coefficients was made wrong by 2^-22: 22,471 of
 24,000 samples differed, by at most 23 LSB of 24 bits.
+The clean build of commit d626e6c has the same slacks. It was written to the flash and booted from it,
+and the full `host/selftest.py` with audio passed again at every rate, the bit-exact checks included.

@@ -32,7 +32,9 @@ Rules (the C code follows them exactly):
 - "link": true uses the L list for both channels (R is ignored). Channel L is the EQ's
   channel 0 (S/PDIF subframe A), R channel 1. A missing "R" is an empty list.
 - The preamp (default 0 dB) is the gain word of both channels: 10^(preamp_db / 20)
-  quantized as the engine's gain_word().
+  quantized as the engine's gain_word(). The dry gain word (word 7 of stage 0, the gain of the
+  bypass from step F9 on; today's hardware ignores it) is the same, but at most unity. The path
+  word (word 6) is 0: keep the FIR and the delays.
 - Design: model/biquad.py (RBJ cookbook) at fs = 48000, in the same operation order (the
   C code must not reorder or fuse operations: -ffp-contract=off).
 - Quantization: round(x * 2^frac) to nearest, ties to even (Python's round(); C's
@@ -197,7 +199,7 @@ def settings_image(settings: dict, kind: str) -> list[int]:
                 stages.append(band_words(b, kind))
             except EqCoefError as e:
                 raise EqCoefError(e.code, f"{name}[{i}]: {e}", channel=name, band=i) from None
-        chans.append(m.ChannelEq(stages, gain))
+        chans.append(m.ChannelEq(stages, gain, min(gain, m.UNITY_GAIN)))
     return m.bank_image(chans[0], chans[1], m.STAGE_LOG2)
 
 
@@ -351,7 +353,7 @@ def _settings_ok(r: dict, n: dict, kind: str, problems: list[str]) -> None:
         stage = (addr >> 3) & ((1 << m.STAGE_LOG2) - 1)
         k = addr & 7
         name = "LR"[ch]
-        if k == m.K_GAIN and stage == 0:
+        if k in (m.K_GAIN, m.K_DRY) and stage == 0:
             ref_v, new_v, scale = float.fromhex(rd["preamp"]), float.fromhex(nd["preamp"]), _gain_scale(kind)
         elif k < 5 and stage < len(rd[name]):
             ref_v = signs[k] * float.fromhex(rd[name][stage][k])
@@ -472,6 +474,8 @@ def _settings_cases() -> list[tuple[str, dict]]:
             "preamp_db": -18.0,
             "channels": {"L": [{"type": "high_shelf", "f": 5000.0, "q": 0.7, "gain_db": 18.0}],
                          "R": []}}),
+        ("+6 dB preamp: the bypass stays at 0 dB", {
+            "preamp_db": 6.0, "channels": {"L": [_peak(200.0, 1.0, -9.0)], "R": []}}),
         ("bad band on R", {
             "channels": {"L": [_peak(100.0, 1.0, 1.0)],
                          "R": [_peak(100.0, 1.0, 1.0), _peak(100.0, 0.0, 1.0)]}}),
