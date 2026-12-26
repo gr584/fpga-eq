@@ -246,8 +246,8 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   24 KB NVS, 832 KB LittleFS, 64 KB core dump; rollback on in the bootloader.
 - **Start-up:** connect Wi-Fi; read a status record (`T`); if the FPGA's active checksum is not
   that of the active preset, upload the preset, commit, then clear bypass. The same
-  check runs whenever a status record shows a checksum change the XIAO did not make
-  (FPGA reset or reprogrammed).
+  after an FPGA reset or reprogramming. Which settings are sent when:
+  [Apply, Save, Restore and Mute](#apply-save-restore-and-mute-planned).
 - **Watching the FPGA** (built 2026-12-24, `main/monitor.c`, `lock_wire.c`): the FPGA's
   records stop whenever its PLL loses the lock, so the XIAO also reads the PLL's lock on a
   wire of its own (D8) and the two supply rails, and tells the cases apart: running, no
@@ -267,6 +267,54 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   while the XIAO is off the Cmod's VU: on VU (since 2026-12-14) its USB-C stays
   unplugged and firmware goes on over Wi-Fi only (`esp32/host/ota.py`,
   [control-board.md](control-board.md#on-the-cmod-a7)).
+
+### Apply, Save, Restore and Mute (planned)
+
+Noted 2026-12-25, nothing built. Today the XIAO stores no settings: the EQ, the input and
+bypass live only in the FPGA, which starts from its defaults after every PLL lock loss.
+
+**What the user wants:** settings can be tried without writing the flash (for tests and EQ
+adjustments), the settings can be exported and imported, and the page gets a mute button like
+the bypass one.
+
+| Action | Effect | Writes flash |
+|---|---|---|
+| **Apply** (EQ, input, bypass: each on its own) | sent to the FPGA and kept in the XIAO's RAM | no |
+| **Save** | stores all that is applied, in one: EQ, input and bypass | yes, only if something changed |
+| **Restore** | reads the saved set and applies all of it | no |
+| **Export** | downloads the applied settings (EQ, input, bypass) as a file | no |
+| **Import** | reads such a file and applies it, like Apply | no, until Save |
+| **Mute** | silences the output | no |
+
+**Proposed behaviour:**
+
+- **After power-up** the XIAO restores the saved set by itself.
+- **After a PLL lock loss** it sends what was last *applied*, not what was saved, so that a loss
+  does not undo adjustments that are not saved yet.
+- **Only an FPGA reset makes it send by itself.** When something else changes the FPGA (a test on
+  the USB port), it leaves that alone and the page shows the difference.
+- **Page:** Save and Restore buttons, and "unsaved changes" while applied and saved differ.
+- **Export and import:** one JSON file with a format version, from the page and through the API,
+  as a backup and to move settings to another box. An import is checked completely first and
+  refused with a reason if anything is wrong; nothing is applied in part. The file never holds
+  the Wi-Fi credentials or the update password. The page's preset files
+  ([8](#8-web-page)) should use the same format.
+- **Tests** only apply, and end with a Restore. They can pause the sending after a reset,
+  because the lock test (`B`) resets the FPGA on purpose and checks its defaults.
+- **Mute needs a new FPGA command:** none exists today, and the status record's "muted" means no
+  valid input. It fades over a few milliseconds, the S/PDIF output keeps running, and the status
+  record shows it in a bit of its own. The FPGA keeps it through a lock loss (a register
+  without reset); otherwise sound would come through until the XIAO mutes again. It is not
+  saved: the box powers up unmuted.
+- **First version:** the EQ comes ready-made from the PC (`PUT /api/eq/coefficients`, 4 KB per
+  bank). Band editing on the page comes later and uses the same actions.
+
+**Where the settings are kept:** flash for the saved set (100,000 erase cycles per sector, 20
+years, ESP32-C6 datasheet), the XIAO's RAM for the applied one, the FPGA's block RAM for the
+one in use. The Cmod's SRAM is not needed. A later option for a faster return: the block RAM has
+no reset, so the filters normally survive a lock loss, and the FPGA could switch them on again
+by itself after checking them against their CRC (about 0.4 ms, our estimate). Through the XIAO
+the music plays without the EQ for about a quarter of a second (our estimate).
 
 ## 6. HTTP API
 
@@ -468,7 +516,8 @@ list).
    design checked against the golden vectors. **Started** 2026-12-07 (ESP-IDF v6.1.1
    installed the same day): Wi-Fi, mDNS, the link with the mock, part of the API
    (status, input, bypass); OTA updates 2026-12-13 ([esp32/README.md](../esp32/README.md)).
-   Not yet: presets, the C filter design, WebSocket.
+   Not yet: presets, the C filter design, WebSocket. **Next, planned:** Apply, Save, Restore,
+   Export, Import and Mute ([5](#apply-save-restore-and-mute-planned)); Mute also needs an FPGA change.
 5. **Web page**, tested over the network. **Started** 2026-12-07: a status page with
    input select and bypass, since then also the XIAO's and the Cmod A7's sensors; not
    yet the bands, the plot, presets or the REW import.
