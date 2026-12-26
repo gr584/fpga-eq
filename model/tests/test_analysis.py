@@ -144,3 +144,20 @@ def test_thdn_fit_additive_spur_and_band_limit():
     assert an.thdn_fit_db(y, FS, f0=1000.0) == pytest.approx(-80.0, abs=0.5)
     z = x + tone(22000.0, spur, phase=1.0, n=n)               # out of band
     assert an.thdn_fit_db(z, FS, f0=1000.0) < -120
+
+
+@pytest.mark.parametrize("n", [1, 64, 256])
+def test_fade_check(n):
+    cyc, amp, start = 0.0217, 7476354.0, 3000
+    k = np.arange(6000)
+    gain = np.clip(1 - (k - start + 1) / n, 0, 1)
+    x = np.floor(amp * np.sin(2 * np.pi * cyc * k + 0.4) * gain + 0.5)
+    r = an.fade_check(x, cyc, n)
+    assert r.end == start + n - 1 and r.zeros == 6000 - r.end and r.resid < 5
+    # an unmute, in reverse; a fade of another length and a click in the silence show
+    assert an.fade_check(np.concatenate([np.zeros(100), x[::-1]])[::-1], cyc, n).resid < 5
+    assert an.fade_check(x, cyc, 2 * n + 30).resid > 0.05 * amp
+    x[start + n + 500] = 9.0
+    assert an.fade_check(x, cyc, n).zeros == 501
+    with pytest.raises(ValueError):
+        an.fade_check(x[:start], cyc, n)

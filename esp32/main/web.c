@@ -4,10 +4,11 @@
  *
  *   GET  /api/status           firmware, the XIAO's uptime, temperature and rails, Wi-Fi, link,
  *                              whether the FPGA runs and what happened to it (monitor.h), its
- *                              latest record (every 85 ms) with its sensors. link.stale: the
+ *                              latest record (every 21 ms) with its sensors. link.stale: the
  *                              record is old, `fpga` and `fpga_sensors` are the last known
  *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
  *   PUT  /api/bypass           {"bypass": true|false}
+ *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
  *                              the last command frames sent (EQ_DEBUG_API)
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
@@ -51,7 +52,8 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
                "EQ_PASSWORD in wifi_secrets.h must be 8 to 64 characters");
 #endif
 
-#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.7 to 3.4 ms; periodic records 85 ms */
+#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.7 to 3.4 ms; periodic records 21 ms */
+#define MUTE_FADE      10    /* over 2^n samples: 1024, 21.3 ms (as selftest_proto.MUTE_FADE) */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
 #define OTA_CHUNK      4096
@@ -145,7 +147,10 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddBoolToObject(rx, "locked", st->rx_locked);
     cJSON_AddNumberToObject(rx, "rate_hz", fpga_rate_hz(st->rx_rate));
     cJSON_AddBoolToObject(o, "tracker_locked", st->track_locked);
-    cJSON_AddBoolToObject(o, "muted", st->muted);
+    cJSON_AddBoolToObject(o, "muted", st->muted);     /* by itself: no valid input */
+    cJSON *mute = cJSON_AddObjectToObject(o, "mute"); /* the user's */
+    cJSON_AddBoolToObject(mute, "on", st->mute);
+    cJSON_AddBoolToObject(mute, "fading", st->mute_fade);
 
     cJSON *src = cJSON_AddObjectToObject(o, "generator");
     cJSON_AddBoolToObject(src, "on", st->src_on);
@@ -409,7 +414,7 @@ static esp_err_t answer_exec(httpd_req_t *req, esp_err_t res, const char *what)
     return send_json(req, "200 OK", status_json());
 }
 
-/* ---- input, bypass ---------------------------------------------------------------- */
+/* ---- input, bypass, mute ---------------------------------------------------------- */
 
 static bool input_is(const fpga_status_t *st, void *arg)
 {
@@ -460,6 +465,30 @@ static esp_err_t put_bypass(httpd_req_t *req)
     const esp_err_t res = fpga_link_exec("Y", &value, 1, bypass_is, (void *)(uintptr_t)on,
                                          CMD_TIMEOUT_MS, NULL);
     return answer_exec(req, res, "the bypass (a change may be running)");
+}
+
+static bool mute_is(const fpga_status_t *st, void *arg)
+{
+    return st->mute == (bool)(uintptr_t)arg;
+}
+
+static esp_err_t put_mute(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "mute");
+    const bool ok = cJSON_IsBool(v);
+    const bool on = cJSON_IsTrue(v);
+    cJSON_Delete(body);
+    if (!ok) {
+        return send_error(req, "400 Bad Request", "\"mute\" must be true or false");
+    }
+    const uint32_t value = (on ? 1 : 0) | MUTE_FADE << 4;
+    const esp_err_t res = fpga_link_exec("M", &value, 1, mute_is, (void *)(uintptr_t)on,
+                                         CMD_TIMEOUT_MS, NULL);
+    return answer_exec(req, res, "the mute (an old FPGA build has none)");
 }
 
 /* ---- debug -------------------------------------------------------------------------- */
@@ -794,6 +823,7 @@ void web_start(void)
         {.uri = "/api/status", .method = HTTP_GET, .handler = get_status},
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
+        {.uri = "/api/mute", .method = HTTP_PUT, .handler = put_mute},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},

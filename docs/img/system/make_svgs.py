@@ -55,15 +55,17 @@ def signal_chain():
     pin(s, 910, ya, "spdif_out", side="r")
     chip(s, 130, ya - h / 2, 130, h, "spdif_rx", "receiver")
     chip(s, 390, ya - h / 2, 170, h, "asrc_datapath", "buffer, interpolator")
-    chip(s, 640, ya - h / 2, 90, h, "IIR EQ", "eq_block")
-    chip(s, 770, ya - h / 2, 110, h, "spdif_tx", "transmitter")
+    chip(s, 612, ya - h / 2, 80, h, "IIR EQ", "eq_block")
+    chip(s, 712, ya - h / 2, 86, h, "soft_mute", "on request")
+    chip(s, 818, ya - h / 2, 80, h, "spdif_tx", "transmitter")
     s.wire((95, ya), (128, ya), arrow=True)
     s.wire((260, ya), (388, ya), arrow=True)
     tag(s, 324, ya - 26, ["samples, rate,", "frame_time"], "middle")
-    s.wire((560, ya), (638, ya), arrow=True)
-    tag(s, 599, ya - 26, ["48 kHz", "stereo"], "middle")
-    s.wire((730, ya), (768, ya), arrow=True)
-    s.wire((880, ya), (905, ya))
+    s.wire((560, ya), (610, ya), arrow=True)
+    tag(s, 586, ya - 26, ["48 kHz", "stereo"], "middle")
+    s.wire((692, ya), (710, ya), arrow=True)
+    s.wire((798, ya), (816, ya), arrow=True)
+    s.wire((898, ya), (905, ya))
     # second row: mute and enable, and the tracker
     y2 = 320
     chip(s, 130, y2 - h / 2, 130, h, "control", "enable, mute")
@@ -91,13 +93,14 @@ def signal_chain():
     s.wire((390, y3), (60, y3), (60, ya + 66), (150, ya + 66), (150, ya + h / 2 + 2),
            net=CTL, arrow=True)
     s.text(225, y3 - 8, "timebase", size=12, anchor="middle", color=MUTED)
-    s.wire((730, y3), (825, y3), (825, ya + h / 2 + 2), net=CTL, arrow=True)
-    tag(s, 834, 290, ["ui_tick", "(128 × 48 kHz)"])
+    s.wire((730, y3), (858, y3), (858, ya + h / 2 + 2), net=CTL, arrow=True)
+    tag(s, 867, 290, ["ui_tick", "(128 × 48 kHz)"])
     y = s.note(24, 476, 952, [
         "88.2 and 96 kHz inputs first pass a 2:1 half-band decimator inside asrc_datapath. "
         "The tracker turns the samples' time stamps (s_time) into the read position for "
         "every output sample (rd_idx, rd_frac). The output is muted until receiver and "
-        "tracker are locked, and while the input is not linear PCM."])
+        "tracker are locked, and while the input is not linear PCM; soft_mute silences it on "
+        "request, with a short fade."])
     s.h = y + 16
     s.save()
 

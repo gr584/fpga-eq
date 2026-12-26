@@ -14,6 +14,9 @@
 #define TICK_MS       100
 #define RAIL_DOWN_V   1.0f  /* the 3.3 V rail below this: the FPGA has no power */
 #define IN_FLIGHT_US  20000 /* a record this soon after the wire fell was sent before it */
+#define SETTLE_US     250000 /* an event's lowest rail readings are looked up again so long:
+                                * its record comes about 23 ms after the PLL locked again, a
+                                * rail's reading (20 ms, taken over in 10 ms steps) later */
 
 static const char *TAG = "monitor";
 
@@ -37,6 +40,34 @@ const char *fpga_state_name(fpga_state_t s)
         [FPGA_WIRE_FAULT] = "wire_fault",
     };
     return NAMES[s];
+}
+
+/* with s_lock held: the rail readings that came in since the latest events */
+static void settle_events(void)
+{
+    const int64_t now = esp_timer_get_time();
+    for (uint32_t i = 1; i <= s_mon.events_total && i <= MONITOR_EVENTS; i++) {
+        event_t *e = &s_ring[(s_mon.events_total - i) % MONITOR_EVENTS];
+        if (now - e->at_us > SETTLE_US) {
+            break;
+        }
+        float v;
+        if (board_rail_recent_min(BOARD_RAIL_5V, &v) && v < e->vu_min) e->vu_min = v;
+        if (board_rail_recent_min(BOARD_RAIL_3V3, &v) && v < e->v33_min) e->v33_min = v;
+    }
+}
+
+/* The FPGA's lowest reading of its 3.3 V rail in the running second and the one before (as
+ * board_rail_recent_min()): a record covers only 21 ms. 0: none. With s_lock held. */
+static float dip15_recent_min(void)
+{
+    fpga_reading_t now, before;
+    const bool a = fpga_window_rail(&s_window, FPGA_RAIL_DIP15, &now);
+    const bool b = fpga_window_rail(&s_mon.window, FPGA_RAIL_DIP15, &before);
+    if (a && b) {
+        return (float)(now.lo < before.lo ? now.lo : before.lo);
+    }
+    return a ? (float)now.lo : b ? (float)before.lo : 0;
 }
 
 /* with s_lock held */
@@ -77,11 +108,7 @@ void monitor_record(const fpga_status_t *st)
         event_t e = {.gap_ms = (uint32_t)((now - s_last_us) / 1000), .state = FPGA_RUNNING};
         const bool conf = n->uptime_s < p->uptime_s || n->build_id != p->build_id;
         const bool lost = n->pll_losses != p->pll_losses;
-        fpga_window_t w;
-        fpga_reading_t r;
-        fpga_window_clear(&w);
-        fpga_window_add(&w, n);
-        e.dip15_min = fpga_window_rail(&w, FPGA_RAIL_DIP15, &r) ? (float)r.lo : 0;
+        e.dip15_min = dip15_recent_min();
         if (wire.dips != s_wire_dips) {
             e.wire_us = wire.last_us;
         }
@@ -202,6 +229,7 @@ static void monitor_task(void *arg)
             add_event(&e);
             s_silent = true;
         }
+        settle_events();
         xSemaphoreGive(s_lock);
         if (change) {
             fpga_link_tx_enable(tx_on);

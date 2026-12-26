@@ -120,7 +120,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 171 bytes every 85 ms (about 2.0 kB/s), a full biquad bank for both channels
+  record is 171 bytes every 21.3 ms (about 8.0 kB/s), a full biquad bank for both channels
   4 KB as data (1026 frames: 72 ms), a 4096-tap stereo FIR about 24 KB as data, about
   42 KB of 7-byte commands (about 0.4 s at 1 Mbaud). Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
@@ -133,11 +133,17 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
   status records only (format 8),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
-- **Status on request:** the FPGA sends a record every 85 ms anyway (so the XIAO sees
+- **Status on request:** the FPGA sends a record every 21.3 ms anyway (every 85 ms until
+  2026-12-26; so the XIAO sees
   changes made over USB or with the button), and one right away for a `T` command,
   flagged as requested (byte 1 b4). After a command the XIAO sends `T` and waits for the
-  next flagged record: about 1.7 ms at 1 Mbaud instead of up to 85 ms. If the PC also sends
+  next flagged record: about 1.7 ms at 1 Mbaud instead of up to 23 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
+  The flag is what proves that a record is newer than the commands before the `T`; a shorter
+  interval alone does not, because a record that arrives after a command may have been taken
+  before it. So `T` stays (user decision, 2026-12-26). Without it a host would have to count its
+  own commands against the record's frame counters. One record a second was looked at too and
+  not taken: the XIAO sums them up once a second anyway.
 - **Wiring:** two signal wires and a ground, with a 1 kΩ series resistor in each signal
   at the XIAO, on the Cmod A7's DIP pins 4 (`ctl_txd`) and 5 (`ctl_rxd`), which have
   no series resistors of their own; the XIAO's 5 V comes from the Cmod's VU (DIP pin
@@ -148,8 +154,8 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 4. FPGA side
 
 The second command port (2026-12-04) and the EQ commands (2026-12-05) are **built**.
-The letters in use are `I R U T B C N G W F L S E K` and `A D X Y` for the EQ (`M`, the
-stream mode, and `V`, the sensor packet, are gone and now rejected); the test suite uses `Q` as
+The letters in use are `I R U T B C M N G W F L S E K` and `A D X Y` for the EQ (`V`, the
+sensor packet, is gone and now rejected); the test suite uses `Q` as
 its example of a rejected letter, so `Q` stays unused.
 
 **Second command port (built).** `ctl_rxd` and `ctl_txd` (the Cmod A7's DIP pins 5 and
@@ -247,7 +253,7 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
 - **Start-up:** connect Wi-Fi; read a status record (`T`); if the FPGA's active checksum is not
   that of the active preset, upload the preset, commit, then clear bypass. The same
   after an FPGA reset or reprogramming. Which settings are sent when:
-  [Apply, Save, Restore and Mute](#apply-save-restore-and-mute-planned).
+  [Apply, Save, Restore and Mute](#apply-save-restore-and-mute).
 - **Watching the FPGA** (built 2026-12-24, `main/monitor.c`, `lock_wire.c`): the FPGA's
   records stop whenever its PLL loses the lock, so the XIAO also reads the PLL's lock on a
   wire of its own (D8) and the two supply rails, and tells the cases apart: running, no
@@ -269,9 +275,9 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   unplugged and firmware goes on over Wi-Fi only (`esp32/host/ota.py`,
   [control-board.md](control-board.md#on-the-cmod-a7)).
 
-### Apply, Save, Restore and Mute (planned)
+### Apply, Save, Restore and Mute
 
-Noted 2026-12-25, nothing built. Today the XIAO stores no settings: the EQ, the input and
+**Mute is built** (2026-12-26); the rest is planned, noted 2026-12-25. Today the XIAO stores no settings: the EQ, the input and
 bypass live only in the FPGA, which starts from its defaults after every PLL lock loss.
 
 **What the user wants:** settings can be tried without writing the flash (for tests and EQ
@@ -303,11 +309,13 @@ the bypass one.
   ([8](#8-web-page)) should use the same format.
 - **Tests** only apply, and end with a Restore. They can pause the sending after a reset,
   because the lock test (`B`) resets the FPGA on purpose and checks its defaults.
-- **Mute needs a new FPGA command:** none exists today, and the status record's "muted" means no
-  valid input. It fades over a few milliseconds, the S/PDIF output keeps running, and the status
-  record shows it in a bit of its own. The FPGA keeps it through a lock loss (a register
-  without reset); otherwise sound would come through until the XIAO mutes again. It is not
-  saved: the box powers up unmuted.
+- **Mute** (built): the FPGA's `M` command ([uart-link.md](uart-link.md#commands)), `PUT /api/mute`
+  and a button on the page. It fades in a straight line over 1024 samples (21.3 ms; user decision,
+  2026-12-26, 256 before; the length is in the command, so the FPGA stays as it is; to be judged in
+  the [listening tests](fir-plan.md#96-living-room)). The S/PDIF output keeps running,
+  and the status record shows it in a bit of its own (its "muted" means no valid input). The
+  FPGA keeps it through a lock loss (a register without reset); otherwise sound would come
+  through until the XIAO mutes again. It is not saved: the box powers up unmuted.
 - **First version:** the EQ comes ready-made from the PC (`PUT /api/eq/coefficients`, 4 KB per
   bank). Band editing on the page comes later and uses the same actions.
 
@@ -334,8 +342,9 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
 | `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off; gain in dB |
+| `PUT /api/mute` | mute on / off (built 2026-12-26) |
 | `GET /api/presets`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply` | stored presets |
-| `GET /ws` | WebSocket: status pushed as it arrives (about 12 per s) |
+| `GET /ws` | WebSocket: status pushed as it arrives (about 47 per s, or fewer) |
 
 Parametric settings (example):
 
@@ -519,8 +528,9 @@ list).
    design checked against the golden vectors. **Started** 2026-12-07 (ESP-IDF v6.1.1
    installed the same day): Wi-Fi, mDNS, the link with the mock, part of the API
    (status, input, bypass); OTA updates 2026-12-13 ([esp32/README.md](../esp32/README.md)).
-   Not yet: presets, the C filter design, WebSocket. **Next, planned:** Apply, Save, Restore,
-   Export, Import and Mute ([5](#apply-save-restore-and-mute-planned)); Mute also needs an FPGA change.
+   Not yet: presets, the C filter design, WebSocket. **Done** 2026-12-26: Mute, with
+   the FPGA's `M`. **Next, planned:** Apply, Save, Restore, Export and Import
+   ([5](#apply-save-restore-and-mute)).
 5. **Web page**, tested over the network. **Started** 2026-12-07: a status page with
    input select and bypass, since then also the XIAO's and the Cmod A7's sensors; not
    yet the bands, the plot, presets or the REW import.

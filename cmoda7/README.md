@@ -327,3 +327,11 @@ all its tones.
 2026-12-24, **on a USB power supply, no PC on the USB port:** the USB chip's 12 MHz runs
 (11.999978 MHz), and `host/selftest.py --wifi` with audio passes at every rate, THD+N -107.5 to
 -108.1 dB, no record lost.
+
+2026-12-26, **a record every 21.3 ms** (`G_STATUS_LOG2` 10, before 12: 85 ms) **and the mute** (`M`,
+`rtl/common/soft_mute.vhd`), a build with uncommitted changes on commit e3d9e33: setup +1.528 ns,
+hold +0.017 ns, 5,606 LUTs (27.0 %), 8,421 registers, 9 block RAM tiles, 17 DSPs (the mute: 80
+LUTs, 1 DSP). Written to the flash and booted from it: the full `host/selftest.py` with audio at
+every rate (THD+N of the dual sine -107.5 to -108.1 dB, no record lost; the mute's fades straight to
+82 LSB of 24 bits, exact zeros between them), `esp32/host/check_api.py --lock-test` and `--sensors`
+pass, and the mute stays on through each of six lock losses.

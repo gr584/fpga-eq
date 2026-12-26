@@ -60,6 +60,8 @@ typedef struct {
     uint8_t seq;
     bool rx_locked, track_locked, muted, src_on;
     bool requested;             /* this record answers a 'T' command */
+    bool mute;                  /* the user's mute ('M'); `muted` is the automatic one */
+    bool mute_fade;             /* its fade runs */
     uint8_t rx_rate, src_rate;  /* rate codes: 0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz */
     uint32_t period;            /* tracker input period, clocks * 2^16 */
     uint32_t parity_err, frame_err, rx_unlocks, track_unlocks;

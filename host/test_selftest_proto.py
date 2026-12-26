@@ -45,6 +45,7 @@ def test_command_checksum():
     c = pr.command("R", 5)
     assert c[0] == 0x5A and c[1] == ord("R") and c[2] == 5 and len(c) == 7
     assert (sum(c[1:6]) + c[6]) & 0xFF == 0xFF
+    assert pr.mute_data(True) == 0xA1 and pr.mute_data(False, 0) == 0
     c = pr.command("E", pr.edges(42790, 63200))
     assert c[2:6] == (42790 | 63200 << 16).to_bytes(4, "little")
     assert (sum(c[1:6]) + c[6]) & 0xFF == 0xFF
@@ -73,8 +74,9 @@ def test_parser_resync_and_crc():
 def test_status_fields():
     le = lambda v, n: v.to_bytes(n, "little")   # noqa: E731
     p = _record(
-        b1=bytes([0b0001_1011, (5 << 4) | 5, 0b0010_0011]),  # rx, tracker locked, source on,
-                                                             # requested; 96k; input 3, act. 2
+        b1=bytes([0b0101_1011, (5 << 4) | 5, 0b0010_0011]),  # rx, tracker locked, source on,
+                                                             # requested, fading; 96k; input 3,
+                                                             # activity 2
         b4=le(90_625_000, 4), b8=le(0x01020304, 4), b12=le(1888 << 16, 4),
         b16=le(0x91000001, 4), b20=le(0x92000002, 4), b24=le(0x93000003, 4),
         b28=le(0x94000004, 4),
@@ -87,6 +89,7 @@ def test_status_fields():
     s = pr.Status.parse(9, bytes(p))
     assert s.seq == 9 and s.version == 8 and s.sensors is None
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
+    assert not s.mute and s.mute_fade and "(fading)" in s.line() and "MUTE ON" not in s.line()
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
     assert s.cs == 0b1010 << 24 | 4 | 1 << 39
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
@@ -109,6 +112,9 @@ def test_status_fields():
     assert "eq A7/32" in s.line() and "CHANGE" in s.line()
     assert "in 3" in s.line() and "pink" in s.line() and "requested" in s.line()
     assert "crc cbf43926" in s.line() and f"commits {0x95000005}" in s.line()
+    p[1] = 0b0010_0000
+    x = pr.Status.parse(0, bytes(p))
+    assert x.mute and not x.mute_fade and not x.muted and not x.requested and "MUTE ON" in x.line()
     assert s.expected_period() == 128 * 4 * 2        # 96 kHz: decimated by 2
     # 2^30 / 2^32 * clk / 128 frames per second; dual-sine tone = k << 20 increment
     # clock plan D: 90.625 MHz, 1888 clocks per output sample

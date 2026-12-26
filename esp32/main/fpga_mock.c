@@ -1,7 +1,7 @@
 /* Mock FPGA (docs/control-design.md section 5): answers the link in software, byte for
  * byte, as the Cmod A7 would, so the firmware and the web page work with the XIAO alone.
  * It takes the command frames the board core takes (docs/uart-link.md#commands), keeps
- * the state a status record reports, and sends records every 85 ms and after each 'T'.
+ * the state a status record reports, and sends records every 21 ms and after each 'T'.
  *
  * Simulated: inputs 1 (optical) and 2 (coax) have nothing connected (no activity,
  * unlocked, muted); input 3, the test generator, locks at its rate. The clock is clock
@@ -10,7 +10,7 @@
  * FPGA checks them: whole bank, then the CRC-32 in 'X'. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
- * settings; the records do not pause.
+ * settings except the mute; the records do not pause.
  */
 #include "fpga_transport.h"
 
@@ -24,7 +24,9 @@
 
 #define CLK_HZ_A7        90625000u  /* the Cmod A7's (clock plan D) */
 #define GATE_LOG2_A7     26         /* cmoda7_sensors' gate: 2^26 clocks */
-#define RECORD_PERIOD_US 85333      /* every 4096 outputs at 48 kHz */
+#define RECORD_OUTPUTS   1024       /* a record every so many outputs at 48 kHz */
+#define RECORD_PERIOD_US 21333
+#define READINGS         105        /* of each rail per record */
 #define OUT_BUF          (4 * FPGA_PACKET_LEN)
 #define CHANGE_US        100000     /* how long a change runs here */
 
@@ -113,7 +115,7 @@ static void init_sensors(void)
         .count_ok = true,
         .gate_log2 = GATE_LOG2_A7,
         .temp_raw = xadc((41.0 + 273.15) * 4096 / 503.975),
-        .readings = 600,
+        .readings = READINGS,
         .ref_count = (uint32_t)(FPGA_REF_NOMINAL_HZ * (1 - 2.4e-6) * gate_s + 0.5),
         .mon_count = (uint32_t)(66e6 * gate_s + 0.5),
         .build_id = 0xD0123ABC,
@@ -121,17 +123,19 @@ static void init_sensors(void)
     for (int i = 0; i < FPGA_RAILS; i++) {
         s.win[i].lo = xadc(AVG[i] * 4096 - 3);
         s.win[i].hi = xadc(AVG[i] * 4096 + 3);
-        s.win[i].sum = 600u * xadc(AVG[i] * 4096);
+        s.win[i].sum = (uint32_t)READINGS * xadc(AVG[i] * 4096);
     }
     s_st.sensors = s;
 }
 
-/* The core after its reset: everything but the sensors' counters. */
+/* The core after its reset: everything but the sensors' counters and the mute. */
 static void reset_core(void)
 {
     const fpga_sensors_t keep = s_st.sensors;
+    const bool mute = s_st.mute;
     memset(&s_st, 0, sizeof s_st);
     s_st.sensors = keep;
+    s_st.mute = mute;
     s_st.clk_hz = CLK_HZ_A7;
     s_st.eq_kind = FPGA_EQ_KIND_A7;
     s_st.eq_stage_log2 = 5;
@@ -176,6 +180,9 @@ static bool exec(char c, uint32_t d)
     case 'C':
         s_st.parity_err = s_st.frame_err = 0;
         s_st.rx_unlocks = s_st.track_unlocks = 0;
+        return true;
+    case 'M':
+        s_st.mute = d & 1;
         return true;
     case 'W':
         if (d > 5) return false;
@@ -286,7 +293,7 @@ static size_t mock_read(uint8_t *buf, size_t cap, TickType_t wait)
 static void on_period(void *arg)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_st.out_count += 4096;
+    s_st.out_count += RECORD_OUTPUTS;
     emit(false);
     xSemaphoreGive(s_lock);
 }

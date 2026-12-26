@@ -7,18 +7,19 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the latest record as received (hex, from the C encoder) parses with selftest_proto's
   Parser, and the firmware's decoding of it (C) matches field by field;
 - the command frames the firmware sends equal selftest_proto.command();
-- PUT /api/input and /api/bypass take effect and refuse bad requests;
+- PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
   board sensors in units match selftest_proto.Sensors for the same record;
 - the monitor: the FPGA runs, its lock wire, its supplies over the last second.
-On the real FPGA (UART) the same checks apply, but they change its input, bypass and EQ.
+On the real FPGA (UART) the same checks apply, but they change its input, bypass, mute
+and EQ.
 The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
-on, and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input and
-bypass are set back. The EQ from before the run is lost (the FPGA can't be asked for it).
+on, and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input,
+bypass and mute are set back. The EQ from before the run is lost (the FPGA can't be asked for it).
 --lock-test also drops the PLL's lock on purpose (three times), which stops the audio and
-resets every setting.
+resets every setting but the mute, which must stay on through it.
 """
 
 from __future__ import annotations
@@ -79,6 +80,7 @@ def compare_record(api: Api) -> None:
         "activity": ([s.act1, s.act2], d["activity"]),
         "rx": ({"locked": s.rx_locked, "rate_hz": sp.RATE_HZ[s.rx_rate]}, d["rx"]),
         "tracker_locked": (s.track_locked, d["tracker_locked"]), "muted": (s.muted, d["muted"]),
+        "mute": ({"on": s.mute, "fading": s.mute_fade}, d["mute"]),
         "generator": ({"on": s.src_on, "rate_hz": sp.RATE_HZ[s.src_rate]}, d["generator"]),
         "errors": ({"parity": s.parity_err, "coding": s.frame_err, "rx_unlocks": s.rx_unlocks,
                     "tracker_unlocks": s.track_unlocks}, d["errors"]),
@@ -171,6 +173,8 @@ def lock_test(api: Api, cycles: int) -> None:
         a = api.call("GET", "/api/status")[1]
     code, _ = api.call("PUT", "/api/input", {"input": 3})               # something to lose
     check(code == 200, "input 3 before the lock test")
+    code, _ = api.call("PUT", "/api/mute", {"mute": True})               # and one to keep
+    check(code == 200, "mute on before the lock test")
     f = a["fpga_sensors"]["watchdog_clock_hz"]
     hold_us = cycles / f * 1e6
     uart = a["link"]["transport"] == "uart"
@@ -199,6 +203,7 @@ def lock_test(api: Api, cycles: int) -> None:
               f"  the wire's time agrees: {w1['last_us']} us")
     check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0,
           "  the settings are the defaults again")
+    check(b["fpga"]["mute"]["on"], "  but the mute stayed on")
 
 
 def compare_sensors(s: sp.Status, d: dict | None) -> None:
@@ -266,6 +271,22 @@ def check_bypass(api: Api) -> None:
     check(code == 400, "PUT /api/bypass 1 (not a boolean) refused (400)")
 
 
+def check_mute(api: Api) -> None:
+    for on in (True, False, True):
+        code, st = api.call("PUT", "/api/mute", {"mute": on})
+        check(code == 200 and st["fpga"]["mute"]["on"] == on, f"PUT /api/mute {on}")
+    check(last_commands(api)[-2:] == [sp.command("M", sp.mute_data(True)).hex(),
+                                      sp.command("T").hex()],
+          "  frames sent equal selftest_proto.command('M', mute_data(True)), command('T')")
+    time.sleep(0.1)
+    st = api.call("GET", "/api/status")[1]["fpga"]
+    check(st["mute"] == {"on": True, "fading": False}, f"  0.1 s later the fade is over: {st['mute']}")
+    code, _ = api.call("PUT", "/api/mute", {"mute": "on"})
+    check(code == 400, "PUT /api/mute 'on' (not a boolean) refused (400)")
+    code, st = api.call("PUT", "/api/mute", {"mute": False})
+    check(code == 200 and not st["fpga"]["mute"]["on"], "PUT /api/mute False")
+
+
 def upload(api: Api, cmds):
     code, ans = api.call("POST", "/api/debug/commands",
                          {"commands": [[c, v] for c, v in cmds]})
@@ -291,7 +312,7 @@ def check_upload(api: Api) -> None:
     def counters(rec):
         return rec["commands"]["accepted"], rec["commands"]["rejected"], rec["eq"]["commits"]
 
-    time.sleep(0.3)         # a record newer than every command so far (one comes per 85 ms)
+    time.sleep(0.3)         # a record newer than every command so far (one comes per 21 ms)
     before = api.call("GET", "/api/status")[1]["fpga"]
     ok0, bad0, com0 = counters(before)
     code, rec = upload(api, body + [("X", crc)])
@@ -315,7 +336,7 @@ def check_upload(api: Api) -> None:
 
 
 def restore(api: Api, before: dict) -> None:
-    """A flat EQ, then the input and the bypass from `before` (a status's `fpga`). Every step is
+    """A flat EQ, then the input, the bypass and the mute from `before` (a status's `fpga`). Every step is
     tried again for a while: the run may have ended because the network failed."""
     def step(what: str, method: str, path: str, body: dict, done) -> bool:
         why = ""
@@ -350,6 +371,9 @@ def restore(api: Api, before: dict) -> None:
     elif not before["eq"]["bypass"]:
         step("bypass off", "PUT", "/api/bypass", {"bypass": False},
              lambda f: not f["eq"]["bypass"])
+    mute = before["mute"]["on"]
+    step(f"mute {'on' if mute else 'off'}", "PUT", "/api/mute", {"mute": mute},
+         lambda f: f["mute"]["on"] == mute)
 
 
 def main() -> int:
@@ -374,6 +398,7 @@ def main() -> int:
     try:
         check_input(api)
         check_bypass(api)
+        check_mute(api)
         check_upload(api)
         compare_record(api)   # again, with non-zero counters, CRC and bank
         if args.lock_test:

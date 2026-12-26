@@ -85,7 +85,7 @@ class _Quiet(soak.Soak):
         self.log = soak.Log()
         self.xiao = type("X", (), {"recent": []})()
         self.last, self.last_t, self.n_rec, self.n_api = None, 0.0, 0, 0
-        self.rails, self.outside = soak.collections.deque(maxlen=36), set()
+        self.rails, self.outside = soak.collections.deque(maxlen=soak.RAILS_N), set()
         self.expect_ok, self.reset_seen, self.api_last = True, False, None
         self.reset_t, self.link, self.ref_runs = float("-inf"), object(), None
         self.r = {k: soak.Range() for k in ("dip15", "ref", "temp", "vu", "v33", "rssi")}

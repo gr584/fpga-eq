@@ -1,13 +1,19 @@
--- S/PDIF receiver + ASRC + IIR EQ + S/PDIF transmitter: the system glue of
+-- S/PDIF receiver + ASRC + IIR EQ + mute + S/PDIF transmitter: the system glue of
 -- docs/rx-asrc-design.md and docs/eq-iir-design.md.
 --
---   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> EQ -> out_valid/out_a/out_b
+--   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> EQ -> soft_mute
+--                                                             -> out_valid/out_a/out_b
 --                                                             -> spdif_tx -> spdif_o
 -- The EQ is eq_block (rtl/eq/: 2^G_EQ_STAGE_LOG2 biquads per channel, crossfaded
 -- changes; docs/eq-iir-design.md), driven by the EQ commands (eq_start 'A', eq_word 'D',
 -- eq_commit 'X', eq_set_byp 'Y'). After configuration and reset the EQ is in bypass (the
 -- output is the input, bit for bit) and both banks hold identity filters and unity gain;
 -- the eq_* command inputs default to idle.
+--
+-- soft_mute (rtl/common/) silences the output on request (mt_set, 'M'), with a short
+-- fade, whatever the input does; the S/PDIF output keeps running. It keeps its setting
+-- through rst, unlike all the rest. The automatic mute for want of a valid input ("Mute /
+-- enable" below) is another matter.
 --
 -- Everything runs on clk: 90.625 MHz on the Cmod A7 (clock plan D, set by cmoda7_top);
 -- the generics' defaults (G_CLK_HZ 98.304 MHz, G_OUT_DIV 2048, G_LANES 1) are the
@@ -49,10 +55,10 @@
 --     rd_valid every tick). The V (validity) bits are not used: sources set them for
 --     concealed or paused PCM too, and muting per sample would click.
 --
--- Output stream: out_valid/out_a/out_b = the EQ's output: one strobe per out_tick,
--- EQ_LAT clocks after the datapath's (which comes ~150..330 clocks after out_tick):
--- 20N + 27 = 667 with N = 2^G_EQ_STAGE_LOG2 = 32 biquads, so at most ~1000 clocks after
--- out_tick. spdif_tx takes the EQ's output registers at its
+-- Output stream: out_valid/out_a/out_b = the EQ's output after soft_mute: one strobe per
+-- out_tick, EQ_LAT + 6 clocks after the datapath's (which comes ~150..330 clocks after
+-- out_tick): EQ_LAT = 20N + 27 = 667 with N = 2^G_EQ_STAGE_LOG2 = 32 biquads, so at most
+-- ~1000 clocks after out_tick. spdif_tx takes soft_mute's output registers at its
 -- next frame start (sample_req = the out_tick clock), i.e. one output period of
 -- latency; they never change near an out_tick. The tracker issues rd_valid on every
 -- out_tick, locked or not, so the datapath delivers a (zero while muted) sample every
@@ -99,7 +105,12 @@ entity eq_rx_asrc is
     eq_st_change : out std_logic;                 -- a change is pending or running
     eq_st_crc    : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
     eq_st_commits : out unsigned(31 downto 0);
-    -- output stream after the EQ (48 kHz; the EQ's input is zero while muted)
+    -- mute on request (soft_mute): strobe; mt_data bit 0 = mute, bits 7..4 = fade code
+    mt_set       : in  std_logic := '0';
+    mt_data      : in  std_logic_vector(31 downto 0) := (others => '0');
+    mt_st_on     : out std_logic;                 -- the setting (kept through rst)
+    mt_st_fade   : out std_logic;                 -- its fade runs
+    -- output stream after the EQ and soft_mute (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;
     out_b        : out sample_t;
@@ -178,10 +189,14 @@ architecture rtl of eq_rx_asrc is
   signal cs_v      : std_logic;
   signal cs_b      : std_logic_vector(39 downto 0);
 
-  -- EQ output (registers in the EQ, held between samples: the transmitter's input)
+  -- EQ output, and after soft_mute (registers, held between samples: the transmitter's
+  -- input)
   signal eq_valid  : std_logic;
   signal eq_a      : sample_t;
   signal eq_b      : sample_t;
+  signal mt_valid  : std_logic;
+  signal mt_a      : sample_t;
+  signal mt_b      : sample_t;
 
   function supported(r : rate_t) return boolean is
   begin
@@ -328,13 +343,20 @@ begin
       st_bypass => eq_st_bypass, st_bank => eq_st_bank, st_open => eq_st_open,
       st_change => eq_st_change, st_crc => eq_st_crc, st_commits => eq_st_commits);
 
+  u_mute : entity work.soft_mute
+    port map (
+      clk => clk, rst => rst, set => mt_set, data => mt_data,
+      in_valid => eq_valid, in_a => eq_a, in_b => eq_b,
+      out_valid => mt_valid, out_a => mt_a, out_b => mt_b,
+      st_mute => mt_st_on, st_fade => mt_st_fade);
+
   ---------------------------------------------------------------------------
   -- Transmitter (48 kHz, clocked by the same divider)
   ---------------------------------------------------------------------------
   u_tx : entity work.spdif_tx
     port map (
       clk => clk, rst => rst, ui_tick => ui_tk,
-      sample_a => eq_a, sample_b => eq_b, sample_req => open,
+      sample_a => mt_a, sample_b => mt_b, sample_req => open,
       cs_bits => CS_48K_24, spdif_o => tx_lvl);
 
   -- Lane packer: spdif_tx's level changes on the clock after a ui_tick; pk_tk / pk_off
@@ -367,9 +389,9 @@ begin
   ---------------------------------------------------------------------------
   -- Outputs
   ---------------------------------------------------------------------------
-  out_valid    <= eq_valid;
-  out_a        <= eq_a;
-  out_b        <= eq_b;
+  out_valid    <= mt_valid;
+  out_a        <= mt_a;
+  out_b        <= mt_b;
   out_tick     <= out_tk;
   ui_tick      <= ui_tk;
   rx_locked    <= rx_lock;

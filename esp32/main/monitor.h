@@ -14,7 +14,7 @@
 #include "fpga_proto.h"
 #include "lock_wire.h"
 
-#define MONITOR_STALE_MS 500    /* one record comes per 85 ms */
+#define MONITOR_STALE_MS 500    /* one record comes per 21 ms */
 #define MONITOR_STEADY_MS 100   /* the lock wire high for this long: the UART output goes on */
 #define MONITOR_EVENTS   12
 

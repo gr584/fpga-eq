@@ -97,7 +97,8 @@ MAX_ZEROS = 2               # run of A = B = 0
 LIMITS = {"dip15": (3.20, 3.315), "vu": (4.50, 5.25), "v33": (3.20, 3.40), "ref": (-50, 50),
           "temp": (5, 80)}
 RESET_S = 2.0               # what else a reset disturbs (cut-off records) is seen within this
-MAX_AGE_MS = 1000           # the XIAO's newest record from the FPGA (one comes per 85 ms)
+RAILS_N = 141               # records in the 3 s before a loss (one per 21.3 ms)
+MAX_AGE_MS = 1000           # the XIAO's newest record from the FPGA (one comes per 21 ms)
 NET_ERRORS = (OSError, http.client.HTTPException)
 MAX_DUMPS = 300             # audio_*.npz files of a run (under 4 MB each)
 RAIL3 = ("dip15", "vccint", "vccaux", "vccbram")
@@ -336,7 +337,7 @@ class Soak:
         self.reset_seen = False
         self.reset_t = float("-inf")        # when a reset was last reported
         self.n_rec = 0
-        self.rails: collections.deque = collections.deque(maxlen=36)    # DIP 15, 3 s
+        self.rails: collections.deque = collections.deque(maxlen=RAILS_N)   # DIP 15
         self.api_last: dict | None = None
         self.api_t = time.monotonic()
         self.outside: set = set()
@@ -530,7 +531,8 @@ class Soak:
         """Generator, EQ and a fresh start of the audio checks; False if it failed."""
         self.expect_ok = self.reset_seen = False
         ln = self.link
-        for c, v in (("I", 3), ("R", RATE), ("W", pr.WAVE_DUAL), ("L", 0), ("K", 3)):
+        for c, v in (("I", 3), ("R", RATE), ("W", pr.WAVE_DUAL), ("L", 0), ("K", 3),
+                     ("M", pr.mute_data(False))):
             ln.send(c, v)
         st = ln.wait_status(lambda s: s.input_sel == 3 and s.src_rate == RATE and s.rx_locked
                             and s.track_locked and not s.muted, 5.0)

@@ -18,21 +18,25 @@
 <rect x="390" y="118.0" width="170" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="475.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">asrc_datapath</text>
 <text x="475.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">buffer, interpolator</text>
-<rect x="640" y="118.0" width="90" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="685.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">IIR EQ</text>
-<text x="685.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">eq_block</text>
-<rect x="770" y="118.0" width="110" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="825.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">spdif_tx</text>
-<text x="825.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">transmitter</text>
+<rect x="612" y="118.0" width="80" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="652.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">IIR EQ</text>
+<text x="652.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">eq_block</text>
+<rect x="712" y="118.0" width="86" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="755.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">soft_mute</text>
+<text x="755.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">on request</text>
+<rect x="818" y="118.0" width="80" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
+<text x="858.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">spdif_tx</text>
+<text x="858.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">transmitter</text>
 <polyline points="95,150 128,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
 <polyline points="260,150 388,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
 <text x="324" y="124" font-size="12" text-anchor="middle" fill="#57606a">samples, rate,</text>
 <text x="324" y="139" font-size="12" text-anchor="middle" fill="#57606a">frame_time</text>
-<polyline points="560,150 638,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
-<text x="599" y="124" font-size="12" text-anchor="middle" fill="#57606a">48 kHz</text>
-<text x="599" y="139" font-size="12" text-anchor="middle" fill="#57606a">stereo</text>
-<polyline points="730,150 768,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
-<polyline points="880,150 905,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
+<polyline points="560,150 610,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<text x="586" y="124" font-size="12" text-anchor="middle" fill="#57606a">48 kHz</text>
+<text x="586" y="139" font-size="12" text-anchor="middle" fill="#57606a">stereo</text>
+<polyline points="692,150 710,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="798,150 816,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#as)"/>
+<polyline points="898,150 905,150" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="130" y="288.0" width="130" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="195.0" y="317.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">control</text>
 <text x="195.0" y="334.0" font-size="12" text-anchor="middle" fill="#57606a">enable, mute</text>
@@ -65,11 +69,11 @@
 <text x="529" y="382" font-size="12" text-anchor="start" fill="#57606a">out_tick (48 kHz)</text>
 <polyline points="390,430 60,430 60,216 150,216 150,184.0" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
 <text x="225" y="422" font-size="12" text-anchor="middle" fill="#57606a">timebase</text>
-<polyline points="730,430 825,430 825,184.0" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
-<text x="834" y="290" font-size="12" text-anchor="start" fill="#57606a">ui_tick</text>
-<text x="834" y="305" font-size="12" text-anchor="start" fill="#57606a">(128 × 48 kHz)</text>
+<polyline points="730,430 858,430 858,184.0" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
+<text x="867" y="290" font-size="12" text-anchor="start" fill="#57606a">ui_tick</text>
+<text x="867" y="305" font-size="12" text-anchor="start" fill="#57606a">(128 × 48 kHz)</text>
 <rect x="24" y="476" width="952" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="40" y="500" font-size="12.5" text-anchor="start" fill="#1f2328">88.2 and 96 kHz inputs first pass a 2:1 half-band decimator inside asrc_datapath. The tracker turns the samples' time stamps (s_time)</text>
 <text x="40" y="519" font-size="12.5" text-anchor="start" fill="#1f2328">into the read position for every output sample (rd_idx, rd_frac). The output is muted until receiver and tracker are locked, and</text>
-<text x="40" y="538" font-size="12.5" text-anchor="start" fill="#1f2328">while the input is not linear PCM.</text>
+<text x="40" y="538" font-size="12.5" text-anchor="start" fill="#1f2328">while the input is not linear PCM; soft_mute silences it on request, with a short fade.</text>
 </svg>

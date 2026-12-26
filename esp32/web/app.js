@@ -1,4 +1,4 @@
-// FPGA EQ status page: polls /api/status and sends the input and bypass commands.
+// FPGA EQ status page: polls /api/status and sends the input, bypass and mute commands.
 "use strict";
 
 const POLL_MS = 1000;
@@ -197,6 +197,14 @@ function renderSensors(s) {
           wd === null || (wd >= 32.5e6 && wd <= 97.5e6) ? "" : "bad");
 }
 
+// A button that switches something on and off (null: unknown).
+function setSwitch(id, name, on) {
+  const b = $(id);
+  b.textContent = `${name}: ${on === null ? "unknown" : on ? "on" : "off"}`;
+  b.classList.toggle("on", on === true);
+  b.dataset.state = on ? "1" : "0";
+}
+
 function render(s) {
   const f = s.fpga;
   setText("firmware", s.firmware);
@@ -225,8 +233,8 @@ function render(s) {
   if (!f) {
     for (const id of ["rx", "muted", "activity", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
                       "frames", "commands", "errors"]) setText(id, "unknown");
-    $("bypass").textContent = "Bypass: unknown";
-    $("bypass").classList.remove("on");
+    setSwitch("bypass", "Bypass", null);
+    setSwitch("mute", "Mute", null);
     return;
   }
   if (old) {
@@ -234,14 +242,14 @@ function render(s) {
   } else {
     setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
             f.rx.locked ? "ok" : "warn");
-    setText("muted", f.muted ? "muted" : "playing", f.muted ? "warn" : "ok");
+    // f.muted: by itself, for want of a valid input; f.mute: the button
+    setText("muted", f.muted ? "muted" : f.mute.on ? "muted by the Mute button" : "playing",
+            f.muted || f.mute.on ? "warn" : "ok");
     setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
   }
 
-  const bypass = $("bypass");
-  bypass.textContent = f.eq.bypass ? "Bypass: on" : "Bypass: off";
-  bypass.classList.toggle("on", f.eq.bypass);
-  bypass.dataset.state = f.eq.bypass ? "1" : "0";
+  setSwitch("bypass", "Bypass", f.eq.bypass);
+  setSwitch("mute", "Mute", f.mute.on);
   setText("eq-kind", `${f.eq.biquads} biquads per channel` +
           (f.eq.change_running ? ", change running" : ""));
   setText("eq-bank", `${f.eq.bank}` + (f.eq.upload_open ? " (upload open)" : ""));
@@ -325,6 +333,9 @@ for (const b of document.querySelectorAll("#inputs button")) {
 }
 $("bypass").addEventListener("click", (ev) => {
   put("/api/bypass", { bypass: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
+});
+$("mute").addEventListener("click", (ev) => {
+  put("/api/mute", { mute: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
 
 // The pages are all in index.html, which the firmware serves at each of their addresses

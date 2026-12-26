@@ -24,10 +24,10 @@
 --   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
 --              G_PPM, no other command
 --   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
---              ten commands that must be rejected and change nothing: 'Q' 0 (unknown
+--              nine commands that must be rejected and change nothing: 'Q' 0 (unknown
 --              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4,
---              'R' 6, 'B' 0 and 'B' 2^24 (rejected by the core), 'M' 1 and 'V' 0
---              (commands of older formats, gone); then 'B' 12345678, which must give one
+--              'R' 6, 'B' 0 and 'B' 2^24 (rejected by the core), 'V' 0 (a command of
+--              older formats, gone); then 'B' 12345678, which must give one
 --              tst_go strobe with that length (what the board does with it is the board
 --              top's, tb_lock_monitor)
 --   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
@@ -48,6 +48,8 @@
 --              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
 --              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets
 --              the EQ's size
+--   mute       'I' 3; 'M' with mute on at G_MT_T1_US and off at G_MT_T2_US, both with fade
+--              code G_MT_CODE, each followed by a 'T' whose record must show it at once
 --   records    'I' 3; 'T' twice back to back at G_RQ_T1_US, while a periodic record is
 --              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
 --              with the line idle
@@ -114,6 +116,10 @@ entity tb_selftest is
     -- requested records ('records')
     G_RQ_T1_US  : natural := 2800;
     G_RQ_T2_US  : natural := 7000;
+    -- mute ('mute')
+    G_MT_T1_US  : natural := 12000;
+    G_MT_T2_US  : natural := 17000;
+    G_MT_CODE   : natural := 6;
     -- the Cmod A7's clock plan D: 90.624 MHz (1888 * 48 kHz), 1888 clocks per output,
     -- four output bits per clock (the status record's clock tells the host the divider)
     G_PLAN_D    : boolean := false
@@ -466,7 +472,6 @@ begin
         send_cmd('I', 0);
         send_cmd('I', 4);
         send_cmd('R', 6);
-        send_cmd('M', 1);
         send_cmd('V', 0);
         send_cmd('B', 0);
         send_cmd('B', 2 ** 24);
@@ -526,6 +531,14 @@ begin
         send_cmd('X', std_logic_vector(to_signed(w, 32)));   -- incomplete: rejected
         wait_until_us(G_EQ_T2_US);
         send_cmd('Y', 1);
+        wait_until_us(G_RUN_US);
+      elsif run("mute") then
+        wait_until_us(G_MT_T1_US);
+        send_cmd('M', 1 + 16 * G_MT_CODE);
+        send_cmd('T', 0);
+        wait_until_us(G_MT_T2_US);
+        send_cmd('M', 16 * G_MT_CODE);
+        send_cmd('T', 0);
         wait_until_us(G_RUN_US);
       elsif run("records") then
         wait_until_us(G_RQ_T1_US);

@@ -21,7 +21,7 @@ typedef enum {
 } board_rail_t;
 
 /* A supply rail over the last full second, in volts. The ADC takes 10,000 samples a second
- * of each rail; every value here is an average of 100 in a row (10 ms), which keeps most of a
+ * of each rail; every value here is an average of 200 in a row (20 ms), which keeps most of a
  * disturbance inside the XIAO out of min and max.
  * Corrected once against a multimeter at the pins (2026-12-24); the 1 % divider resistors
  * still add up to +/-1 %. With no divider fitted the pin floats and the values mean nothing. */
@@ -33,7 +33,7 @@ typedef struct {
 /* False in the first second after boot, or if the ADC does not deliver. */
 bool board_rail(board_rail_t rail, board_rail_values_t *v);
 
-/* The latest 10 ms average; the lowest one of the last 1 to 2 seconds. */
+/* The latest 20 ms average; the lowest one of the last 1 to 2 seconds. */
 bool board_rail_now(board_rail_t rail, float *volts);
 bool board_rail_recent_min(board_rail_t rail, float *volts);
 

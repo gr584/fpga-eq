@@ -7,7 +7,7 @@
 --   spdif_in1 (JA-1)   --2FF--+                       +--> activity bits (status)
 --   spdif_in2 (DIP 21) --2FF--+--> input selector ----+--> eq_rx_asrc --> spdif_out (48 kHz,
 --   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 43)
---     (NCO + spdif_tx + testgen)                             | EQ commands A D X Y
+--     (NCO + spdif_tx + testgen)                             | EQ A D X Y, mute M
 --                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
 --   ctl_rxd (XIAO) --> command port 2 --+--> arbiter --> command decoder        (top: both
@@ -46,7 +46,9 @@
 -- coefficient bank ('D' words) into the bank not in use, 'X' commits it if its CRC-32
 -- matches (then it goes live, crossfaded, with the restart, warm-up and fade that 'A'
 -- asked for), 'Y' sets the bypass (on after reset). The EQ is rtl/eq/eq_block.vhd
--- (docs/eq-iir-design.md), inside eq_rx_asrc.
+-- (docs/eq-iir-design.md), inside eq_rx_asrc. 'M' mutes the output or lets it sound again,
+-- with a short fade (rtl/common/soft_mute.vhd, also there); it is the only setting that a
+-- reset of this core leaves alone.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
 -- ports run at one baud rate): status records only, "A5 5A 54 seq 164 payload crc_hi
@@ -81,7 +83,7 @@ entity eq_board_core is
     G_INPUT       : natural := 1;     -- input after reset: 1 = JA-1, 2 = DIP 21, 3 = generator
     G_GAP_LOG2    : natural := 12;    -- input switch: receiver line held low 2^n clocks
     G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.72 ms)
-    G_STATUS_LOG2 : natural := 12;    -- status record every 2^n outputs (85 ms)
+    G_STATUS_LOG2 : natural := 10;    -- status record every 2^n outputs (21.3 ms)
     G_BTN_LOG2    : natural := 20;    -- button sampled every 2^n clocks (11.6 ms)
     G_HEART_BIT   : natural := 25;    -- input LEDs blink with this bit of a clock counter
     G_KP_LAST     : natural := 13;    -- asrc_track gears (hardware defaults)
@@ -198,6 +200,10 @@ architecture rtl of eq_board_core is
   signal eq_crc       : std_logic_vector(31 downto 0);
   signal eq_commits   : unsigned(31 downto 0);
   signal eq_open      : std_logic;
+
+  -- mute 'M' (soft_mute, in eq_rx_asrc)
+  signal m_set        : std_logic;
+  signal m_on, m_fade : std_logic;
 
   -- command ports and decoder
   signal bd_tick   : std_logic;           -- 16 x baud, all UART parts
@@ -380,6 +386,8 @@ begin
         elsif c_cmd = CMD_EQ_START or c_cmd = CMD_EQ_WORD or c_cmd = CMD_EQ_COMMIT
               or c_cmd = CMD_EQ_BYPASS then
           null;                           -- the EQ (e_* strobes), verdict on e_ok / e_bad
+        elsif c_cmd = CMD_MUTE then       -- soft_mute (m_set), which always takes it
+          n_ok := n_ok + 1;
         else
           tg_valid <= '1';                -- generator letters (and unknown ones: it rejects them)
         end if;
@@ -542,6 +550,7 @@ begin
       eq_data => c_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad,
       eq_st_bypass => eq_bypass, eq_st_bank => eq_bank, eq_st_open => eq_open,
       eq_st_change => eq_change, eq_st_crc => eq_crc, eq_st_commits => eq_commits,
+      mt_set => m_set, mt_data => c_dat, mt_st_on => m_on, mt_st_fade => m_fade,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => open, ui_tick => open,
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
@@ -556,6 +565,7 @@ begin
   e_word   <= c_go when c_cmd = CMD_EQ_WORD   else '0';
   e_commit <= c_go when c_cmd = CMD_EQ_COMMIT else '0';
   e_byp    <= c_go when c_cmd = CMD_EQ_BYPASS else '0';
+  m_set    <= c_go when c_cmd = CMD_MUTE      else '0';
 
   ---------------------------------------------------------------------------
   -- Monitor counters
@@ -596,7 +606,8 @@ begin
   -- Status record, format 8 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
   --   0      format version (8)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
-  --          record answers a 'T' command
+  --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
+  --          automatic mute: no valid input)
   --   2      b2..0 rx rate code, b6..4 internal source rate code
   --   3      b1..0 selected input, b4 activity on input 1, b5 activity on input 2
   --   4..7   G_CLK_HZ (nominal system clock, Hz)
@@ -626,7 +637,7 @@ begin
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
   begin
     a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
-    a(1) := "000" & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
+    a(1) := '0' & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
     a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
     a(3) := "00" & act2 & act1 & "00" & std_logic_vector(sel);
     for i in 0 to 3 loop

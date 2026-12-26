@@ -22,6 +22,9 @@ per output sample, written by the testbench from inside the core), and checks:
     and the sweep counter, white noise level, final generator settings;
   * `records`: two 'T's that arrive while a periodic record is being sent are answered by
     one flagged record right after it, taken after both; a 'T' on an idle line at once;
+  * `mute`: 'M' fades the output to exact zeros and back in 2^code samples each, along a
+    straight line (model.analysis.fade_check), with the status bits `mute` and `mute_fade`,
+    while the receiver and the tracker stay locked and the automatic mute stays off;
   * `ports`: commands from both ports (simultaneous, interleaved, a bad checksum on
     port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
     after the command, and no other record flagged).
@@ -364,6 +367,42 @@ def _check_records(root: Path, g: dict):
     return post
 
 
+def _check_mute(root: Path, g: dict):
+    """'mute': 'M' on and off, each with a fade."""
+    def post(output_path: str) -> bool:
+        pr, st, out, ok = _load(root, output_path)
+        s = st[-1]
+        n = 2 ** g["G_MT_CODE"]
+        req = [x for x in st if x.requested]
+        # an 'M' (0.07 ms) works from the next output on
+        i1, i2 = (_idx(g[k] + 70) for k in ("G_MT_T1_US", "G_MT_T2_US"))
+        start = max(i0 for i0, _ in out.runs())
+        fades = {}
+        for ch, x, k in (("A", out.a, s.k_a), ("B", out.b, s.k_b)):
+            x, cyc = x.astype(float), s.tone_cycles_per_output(k)
+            down = an.fade_check(x[start + SETTLE:i2], cyc, n)
+            up = an.fade_check(x[:i1 + n:-1], cyc, n)
+            for what, r, at in (("mute", down, start + SETTLE + down.end - n),
+                                ("unmute", up, len(x) - up.end)):
+                want = i1 if what == "mute" else i2
+                fades[f"{ch}: {what}: a straight fade over {n} samples from output {at} "
+                      f"({want}), {r.zeros} zeros, off by at most {r.resid:.0f} LSB"] = (
+                    abs(at - want) <= 2 and r.resid <= RESID_MAX and r.zeros >= i2 - i1 - n - 4)
+        ok &= _report(fades | {
+            "never the automatic mute, always locked": out.good[start:].all(),
+            "not muted before": not any(x.mute or x.mute_fade for x in st if x.out_count < i1 - 1),
+            "two answers to 'T': mute on, then off, both with the fade running": len(req) == 2
+            and [(x.mute, x.mute_fade) for x in req] == [(True, True), (False, True)],
+            "records between: mute on, the fade over": any(
+                x.mute and not x.mute_fade for x in st if i1 + n < x.out_count < i2)
+            and all(x.mute for x in st if i1 + n < x.out_count < i2 - 1),
+            "final: not muted, no fade": not s.mute and not s.mute_fade,
+            "commands 5 ok / 0 bad": s.cmd_ok == 5 and s.cmd_bad == 0,
+        })
+        return bool(ok)
+    return post
+
+
 def _check_ports(root: Path, g: dict):
     """'ports': every command from both ports applied, per-port counters, 'T' records."""
     def post(output_path: str) -> bool:
@@ -540,9 +579,9 @@ def configure(vu, lib, root):
     tb.test("commands").add_config(
         name="44100Hz_to_96000Hz",
         generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),
-        # ok: I, R, B; bad: checksum, Q, L, W, I 0, I 4, R 6, M, V, B 0, B 2^24; frames: all
+        # ok: I, R, B; bad: checksum, Q, L, W, I 0, I 4, R 6, V, B 0, B 2^24; frames: all
         # but the checksum
-        post_check=_check(root, 5, 3, 11, 13))
+        post_check=_check(root, 5, 3, 10, 12))
     tb.test("robust").add_config(
         name="48000Hz_+100ppm_glitch_nonaudio",
         generics=dict(G_FS_CODE=3, G_PPM=100, G_GL_US=6000, G_NA_ON_US=8000,
@@ -561,6 +600,10 @@ def configure(vu, lib, root):
     tb.test("generator").add_config(
         name="44100Hz_sine_route_silence_sweep_white", generics=g_gen,
         post_check=_check_generator(root, g_gen))
+    g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=6,
+                G_RUN_US=22000)
+    tb.test("mute").add_config(
+        name="44100Hz_mute_unmute", generics=g_mt, post_check=_check_mute(root, g_mt))
     # the second 'T' falls into the idle time between the third record (a periodic one, which
     # waited for the requested one: out at 7.80 ms) and the next periodic one (8.00 ms)
     g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7850, G_RUN_US=10500)

@@ -754,7 +754,7 @@ External FIRs know nothing about our IIR calibration stages: leave those empty. 
 
 ### 8.1 Commands
 
-**Letters.** In use: `I R U T B C N G W F L S E K A D X Y`. `Q` is reserved. `M` (the removed stream mode) is not reused. New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` is the lock test (since 2026-12-24). `V` (the sensor packet's, until 2026-12-24) is rejected like any unknown letter.
+**Letters.** In use: `I R U T B C M N G W F L S E K A D X Y`. `Q` is reserved. `M` is the mute (since 2026-12-26; it was the stream mode before). New: `H`, `J`, `Z` (FIR) and `O`, `P` (generator). `B` is the lock test (since 2026-12-24). `V` (the sensor packet's, until 2026-12-24) is rejected like any unknown letter.
 
 The core's decoder ([eq_board_core.vhd](../rtl/system/eq_board_core.vhd)) routes A, D, X and Y to the EQ and everything else to the generator, so it gains H, J and Z. There is one FIR upload pointer for both ports, as for the IIR: `H` from either port restarts it, and interleaved `J` words from two ports fail the CRC.
 
@@ -801,7 +801,7 @@ Host sequence for a preset with a new FIR:
 
 ### 8.3 Status format 9
 
-Format 8, built 2026-12-24, is the base ([uart-link.md](uart-link.md#record-format)): 164 payload bytes with the board sensors in them, one packet type, no `V`, no FIFO (the record is a shift register, so its length costs flip-flops, not buffer space, and every record is one snapshot). The FIR adds its fields; `ST_VERSION` 9, `LEN_STATUS` 193 (packet 200 bytes, 2.00 ms at 1 Mbaud, about 2.3 kB/s at one record per 85 ms). Nothing has to stay compatible with format 8 (user decision, 2026-12-24), so F0 may still rearrange the layout, for example to put these fields before the sensors.
+Format 8, built 2026-12-24 (every 21.3 ms and with the mute's two bits in byte 1 since 2026-12-26), is the base ([uart-link.md](uart-link.md#record-format)): 164 payload bytes with the board sensors in them, one packet type, no `V`, no FIFO (the record is a shift register, so its length costs flip-flops, not buffer space, and every record is one snapshot). The FIR adds its fields; `ST_VERSION` 9, `LEN_STATUS` 193 (packet 200 bytes, 2.00 ms at 1 Mbaud, about 2.3 kB/s at one record per 85 ms). Nothing has to stay compatible with format 8 (user decision, 2026-12-24), so F0 may still rearrange the layout, for example to put these fields before the sensors.
 
 | Bytes | Content |
 |---|---|
@@ -942,6 +942,7 @@ Results go into [cmoda7/README.md](../cmoda7/README.md).
   - the gain words come from the predicted pink-noise loudness (ITU-R BS.1770 weighting, **not read**) and are confirmed with the UMIK at ±0.2 dB (pink noise, 500 Hz–2 kHz);
   - blind, randomized switching by `abx.py`, at least 10 trials per pair, logged.
 - `Y` dry is not used for A/B (it shares the gain word).
+- **Mute fade** (user, 2026-12-26: revisit it here): it is a straight line over 1,024 samples (21.3 ms), chosen without listening. Mute and unmute during music, speech and a steady bass tone: is a click or thump left, does it feel slow? Lengths from 1 to 32,768 samples (powers of two) need no FPGA change: `MUTE_FADE` in `esp32/main/web.c` and `host/selftest_proto.py`. Another shape than a straight line would.
 
 **Lip sync.**
 - The bench result (§9.5) accepts the box latency.

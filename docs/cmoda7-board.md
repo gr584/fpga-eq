@@ -47,7 +47,7 @@ and 6): an Artix-7 XC7A35T with room for FIR filters next to the receiver, resam
 |---|---|---|
 | Logic | 20,800 6-input LUTs, 41,600 FFs (manual) | 4,681 LUTs (22.5 %), 5,771 registers |
 | Block RAM | 1,800 Kb = 225 KB (manual; 50 × 36 Kb) | 9.5 tiles (the IIR EQ 4.5) |
-| Multipliers | 90 DSP48E1 (25 × 18; **unverified**) | 16 (the IIR EQ 12) |
+| Multipliers | 90 DSP48E1 (25 × 18; **unverified**) | 17 (the IIR EQ 12) |
 | Clock tiles | 5 clock management tiles (manual), each one MMCM and one PLL (**unverified**) | 1 PLL ([Clock](#clock)) |
 | Board clock | 12 MHz (XDC: L17), from the USB chip | only counted by the board sensors |
 | Tools | Vivado (free tier); openXC7 / openFPGALoader possible | Vivado 2026.2 ([4.1](#41-toolchain)) |

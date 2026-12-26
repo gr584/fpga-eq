@@ -6,6 +6,7 @@
     uv run python host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
     uv run python host/selftest.py --no-gen            # skip the generator waveform checks
     uv run python host/selftest.py --no-eq             # skip the EQ command checks
+    uv run python host/selftest.py --no-mute           # skip the mute checks
     uv run python host/selftest.py --no-audio          # status checks only (no test bed)
     uv run python host/selftest.py --input 1           # external source on JA-1 (optical board)
     uv run python host/selftest.py --input 2 --seconds 5   # external source on DIP 21 (coax input)
@@ -36,7 +37,7 @@ status record that arrives during a capture is checked for mute and lock. With
 --no-audio no recording is made and only the status checks run.
 
 --input 3 (default, test mode): selects the internal generator ('I' 3) and sets it to a
-known state (dual sine 'W' 0, 0 dB 'L' 0, both channels 'K' 3). Per rate: wait for
+known state (dual sine 'W' 0, 0 dB 'L' 0, both channels 'K' 3, mute off). Per rate: wait for
 receiver + tracker lock (and --settle seconds for the tracker's narrow gears), clear the
 FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
   * the link: no CRC errors, no gap in the status records' sequence numbers; the
@@ -54,6 +55,8 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     concealed (coding errors counted, no unlock, no muted record, no run of zeros); with
     channel-status bit 1 set (non-audio) the output mutes (every recorded sample 0)
     while rx and tracker stay locked, and unmutes when it is cleared again;
+  * the mute (--mute, default; see mute_checks): 'M' fades both channels to exact zeros in a
+    straight line over 1024 samples and back, while receiver and tracker stay locked;
   * the generator (--gen, default; needs the audio): commanded sine (level, exact
     frequency, THD+N), channel routing, silence, white noise, pink noise and the log
     sweep (see gen_checks); afterwards the generator is set back to the dual sine and its
@@ -115,6 +118,8 @@ FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
 MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
+FADE_RESID_DBFS = -90.0 # a sample of a mute's fade against the straight line, at most
+RX_BUFFER = 1 << 18     # Windows' buffer for the port: 32 s of records
 
 
 def find_port() -> str:
@@ -133,7 +138,7 @@ class Link:
     def open(self, port: str, baud: int) -> None:
         self.ser = serial.Serial(port, baud, timeout=0.02)
         try:
-            self.ser.set_buffer_size(rx_size=1 << 16, tx_size=4096)
+            self.ser.set_buffer_size(rx_size=RX_BUFFER, tx_size=4096)
         except (AttributeError, serial.SerialException):
             pass
         self.ser.reset_input_buffer()
@@ -442,6 +447,8 @@ def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
                      k_a=st.k_a, k_b=st.k_b, clk_hz=st.clk_hz)
     if args.robust:
         ok &= robustness(link, rec, args, check)
+    if args.mute:
+        ok &= mute_checks(link, rec, check)
     if args.eq:
         ok &= eq_checks(link, rec, args, check)
     if args.gen and rec is not None:
@@ -505,6 +512,49 @@ def robustness(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     chk(st is not None, "PCM again: output " +
         (f"unmuted after <= {time.monotonic() - t0:.2f} s" if st else "NOT unmuted"))
     link.pump(CMD_SETTLE)
+    return ok0
+
+
+def mute_checks(link: Link, rec: juli.JuliRec | None, check) -> bool:
+    """'M' mutes and lets the output sound again, on the dual sine: the status bits; with the
+    audio, both fades (each sample against the tone times a straight line) and exact zeros in
+    between."""
+    ok0 = True
+
+    def chk(cond: bool, what: str) -> None:
+        nonlocal ok0
+        check(cond, what)
+        ok0 &= bool(cond)
+
+    link.pump(CMD_SETTLE)
+    f0 = rec.frames() if rec else 0
+    link.pump(CMD_SETTLE)
+    code, st = pr.MUTE_FADE, None
+    try:
+        for on in (True, False):
+            link.send("M", pr.mute_data(on, code))
+            st = link.request()
+            chk(st is not None and st.mute == on and not st.muted and st.rx_locked and st.track_locked,
+                f"mute {'on' if on else 'off'}: in the status at once, receiver and tracker locked")
+            link.pump(CMD_SETTLE + 0.1)
+            st = link.request()
+            chk(st is not None and st.mute == on and not st.mute_fade, "  the fade is over")
+    finally:
+        link.send("M", pr.mute_data(False, code))
+    if rec is None or st is None:
+        return ok0
+    lim = 2 ** 23 * 10 ** (FADE_RESID_DBFS / 20)
+    for ch, x, k in zip("AB", rec.get(f0, rec.frames()), (st.k_a, st.k_b)):
+        cyc = st.tone_cycles_per_output(k)
+        try:
+            down, up = an.fade_check(x, cyc, 1 << code), an.fade_check(x[::-1], cyc, 1 << code)
+        except ValueError as e:
+            chk(False, f"mute: {ch}: {e}")
+            continue
+        chk(max(down.resid, up.resid) <= lim and abs(down.zeros - up.zeros) <= 2
+            and down.zeros >= CMD_SETTLE * FS_OUT,
+            f"mute: {ch}: straight fades over {1 << code} samples, off by at most {down.resid:.0f} "
+            f"and {up.resid:.0f} LSB (limit {lim:.0f}), {down.zeros} exact zeros between")
     return ok0
 
 
@@ -1019,12 +1069,13 @@ RELOCK_MAX_S = 1e-3                     # by itself the PLL locks again within t
 def lock_test(link: Link, args) -> int:
     """--lock-test: hold the PLL in reset for each given time and check what the design makes
     of it: one loss each, its length, the watchdog's resets, the settings back at their
-    defaults, the uptime going on. The settings are lost; the input is selected again."""
+    defaults except the mute, the uptime going on. The settings are lost; the input is
+    selected again."""
     st = link.wait_status(lambda s: s.sensors is not None and s.sensors.count_ok, 4.0)
     if st is None:
         print("FAIL: no record with the watchdog clock's count")
         return 1
-    mon, original = st.sensors.mon_hz(st.clk_hz), st.input_sel
+    mon, original, muted = st.sensors.mon_hz(st.clk_hz), st.input_sel, st.mute
     print(f"watchdog clock {mon / 1e6:.3f} MHz")
     good = True
     for us in args.lock_test:
@@ -1034,6 +1085,7 @@ def lock_test(link: Link, args) -> int:
             good = False
             continue
         link.send("I", 3 if original != 3 else 2)       # something to lose
+        link.send("M", pr.mute_data(True))              # and to keep
         link.pump(0.2)
         a = link.request()
         t0 = time.monotonic()
@@ -1057,6 +1109,7 @@ def lock_test(link: Link, args) -> int:
             "the longest is at least the last": y.max_out >= y.last_out,
             "uptime goes on": 0 <= y.uptime_s - x.uptime_s <= 3 and y.since_reset_s <= 1,
             "settings at their defaults": b.input_sel == 1 and b.eq_bypass and b.eq_crc == 0,
+            "still muted": b.mute,
         }
         ok = all(checks.values())
         good &= ok
@@ -1065,6 +1118,7 @@ def lock_test(link: Link, args) -> int:
               + f"; next record {gap * 1e3:.0f} ms after the command")
         link.pump(2.0)                                  # the clock count needs 0.74 s
     link.send("I", original)
+    link.send("M", pr.mute_data(muted))
     link.pump(0.1)
     print(f"== summary: lock test {'PASS' if good else 'FAIL'}")
     return 0 if good else 1
@@ -1106,6 +1160,8 @@ def main() -> int:
                          "needs the audio)")
     ap.add_argument("--eq", action=argparse.BooleanOptionalAction, default=True,
                     help="after each rate: EQ command checks (default on; input 3)")
+    ap.add_argument("--mute", action=argparse.BooleanOptionalAction, default=True,
+                    help="after each rate: mute checks (default on; input 3)")
     ap.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True,
                     help="record the output on the test bed's Juli@ (default on; --no-audio: "
                          "status checks only)")
@@ -1172,12 +1228,13 @@ def main() -> int:
             print(f"FAIL: {e} (--no-audio runs the status checks only)")
             return 2
     try:
+        link.send("M", pr.mute_data(False))
         if args.input != 3:
             given = [o for o, v in (("--rates", args.rates != "keep"), ("--ppm", args.ppm is not None))
                      if v]
             if given:
                 print(f"note: {', '.join(given)} apply to input 3 only; ignored")
-            print("note: --robust, --gen and --eq apply to input 3 only")
+            print("note: --robust, --mute, --gen and --eq apply to input 3 only")
             ok = run_external(link, rec, args.input, args)
             print(f"== summary: input {args.input} {'PASS' if ok else 'FAIL'}")
             return 0 if ok else 1

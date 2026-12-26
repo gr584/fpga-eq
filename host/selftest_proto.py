@@ -12,7 +12,7 @@ FPGA -> hosts packets:
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
 The only type is the status record 'T' (0x54), format 8, len 164 (Status, Sensors; the
-layout is RECORD below), sent every 4096 outputs (85 ms) and after each 'T' command (then
+layout is RECORD below), sent every 1024 outputs (21.3 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
 share one answer, so count records, not answers.
@@ -38,6 +38,9 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
         source line
+    'M' mute: d bit 0 = on, bits 7..4 = fade code (the output fades in 2^code samples;
+        mute_data(): MUTE_FADE); taken at any time, and the only setting that a reset (a lock
+        loss, 'B') leaves alone; off after configuration
   generator (rtl/testgen; settings apply from the next frame):
     'W' d = waveform 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise,
         5 silence; restarts the waveform (also when unchanged)
@@ -116,6 +119,14 @@ SW_LO_MIN, SW_HI_MAX = 28672, 63487     # sweep edges, Q5.11 (14.0 .. 31.0 - 2^-
 WHITE_RMS_DBFS = -10.79                 # white noise at 0 dB attenuation (our estimate)
 
 
+MUTE_FADE = 10          # 1024 samples, 21.3 ms: what the XIAO sends (MUTE_FADE in main/web.c)
+
+
+def mute_data(on: bool, fade: int = MUTE_FADE) -> int:
+    """'M' value: mute on or off, faded over 2^fade samples."""
+    return int(on) | fade << 4
+
+
 def sine_inc(f: float, fs: float) -> int:
     """'F' value for a sine of f Hz at frame rate fs."""
     return int(round(f / fs * 2 ** 32))
@@ -192,6 +203,8 @@ class Status:
     muted: bool
     src_on: bool
     requested: bool        # this record answers a 'T' command
+    mute: bool             # the user's mute ('M'); `muted` is the automatic one
+    mute_fade: bool        # its fade runs
     rx_rate: int
     src_rate: int
     period: int            # tracker input period, clocks * 2^16
@@ -255,6 +268,7 @@ class Status:
             seq=seq, version=version,
             rx_locked=bool(flags & 1), track_locked=bool(flags & 2), muted=bool(flags & 4),
             src_on=bool(flags & 8), requested=bool(flags & 0x10),
+            mute=bool(flags & 0x20), mute_fade=bool(flags & 0x40),
             rx_rate=rates & 7, src_rate=(rates >> 4) & 7,
             input_sel=inp & 3, act1=bool(inp & 0x10), act2=bool(inp & 0x20),
             clk_hz=clk_hz, out_count=out_count, period=period,
@@ -314,6 +328,7 @@ class Status:
                 f"src {RATE_NAME.get(self.src_rate, '?'):>5} "
                 f"rx {'L' if self.rx_locked else '-'} {RATE_NAME.get(self.rx_rate, '?'):>5} "
                 f"trk {'L' if self.track_locked else '-'} {'MUTED' if self.muted else 'live '} "
+                f"{'MUTE ON ' if self.mute else ''}{'(fading) ' if self.mute_fade else ''}"
                 f"period {per:9.3f} clk ({ppm:+7.2f} ppm vs NCO) "
                 f"cs {self.cs:010x} par {self.parity_err} frm {self.frame_err} "
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "

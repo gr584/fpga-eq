@@ -291,7 +291,8 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   also filters the reading (time constant 0.5 ms), so shorter dips don't show.
 - **Limits:** the datasheet's figures are for 25 °C with the Wi-Fi off, so expect some
   more noise. Since 2026-12-24 the firmware takes 10,000 samples a second of each pin and
-  averages every 100 of them (10 ms, user's choice); minimum, average and maximum of a second are taken over
+  averages every 200 of them (20 ms, about the 21.3 ms of one FPGA record; 100, 10 ms, until
+  2026-12-26; both the user's choice); minimum, average and maximum of a second are taken over
   these averages, not over single samples, which would mostly show a disturbance inside the
   XIAO ([results](#rail-results)). A shorter dip shows, but smaller than it is; its true depth
   needs a scope.
@@ -406,6 +407,13 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   there, and C403 is not shown to be the cause: on the evening of 2026-12-25, with C403 already
   fitted, the quiet noise was still 57–60 mV, and between then and the night D0's wire to GND was
   removed, new firmware went on and the board was power-cycled.
+
+- **With 20 ms averages** (2026-12-26, an 8-minute soak of the build with the mute, no record lost,
+  no audio error in 460 s): in the quiet half a second's minimum and maximum on the 3.3 V rail were
+  23 mV apart (median; 35–43 mV with 10 ms averages the night before) and on VU 35 mV (51–60 mV). Under
+  load the averaging did not clearly help: 83 mV (median; from 28 to 196 mV), with six readings below
+  3.2 V, down to 3.192 V, while the FPGA read that rail at 3.280 V or more. Four minutes of
+  load are too short for more than that.
 
 ### D0 on GND (until 2026-12-25)
 

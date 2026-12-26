@@ -17,10 +17,10 @@
 -- Supplies over a window: for the 3.3 V rail (DIP pin 15), VCCINT, VCCAUX (it powers the
 -- PLL) and VCCBRAM the lowest and highest reading, the sum and the number of readings
 -- (stat_window) since the last status record: snap marks the clock on which the core copies
--- sens into a record. About 420 readings per 85 ms (each the XADC's average of 16 samples).
+-- sens into a record. About 105 readings per 21.3 ms (each the XADC's average of 16 samples).
 -- rst does not clear the windows, so the first record after a lock loss still covers the
 -- readings from just before it. Lost are only the readings of a record that was being sent when
--- the lock went (1.7 of every 85 ms).
+-- the lock went (it is being sent 1.7 of every 21.3 ms).
 --
 -- Clock counts: X501 clocks the design (cmoda7_clock) and is the reference here. The board's
 -- 12 MHz (from the FT2232HQ, L17) and clk_mon (CFGMCLK, cmoda7_clock) each run a counter, which

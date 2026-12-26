@@ -209,6 +209,41 @@ def sine_fit(x: Sequence[float], fs: float, f0: float | None = None, iters: int 
     return f, amp, phase, float(dc), x - a_ @ np.array([a, b, dc])
 
 
+@dataclass
+class Fade:
+    end: int          # index of the first muted sample (gain 0)
+    zeros: int        # exact zeros from there on
+    resid: float      # largest difference from the tone times the gain, fade and silence
+
+
+def fade_check(x: Sequence[float], cyc: float, n: int, min_zeros: int = 32) -> Fade:
+    """A tone of `cyc` cycles per sample that is muted: its gain falls in a straight line, by
+    1/n per sample, to 0 (rtl/common/soft_mute.vhd). The tone is fitted to the samples before the
+    fade and carried on through it. For an unmute pass the samples in reverse. ValueError
+    if there are no `min_zeros` zeros in a row, or too little tone before the fade."""
+    x = np.asarray(x, dtype=float)
+    z = np.concatenate([[0], (x == 0).astype(np.int8), [0]])
+    runs = [(int(a), int(b)) for a, b in zip(np.nonzero(np.diff(z) == 1)[0],
+                                             np.nonzero(np.diff(z) == -1)[0]) if b - a >= min_zeros]
+    if not runs:
+        raise ValueError(f"no {min_zeros} zeros in a row")
+    z0, z1 = runs[0]
+    if z0 < n + 100:
+        raise ValueError(f"only {z0} samples before the silence")
+    i = np.arange(len(x)) - z0
+    basis = np.column_stack([np.cos(2 * np.pi * cyc * i), np.sin(2 * np.pi * cyc * i)])
+    best = None
+    for end in range(z0, z0 + 4):       # the last faded samples may round to 0 too
+        fit = slice(max(0, end - n - 4096), end - n + 1)
+        c, *_ = np.linalg.lstsq(basis[fit], x[fit], rcond=None)
+        gain = np.clip((end - np.arange(len(x))) / n, 0.0, 1.0)
+        part = slice(end - n, z1)
+        r = float(np.max(np.abs(x[part] - gain[part] * (basis[part] @ c))))
+        if best is None or r < best.resid:
+            best = Fade(end, z1 - end, r)
+    return best
+
+
 # --------------------------------------------------------------------------------------
 # Filter-response helpers
 

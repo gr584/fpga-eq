@@ -40,9 +40,10 @@ static temperature_sensor_handle_t s_tsens;
 
 /* Both pins carry a wave of about 1 % of the reading that is not on the rails: its strongest
  * line wanders between 130 and 270 Hz (measured 2026-12-24, docs/control-board.md). So one
- * reading is the average of 10 ms, more than a period of it, which takes most of it out. */
+ * reading is the average of 20 ms, several periods of it, which takes most of it out. That is
+ * also about the time one of the FPGA's records covers (21.3 ms). */
 #define RAIL_HZ     10000   /* samples a second of each rail */
-#define RAIL_BLOCK  100     /* averaged into one reading: 10 ms */
+#define RAIL_BLOCK  200     /* averaged into one reading: 20 ms */
 #define RAIL_ATTEN  ADC_ATTEN_DB_12
 #define FRAME       (N_RAILS * RAIL_HZ / 100)       /* samples per DMA frame: 10 ms */
 #define SILENT_MAX  5       /* reads of 100 ms without a sample: start the ADC again */

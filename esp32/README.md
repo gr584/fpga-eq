@@ -8,7 +8,7 @@ records: [docs/uart-link.md](../docs/uart-link.md#commands).
 **Status (2026-12-14): step 2, on the real UART link.** The XIAO joins the Wi-Fi
 (reconnecting after any loss), announces itself as `eq.local`, talks to the FPGA over
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
-bypass, the S/PDIF errors, a XIAO card (whether it can be reached, firmware version,
+bypass, mute (2026-12-26), the S/PDIF errors, a XIAO card (whether it can be reached, firmware version,
 uptime, chip temperature, supply rails: 5 V on D1, 3.3 V on D2, Wi-Fi, the status
 records received, the lock wire's dips), an FPGA card: whether it runs and if not why,
 its build and uptime, the Cmod A7's sensors (temperature, supplies, the USB chip's 12
@@ -31,13 +31,13 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 |---|---|
 | `main/main.c` | start-up, LED, status log, marks an OTA app valid |
 | `main/ota.c` | updates over Wi-Fi: checks an image, writes the spare slot, makes it the boot app |
-| `main/board.c` | the XIAO's pins: RF switch, antenna select, LED; the chip's temperature sensor; the two supply rails on the ADC (D1, D2), 10,000 samples a second each |
+| `main/board.c` | the XIAO's pins: RF switch, antenna select, LED; the chip's temperature sensor; the two supply rails on the ADC (D1, D2), 10,000 samples a second each, averaged over 20 ms |
 | `main/lock_wire.c` | the FPGA's PLL lock on D8: level, dips and their length ([control-board.md](../docs/control-board.md#the-lock-wire)) |
 | `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, the event list, its supplies over each second; lets the UART output float unless the lock has been steady for 100 ms ([control-board.md](../docs/control-board.md#when-the-xiao-talks-to-the-fpga)) |
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
-| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 85 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ uploads (whole bank, CRC-32) |
+| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ uploads (whole bank, CRC-32) |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
@@ -118,6 +118,7 @@ part for the address.
 | `GET /api/status` | everything the page shows ([fields below](#the-status)) |
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
+| `PUT /api/mute` `{"mute": true\|false}` | silences the output or lets it sound again, faded over 1024 samples (21.3 ms); the FPGA keeps it through a lock loss, but not through a power-down |
 | `GET /api/debug/record` | the latest record as received (hex) and decoded (`decoded`, `sensors`), the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |
 | `POST /api/ota`, body: the app image | needs the password; see [Updates over Wi-Fi](#updates-over-wi-fi) |
@@ -137,7 +138,7 @@ uv run python esp32/host/check_api.py --host eq.local --lock-test   # also drops
 ```
 
 It uploads random numbers as an EQ (with the bypass on), so at the end, also after an error,
-it loads a flat EQ and sets the input and bypass back. An EQ that was loaded before is gone.
+it loads a flat EQ and sets the input, bypass and mute back. An EQ that was loaded before is gone.
 
 ### The status
 
@@ -148,7 +149,7 @@ it loads a flat EQ and sets the input and bypass back. An EQ that was loaded bef
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total` and `events`, the last 12, newest first: `kind` (`lock_lost`, `configured`, `records_stopped`, `records_back`), `ago_s`, and what belongs to it (outage, watchdog resets, the rails' lowest values around it) |
 | `link` | transport, records, CRC errors, `records_lost` (gaps in the sequence numbers), `age_ms` of the last record; **`stale`: true if that is more than 0.5 s old: `fpga` and `fpga_sensors` are then the last known values, not the present ones** |
-| `fpga` | the latest record: input, lock and rate, mute, errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
+| `fpga` | the latest record: input, lock and rate, `muted` (by itself: no valid input), `mute` (the user's: `on`, and `fading` while its fade runs), errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
 | `fpga_sensors` | `build`: the git commit of the FPGA's bitstream, written like the firmware's version (`"0ec0e0e"`, `"0ec0e0e-dirty"`), `null` if it has none; `uptime_s` since configuration, `since_reset_s` since the last lock loss; `temperature_c`; `dip15_v` (the 3.3 V rail), `vccint_v`, `vccaux_v`, `vccbram_v` as `{min, avg, max}` over the last second, from about 5,000 readings; `dip15_full_scale`: a reading reached the end of the range (3.32 V), so `avg` and `max` may be too low; `dip16_v`; `ref_12mhz_hz`, `ref_12mhz_ppm`: the USB chip's 12 MHz measured against the 50 MHz oscillator X501, which is the reference (0 Hz: it does not run); `watchdog_clock_hz`; `pll_lock_losses`, `watchdog_resets`, `lock_tests`, `last_outage_cycles`, `longest_outage_cycles`; `null` before the first record or without sensors |
 
 ## Updates over Wi-Fi

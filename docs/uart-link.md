@@ -9,7 +9,7 @@ top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LE
 button, results on the board). The byte layouts below were checked against the RTL
 (`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
-([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-24 (format 8); where they
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-26 (format 8); where they
 disagree with this page, the RTL wins.
 
 Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
@@ -38,7 +38,7 @@ switches the Juli@ to `IEC958 In` and back ([test-rig.md](test-rig.md#juli-clock
 On the recording and the status records it checks lock, rate, channel status, THD+N,
 frequency and level, injects glitches (each must be concealed: no unlock, no mute),
 switches the source to non-audio channel status (the output must mute, and unmute when
-it is cleared) and checks the generator's waveforms and the EQ commands. With input 1 or
+it is cleared) and checks the mute, the generator's waveforms and the EQ commands. With input 1 or
 2 it checks an external source on that input instead (input 1: JA-1, the optical board;
 input 2: DIP pin 21, the coax input). The host sends `I` 3 itself. `--no-audio` runs
 only the status checks (no test bed needed).
@@ -235,7 +235,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   stay at or below half the clock (an assertion), so at most about 2.8 Mbaud.
 - **One transmitter drives both TX pins**, each through its own output register in the
   IOB: both hosts receive the same packets, at the same baud rate. That is all the FPGA
-  sends: a 171-byte status record every 85 ms (1.71 ms, 2.0 % of the link), plus one
+  sends: a 171-byte status record every 21.3 ms (1.71 ms, 8.0 % of the link), plus one
   when a `T` asks for it.
 - Each port has its own receiver and frame assembler. A frame with a good checksum waits
   in its port until the decoder is free (no frame being decoded, no command waiting for
@@ -264,6 +264,7 @@ record. Generator settings apply from the next source frame.
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 1 b4); to both ports |
 | `C` 0x43 | – | always | clear the error and unlock counters |
+| `M` 0x4D | bit 0 = mute, bits 7..4 = fade code (over 2^code samples; the XIAO and the tests send 10: 1024, 21.3 ms) | always | mutes the output, or lets it sound again: the gain moves in a straight line to 0 or 1, also from the middle of a fade. The S/PDIF output keeps running. **A reset (a lock loss, `B`) does not clear it**, so a muted box stays silent; it is off after configuration. [`soft_mute.vhd`](../rtl/common/soft_mute.vhd), after the EQ; at full gain it passes the samples bit for bit, and it adds no delay to the output |
 | `N` 0x4E | d0 bit 0 | always | the internal source sends channel-status bit 1 (non-audio) |
 | `G` 0x47 | – | always | one glitch: the internal source line is inverted for 2 clocks (22 ns) in the middle of a UI (always one coding violation) |
 | `W` 0x57 | waveform | d ≤ 5 | 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise, 5 silence; restarts the waveform |
@@ -272,13 +273,14 @@ record. Generator settings apply from the next source frame.
 | `S` 0x53 | sweep step | 1 ≤ d < 2^24 | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
 | `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487 | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
 | `K` 0x4B | routing | d ≤ 3 | bit 0 channel A on, bit 1 channel B on |
-| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults**. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
+| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults, except the mute**. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
 | `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 84 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
 | `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, and no change is pending or running | the engine switches to the uploaded bank with the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
 | `Y` 0x59 | bit 0 = bypass, bits 7..4 = fade code | no change is pending or running | EQ bypass, crossfaded: the output is the input times the gain word (on after configuration and reset) |
 
-Any other letter is rejected, also `M` (the stream mode of status format 2). Letters the
+Any other letter is rejected. (`M` was the stream mode of status format 2; the mute has it since
+2026-12-26.) Letters the
 decoder does not handle itself go to the generator, which rejects the unknown ones; the
 generator takes a command between two frame computations (it waits at most ~400
 clocks).
@@ -300,8 +302,8 @@ FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selfte
 
     A5 5A 54 seq 164 payload[164] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
 
-The status record (type `T` 0x54, 171 bytes) is the only packet: one every 4096 outputs
-(85 ms) and one for a `T` command. `seq` counts the records sent, so a gap means records
+The status record (type `T` 0x54, 171 bytes) is the only packet: one every 1024 outputs
+(21.3 ms; `G_STATUS_LOG2` = 10, every 85 ms until 2026-12-26) and one for a `T` command. `seq` counts the records sent, so a gap means records
 lost on the way to the host.
 
 **Format 8** (since 2026-12-24; new in it: the error, unlock, frame, command
@@ -315,7 +317,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | Byte | Field |
 |---|---|
 | 0 | format version (8) |
-| 1 | b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on (rate code ≠ 0), b4 this record answers a `T` |
+| 1 | b0 rx locked, b1 tracker locked, b2 muted automatically (no valid input), b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 the user's mute is on (`M`), b6 its fade runs (b5 and b6: since 2026-12-26, 0 before) |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
 | 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b4 activity on JA-1; b5 activity on DIP pin 21 |
 | 4..7 | nominal clock in Hz (90,625,000) |
@@ -354,7 +356,7 @@ zeros in a core without sensors:
 | 87 | the counts' gate: 2^n system clock cycles (26: 0.74 s at 90.625 MHz) |
 | 88..89 / 90..91 | die temperature / VAUX12 (DIP pin 16): the latest reading |
 | 92..93 | lock tests (`B` commands) since configuration, mod 65536 |
-| 94..95 | readings of each of the four rails in this record's window (about 420); 0: none, and bytes 96..127 mean nothing |
+| 94..95 | readings of each of the four rails in this record's window (about 105); 0: none, and bytes 96..127 mean nothing |
 | 96..111 | the lowest and the highest reading in the window (2 × 16 bits each): VAUX4 (DIP pin 15, the 3.3 V rail), VCCINT, VCCAUX, VCCBRAM |
 | 112..127 | the sum of the window's readings, 32 bits each, in the same order: sum / readings = the average |
 | 128..131 | cycles of the board's 12 MHz (the USB chip's) in the last gate; 0: it does not run |
@@ -372,7 +374,7 @@ zeros in a core without sensors:
   wants the lowest value of a second takes the lowest of its records
   ([`stat_window.vhd`](../rtl/common/stat_window.vhd)). A reset does not clear it, so the first
   record after a lock loss still holds the readings from just before the loss. The exception:
-  a record cut off by the loss itself (it is being sent 1.7 of every 85 ms) takes its
+  a record cut off by the loss itself (it is being sent 1.7 of every 21.3 ms) takes its
   readings with it.
 - **The clock counts** take X501 as the reference, because it clocks the design through the
   PLL: frequency = count × clock / gate. So the 12 MHz is what is measured, not X501, and its
@@ -403,10 +405,11 @@ listed in `vunit_cfg.py`'s docstring; in short:
 | Test | What |
 |---|---|
 | `default` | `I` 3, the dual sine at 44.1 kHz +150 ppm: lock, rate, channel status, period, exact tones, level, residual; a second configuration with clock plan D's output (1888 clocks per output sample, 4 bits per clock) |
-| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `M` 1 and `V` 0, commands of older formats; `B` 0 and `B` 2^24), and `B` 12345678, which must reach the lock test's outputs once |
+| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `V` 0, a command of older formats; `B` 0 and `B` 2^24), and `B` 12345678, which must reach the lock test's outputs once |
 | `robust` | 3 glitches concealed, non-audio mutes and unmutes |
 | `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
 | `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |
+| `mute` | `M` on at 12 ms and off at 17 ms, both with a fade over 64 samples: each sample of both fades against the tone times a straight line, exact zeros between, the two status bits, never the automatic mute (the block alone: `tb_soft_mute`) |
 | `records` | two `T` commands while a periodic record is being sent: one flagged record right after it answers both; a `T` on an idle line: answered at once |
 | `ports` | both command ports: `L` 6 (port 1) and `K` 1 (port 2) with identical timing (both frames complete on the same clock, both go to the generator), `W` 1 and `F` half a byte apart, `N` 0 against a bad checksum on port 2, `T` on each port: all applied, the two requested records flagged and sent within 0.2 ms, no other flagged |
 | `eq` | the Cmod A7's EQ with 8 biquads (`G_EQ_STAGE_LOG2` 3, so a 256-word upload) and a crossfade over 2^8 samples: `Y` 0 and an upload with clear (`A`, 256 `D`, `X` at 3 ms), `T`, an incomplete upload that is rejected from its `A` on (the crossfade still runs), `Y` 1 at 30 ms: the requested record's EQ fields (bypass off, the CRC, 1 commit, still bank 0 with the change flag), the EQ kind and size in every record, counters; each tone's level = the quantized EQ's response times the gain word, then the gain word alone with bypass |
