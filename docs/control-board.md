@@ -115,7 +115,7 @@ this revision is **unverified**). The designators in this section are Seeed's, e
 - **The 5V pad and the USB-C's VBUS are the same net,** with nothing in between: a USB cable on
   the XIAO would connect straight to VU.
 - **C403** (user, 2026-12-25): 4.7 µF ceramic from the 3V3 pad to GND, against that noise. It does
-  nothing for the Cmod's 3.3 V, which feeds the FPGA and X501. First result in
+  nothing for the Cmod's 3.3 V, which feeds the FPGA and X501. Results in
   [Rail results](#rail-results).
 
 ## On the Cmod A7
@@ -383,9 +383,9 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
     disturbance and the PLL's own delays. So each was one very short disturbance of the
     50 MHz or of the PLL, not an outage; the rail readings (10 ms averages) can't show one
     that short. A contact that opens for longer would give longer and differing times.
-  - **When:** all losses so far fell between late morning and evening, none in the night
-    (23:33 to 08:00, with load every other hour). That fits a disturbance from outside, such
-    as something being switched nearby, but is no proof.
+  - **When:** all losses so far fell between late morning and evening, none in two nights
+    (this one and the next, below). That fits a disturbance from outside, such as something
+    being switched nearby, but is no proof.
   - **The effect:** the design resets, so the input goes back to 1 and the EQ to bypass.
 - **The XIAO's rail readings get noisy under Wi-Fi load:** that night quiet hours alternated
   with hours of constant page fetches. A second's minimum and maximum on the 3.3 V rail were
@@ -394,11 +394,18 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   move by 3.1 and 3.2 mV. So nearly all of it on that rail is the XIAO's own reading, and its
   dips below 3.2 V (690 that night, down to 3.191 V) are false alarms. The averages stayed
   within 3 mV. How much of VU's movement is real can't be told from this.
-- **With C403** (2026-12-25, 1.5 to 3 min after power-up, four parts of 16 s in turn): the
-  3.3 V minimum and maximum were 9 and 33 mV apart in the two quiet parts and 35 and 40 mV under
-  the same page fetches; VU 23 and 44 mV, and 83 and 74 mV. That is less than in the night above,
-  but not yet a result: the quiet noise was still rising after the cold start, and it also
-  changed by itself during the night. To be repeated with the board warm.
+- **A second night without a loss** (2026-12-25 21:43 to 2026-12-26 08:00, X501 re-seated in the
+  breadboard the afternoon before, on the PC's USB): in 10 h 17 min no lock loss, no dip on the
+  lock wire, no record lost, no error in 36,995 s of checked audio; VCCAUX's average stayed at
+  1.793–1.796 V. The night before had none either, so this does not show that re-seating X501
+  helped; days without a loss would.
+- **XIAO's noise with C403, the second night against the first:** a second's minimum and maximum on
+  the 3.3 V rail were 35–43 mV apart in the quiet hours (45–58 mV before) and 77–166 mV under load
+  (107–173 mV); on VU 51–60 mV and 118–225 mV. Readings below 3.2 V: 39 instead of 2,704 (20 alarms instead of 690). The
+  FPGA saw the rail move as before (3.0–3.2 mV). So it was quieter, but the load noise is still
+  there, and C403 is not shown to be the cause: on the evening of 2026-12-25, with C403 already
+  fitted, the quiet noise was still 57–60 mV, and between then and the night D0's wire to GND was
+  removed, new firmware went on and the board was power-cycled.
 
 ### D0 on GND (until 2026-12-25)
 
