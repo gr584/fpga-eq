@@ -16,9 +16,9 @@
 #define RAIL_DOWN_V   1.0f  /* the 3.3 V rail below this: the FPGA has no power */
 #define IN_FLIGHT_US  20000 /* a record this soon after the wire fell was sent before it */
 #define SETTLE_US     250000 /* an event's lowest rail readings are looked up again so long:
-                                * its record comes about 23 ms after the PLL locked again, a
+                                * its record comes about 24 ms after the PLL locked again, a
                                 * rail's reading (20 ms, taken over in 10 ms steps) later */
-#define RECORD_US     23000 /* from the PLL's lock to the end of the first record (seq 0) */
+#define RECORD_US     23700 /* from the PLL's lock to the end of the first record (seq 0) */
 #define PERIOD_US     21333 /* from one record to the next */
 #define TICKS_MAX_S   30    /* the FPGA's ticks wrap after 43 s at CFGMCLK's fastest */
 

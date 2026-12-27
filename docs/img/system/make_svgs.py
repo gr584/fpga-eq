@@ -55,7 +55,7 @@ def signal_chain():
     pin(s, 910, ya, "spdif_out", side="r")
     chip(s, 130, ya - h / 2, 130, h, "spdif_rx", "receiver")
     chip(s, 390, ya - h / 2, 170, h, "asrc_datapath", "buffer, interpolator")
-    chip(s, 612, ya - h / 2, 80, h, "IIR EQ", "eq_block")
+    chip(s, 612, ya - h / 2, 80, h, "FIR, IIR", "eq_block")
     chip(s, 712, ya - h / 2, 86, h, "soft_mute", "on request")
     chip(s, 818, ya - h / 2, 80, h, "spdif_tx", "transmitter")
     s.wire((95, ya), (128, ya), arrow=True)
@@ -157,7 +157,7 @@ def board_core():
     s.text(320, 338, "source and generator commands", size=12, anchor="middle",
            color=MUTED)
     s.wire((540, 404), (540, 345), (655, 345), (655, 232), net=CTL, arrow=True)
-    s.text(664, 284, "EQ commands A D X Y", size=12, color=MUTED)
+    s.text(664, 284, "EQ commands A D X Y H J Z", size=12, color=MUTED)
     # status
     s.wire((560, 430), (598, 430), net=CTL, arrow=True)
     chip(s, 600, 404, 120, 52, "status record", "from every block")
@@ -171,7 +171,7 @@ def board_core():
         "The internal source runs all the time, whatever input is selected. Both "
         "S/PDIF outputs carry the same 48 kHz stream, both UART outputs the same status "
         "records. The status record also shows whether each external input has edges, "
-        "selected or not. BTN0 changes the input too."])
+        "selected or not. BTN0 changes the input too; held for a second it selects the dry tap."])
     s.h = y + 16
     s.save()
 
@@ -214,12 +214,11 @@ def control_overview():
 
 
 # ---------------------------------------------------------------------------
-# The FIR and IIR path (docs/eq-fir-design.md), planned
+# The FIR and IIR path (docs/eq-fir-design.md)
 # ---------------------------------------------------------------------------
 def fir_chain():
     s = Sheet("fir-chain", 1080, 520, "FIR and IIR: two banks each, one crossfade",
-              "Planned (steps F2, F8, F9). Blue = audio, grey = control. Both channels run "
-              "the same way.")
+              "eq_block. Blue = audio, grey = control. Both channels run the same way.")
     h = 56
     pin(s, 90, 150, "ASRC")
     pin(s, 90, 310, "receiver", "ASRC bypass")

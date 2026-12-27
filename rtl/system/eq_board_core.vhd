@@ -7,14 +7,15 @@
 --   spdif_in1 (JA-1)   --2FF--+                       +--> activity bits (status)
 --   spdif_in2 (DIP 21) --2FF--+--> input selector ----+--> eq_rx_asrc --> spdif_out (48 kHz,
 --   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 43)
---     (NCO + spdif_tx + testgen)                             | EQ A D X Y, mute M
+--     (NCO + spdif_tx + testgen)                             | EQ A D X Y H J Z, mute M
 --                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
 --   ctl_rxd (XIAO) --> command port 2 --+--> arbiter --> command decoder        (top: both
 --                                                                               TX pins)
 --
 -- Input selector: input 1 = JA-1, 2 = DIP 21, 3 = the internal source (test mode). Set by
--- the 'I' command or the button (cycles 1 -> 2 -> 3 -> 1). Every switch holds the
+-- the 'I' command or a short press of the button (cycles 1 -> 2 -> 3 -> 1, on release;
+-- a press of about a second asks for the dry tap instead). Every switch holds the
 -- receiver's line low for 2^G_GAP_LOG2 clocks (45.2 us at 90.625 MHz), so spdif_rx's
 -- silence timeout unlocks it: the output mutes (zeros, the S/PDIF output keeps running)
 -- and the new input is acquired from scratch; no half-decoded frames of two sources
@@ -50,21 +51,22 @@
 -- must be concealed), ask for a status record now ('T'), hold the board's PLL in reset for
 -- a set time ('B', a test of what happens when it loses lock: the board top does it, tst_go
 -- and tst_len, and then resets this core), set the generator (letters it handles are
--- forwarded to it), and load the EQ: 'A' starts an upload of a whole
+-- forwarded to it), and load the EQ: 'A' starts an upload of a whole IIR
 -- coefficient bank ('D' words) into the bank not in use, 'X' commits it if its CRC-32
 -- matches (then it goes live, crossfaded, with the restart, warm-up and fade that 'A'
--- asked for), 'Y' sets the bypass (on after reset). The EQ is rtl/eq/eq_block.vhd
--- (docs/eq-iir-design.md), inside eq_rx_asrc. 'M' mutes the output or lets it sound again,
+-- asked for, and with the source and the delays in its path words); 'H', 'J', 'Z' load a
+-- FIR bank; 'Y' selects the tap: the chain, dry (after a reset) or the FIR only. The EQ is
+-- rtl/eq/eq_block.vhd (docs/eq-fir-design.md), inside eq_rx_asrc. 'M' mutes the output or lets it sound again,
 -- with a short fade (rtl/common/soft_mute.vhd, also there); it is the only setting that a
 -- reset of this core leaves alone.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 180 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 228 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). The whole payload is
 -- copied in one clock into a shift register that feeds the transmitter, so all its
 -- fields are from the same instant. A trigger or 'T' that comes while a record is being
--- sent (1.87 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
+-- sent (2.35 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
 -- no record is ever dropped, and several such requests share the one record. (The audio
 -- is checked on a recording of the S/PDIF output.)
 --
@@ -78,6 +80,7 @@ use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 use work.eq_pkg.all;
+use work.eq_fir_pkg.all;
 use work.selftest_pkg.all;
 
 entity eq_board_core is
@@ -93,12 +96,16 @@ entity eq_board_core is
     G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.72 ms)
     G_STATUS_LOG2 : natural := 10;    -- status record every 2^n outputs (21.3 ms)
     G_BTN_LOG2    : natural := 20;    -- button sampled every 2^n clocks (11.6 ms)
+    G_BTN_LONG    : positive := 87;   -- a long press: low in this many samples (1.0 s)
     G_HEART_BIT   : natural := 25;    -- input LEDs blink with this bit of a clock counter
     G_KP_LAST     : natural := 13;    -- asrc_track gears (hardware defaults)
     G_DWELL_OFS   : natural := 2;
     G_LOCK_KP     : natural := 6;
     G_PINK        : boolean := true;  -- false: the generator has no pink noise
-    G_EQ_STAGE_LOG2 : positive := 5;  -- the EQ: 2^n biquads per channel
+    G_EQ_STAGE_LOG2 : positive := 5;  -- the EQ: 2^n biquads per channel,
+    G_FIR_SEG_LOG2 : positive := 10;  -- FIR: 2^n taps per segment,
+    G_FIR_SEGS    : positive := 8;    -- segments per channel,
+    G_FIR_D       : natural := 1024;  -- delay after a reset, samples
     G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 1888 at 90.625 MHz
                                           -- (clock plan D, cmoda7_top); default 2048
     G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
@@ -199,20 +206,22 @@ architecture rtl of eq_board_core is
   signal cs_bits      : std_logic_vector(39 downto 0);
   signal period       : unsigned(31 downto 0);
 
-  -- EQ commands A D X Y (the EQ is in eq_rx_asrc)
+  -- EQ commands A D X Y H J Z (the EQ is in eq_rx_asrc)
   -- status byte 75: the EQ's kind (always 1, rtl/eq's EQ) and log2 of its biquads per
   -- channel (the upload is 2^(n + 5) words)
   constant EQ_KIND    : natural := 1;
   constant EQ_SL      : natural := G_EQ_STAGE_LOG2;
-  signal e_start, e_word, e_commit, e_byp : std_logic;   -- decoded strobes (with c_go)
+  constant LAT_PERIODS : natural := eq_periods(G_EQ_STAGE_LOG2, G_FIR_SEG_LOG2, G_OUT_DIV);
+  constant N_TAPS     : natural := G_FIR_SEGS * 2 ** G_FIR_SEG_LOG2;
+  signal e_start, e_word, e_commit, e_tap : std_logic;   -- decoded strobes (with c_go)
+  signal e_fopen, e_fword, e_fseal : std_logic;
+  signal e_dat        : std_logic_vector(31 downto 0);
   signal e_busy       : std_logic;
   signal e_ok, e_bad  : std_logic;
-  signal eq_bank      : std_logic;
-  signal eq_bypass    : std_logic;
-  signal eq_change    : std_logic;
-  signal eq_crc       : std_logic_vector(31 downto 0);
-  signal eq_commits   : unsigned(31 downto 0);
-  signal eq_open      : std_logic;
+  signal eq_st        : eq_status_t;
+  signal sat_node, sat_out : std_logic;
+  signal late         : std_logic;
+  signal pk_in_a, pk_in_b, pk_out_a, pk_out_b : unsigned(SAMPLE_W - 1 downto 0);
 
   -- mute 'M' (soft_mute, in eq_rx_asrc)
   signal m_set        : std_logic;
@@ -241,6 +250,10 @@ architecture rtl of eq_board_core is
   signal btn_sy    : std_logic_vector(1 downto 0) := (others => '1');
   signal btn_cnt   : unsigned(G_BTN_LOG2 - 1 downto 0) := (others => '0');
   signal btn_q     : std_logic := '1';
+  signal btn_held  : natural range 0 to G_BTN_LONG := 0;   -- samples it has been low for
+  signal btn_dry   : std_logic := '0';     -- a long press waits for the EQ
+  signal b_go      : std_logic;            -- it goes to the EQ on this clock
+  signal b_go_q    : std_logic := '0';
 
   -- monitor counters
   signal out_cnt   : unsigned(31 downto 0) := (others => '0');
@@ -248,6 +261,9 @@ architecture rtl of eq_board_core is
   signal n_frm     : unsigned(31 downto 0) := (others => '0');
   signal n_rxunl   : unsigned(31 downto 0) := (others => '0');
   signal n_trkunl  : unsigned(31 downto 0) := (others => '0');
+  signal n_satout  : unsigned(31 downto 0) := (others => '0');
+  signal n_satnode : unsigned(31 downto 0) := (others => '0');
+  signal late_q    : std_logic := '0';     -- a late sample since 'C'
   signal rxl_q     : std_logic := '0';
   signal trk_q     : std_logic := '0';
   signal cs_q      : std_logic_vector(39 downto 0) := (others => '0');
@@ -266,6 +282,7 @@ architecture rtl of eq_board_core is
   signal take      : std_logic := '0';     -- tx_byte goes to the transmitter
   signal tx_byte   : byte_t := (others => '0');
   signal tx_ready  : std_logic;
+  signal snap_i    : std_logic;
 
   -- LEDs
   signal heart     : unsigned(G_HEART_BIT downto 0) := (others => '0');
@@ -305,8 +322,12 @@ begin
   -- no EQ word in work: its CRC, 32 clocks), port 1 first. A waiting frame stays in its
   -- port: the port's next frame is at least two byte times (20 us at 1 Mbaud) away.
   dec_free <= not c_go and not tg_valid and not e_busy;
-  p1_take  <= p1_vld and dec_free;
-  p2_take  <= p2_vld and dec_free and not p1_vld;
+  p1_take  <= p1_vld and dec_free and not b_go;
+  p2_take  <= p2_vld and dec_free and not b_go and not p1_vld;
+
+  -- A long press of the button goes to the EQ between two frames and while no change runs, so it
+  -- is always accepted; it counts as no command.
+  b_go <= btn_dry and dec_free and not eq_st.change;
 
   p_ctrl : process (clk)
     procedure set_rate(code : natural) is
@@ -329,7 +350,7 @@ begin
       tst_go_r <= '0';
       -- the verdicts of the generator (forwarded commands) and the EQ control, and
       -- checksum errors
-      n_ok   := b2u(tg_ok) + b2u(e_ok);
+      n_ok   := b2u(tg_ok) + b2u(e_ok and not b_go_q);
       n_bad  := b2u(tg_bad) + b2u(e_bad) + b2u(p1_bad) + b2u(p2_bad);
       switch := false;
       hold   := false;
@@ -401,7 +422,8 @@ begin
             n_bad := n_bad + 1;
           end if;
         elsif c_cmd = CMD_EQ_START or c_cmd = CMD_EQ_WORD or c_cmd = CMD_EQ_COMMIT
-              or c_cmd = CMD_EQ_BYPASS then
+              or c_cmd = CMD_EQ_TAP or c_cmd = CMD_FIR_OPEN or c_cmd = CMD_FIR_WORD
+              or c_cmd = CMD_FIR_SEAL then
           null;                           -- the EQ (e_* strobes), verdict on e_ok / e_bad
         elsif c_cmd = CMD_MUTE then       -- soft_mute (m_set), which always takes it
           n_ok := n_ok + 1;
@@ -409,18 +431,35 @@ begin
           tg_valid <= '1';                -- generator letters (and unknown ones: it rejects them)
         end if;
       end if;
+      assert not (b_go_q = '1' and e_ok = '0' and rst = '0')
+        report "eq_board_core: the EQ refused the button's dry tap" severity error;
       cmd_ok  <= cmd_ok + n_ok;
       cmd_bad <= cmd_bad + n_bad;
 
-      -- button: sampled every 2^G_BTN_LOG2 clocks (debounce), press cycles the input
+      -- button: sampled every 2^G_BTN_LOG2 clocks (debounce). Low in G_BTN_LONG samples: the
+      -- dry tap; released before that: the next input
+      b_go_q <= b_go;
+      if b_go = '1' then
+        btn_dry <= '0';
+      end if;
       btn_sy  <= btn_sy(0) & btn_n;
       btn_cnt <= btn_cnt + 1;
       if btn_cnt = 0 then
         btn_q <= btn_sy(1);
-        if btn_q = '1' and btn_sy(1) = '0' then
-          if sel >= 3 then sel <= "01"; else sel <= sel + 1; end if;
-          byp    <= '0';
-          switch := true;
+        if btn_sy(1) = '0' then
+          if btn_held = G_BTN_LONG - 1 then
+            btn_dry <= '1';
+          end if;
+          if btn_held < G_BTN_LONG then
+            btn_held <= btn_held + 1;
+          end if;
+        else
+          btn_held <= 0;
+          if btn_q = '0' and btn_held < G_BTN_LONG then
+            if sel >= 3 then sel <= "01"; else sel <= sel + 1; end if;
+            byp    <= '0';
+            switch := true;
+          end if;
         end if;
       end if;
 
@@ -447,6 +486,8 @@ begin
         n_fr1    <= (others => '0');
         n_fr2    <= (others => '0');
         src_na   <= '0';
+        btn_dry  <= '0';
+        b_go_q   <= '0';
         tg_valid <= '0';
         sel      <= to_unsigned(G_INPUT, 2);
         byp      <= '0';
@@ -578,14 +619,17 @@ begin
     generic map (
       G_CLK_HZ => G_CLK_HZ, G_OUT_DIV => G_OUT_DIV, G_LANES => G_LANES,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
-      G_LOCK_KP => G_LOCK_KP, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+      G_LOCK_KP => G_LOCK_KP, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2,
+      G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2, G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
       asrc_byp => byp,
-      eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_byp => e_byp,
-      eq_data => c_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad,
-      eq_st_bypass => eq_bypass, eq_st_bank => eq_bank, eq_st_open => eq_open,
-      eq_st_change => eq_change, eq_st_crc => eq_crc, eq_st_commits => eq_commits,
+      eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_tap => e_tap,
+      eq_fopen => e_fopen, eq_fword => e_fword, eq_fseal => e_fseal,
+      eq_data => e_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad, eq_st => eq_st,
+      eq_sat_node => sat_node, eq_sat_out => sat_out, eq_late => late,
+      pk_snap => snap_i, pk_in_a => pk_in_a, pk_in_b => pk_in_b, pk_out_a => pk_out_a,
+      pk_out_b => pk_out_b,
       mt_set => m_set, mt_data => c_dat, mt_st_on => m_on, mt_st_fade => m_fade,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => sys_out_tick, ui_tick => sys_ui_tick,
@@ -594,13 +638,17 @@ begin
       rx_cs_valid => cs_valid, rx_cs_bits => cs_bits, track_period => period);
 
   ---------------------------------------------------------------------------
-  -- EQ commands: coefficient uploads into the shadow bank, checked commit, bypass. The
-  -- strobes come with c_go; c_dat holds while e_busy (the arbiter takes no frame).
+  -- EQ commands. The strobes come with c_go; c_dat holds while e_busy (the arbiter takes no
+  -- frame). A long press of the button is a 'Y' of its own: dry, faded over 2^10 samples.
   ---------------------------------------------------------------------------
   e_start  <= c_go when c_cmd = CMD_EQ_START  else '0';
   e_word   <= c_go when c_cmd = CMD_EQ_WORD   else '0';
   e_commit <= c_go when c_cmd = CMD_EQ_COMMIT else '0';
-  e_byp    <= c_go when c_cmd = CMD_EQ_BYPASS else '0';
+  e_tap    <= b_go or c_go when c_cmd = CMD_EQ_TAP else b_go;
+  e_fopen  <= c_go when c_cmd = CMD_FIR_OPEN  else '0';
+  e_fword  <= c_go when c_cmd = CMD_FIR_WORD  else '0';
+  e_fseal  <= c_go when c_cmd = CMD_FIR_SEAL  else '0';
+  e_dat    <= x"000000A" & "00" & TAP_DRY when b_go = '1' else c_dat;
   m_set    <= c_go when c_cmd = CMD_MUTE      else '0';
 
   ---------------------------------------------------------------------------
@@ -623,6 +671,9 @@ begin
       if frm_err = '1' then n_frm <= n_frm + 1; end if;
       if rxl_q = '1' and rx_locked = '0' then n_rxunl <= n_rxunl + 1; end if;
       if trk_q = '1' and trk_locked = '0' then n_trkunl <= n_trkunl + 1; end if;
+      if sat_out = '1' then n_satout <= n_satout + 1; end if;
+      if sat_node = '1' then n_satnode <= n_satnode + 1; end if;
+      if late = '1' then late_q <= '1'; end if;
       if cs_valid = '1' then cs_q <= cs_bits; end if;
       if rx_locked = '0' then cs_q <= (others => '0'); end if;
       if clr = '1' or rst = '1' then
@@ -630,6 +681,9 @@ begin
         n_frm    <= (others => '0');
         n_rxunl  <= (others => '0');
         n_trkunl <= (others => '0');
+        n_satout  <= (others => '0');
+        n_satnode <= (others => '0');
+        late_q    <= '0';
       end if;
       if rst = '1' then
         out_cnt   <= (others => '0');
@@ -639,11 +693,11 @@ begin
     end if;
   end process;
 
-  -- Status record, format 9 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (9)
+  -- Status record, format 10 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (10)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
-  --          automatic mute: no valid input)
+  --          automatic mute: no valid input), b7 a late resampler sample since 'C'
   --   2      b2..0 rx rate code, b6..4 internal source rate code
   --   3      b1..0 selected input, b2 resampler bypass, b4 activity on input 1, b5 activity
   --          on input 2
@@ -655,7 +709,7 @@ begin
   --   32..35 frames taken from port 1 (USB)   36..39 from port 2 (XIAO); checksum good
   --   40..43 commands accepted   44..47 commands rejected
   --   48..52 received channel status bits 0..39 (0 while unlocked)
-  --   53     generator: b2..0 waveform, b4 channel A on, b5 channel B on
+  --   53     generator: b3..0 waveform, b4 channel A on, b5 channel B on
   --   54     generator attenuation, dB   55 sweeps started (mod 256)
   --   56..59 internal source NCO increment (UI rate = inc / 2^32 * clk)
   --   60..63 sine phase increment F
@@ -665,16 +719,26 @@ begin
   --          A7's EQ)
   --   76..79 EQ: CRC-32 of the active bank's upload (0: none since reset)
   --   80..83 EQ commits accepted
-  --   84     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
-  --          is pending or running
-  --   85     0 (free)
-  --   86..179 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
+  --   84     path: b1..0 tap (0 chain, 1 dry, 2 FIR only), b2 active IIR bank, b3 a change is
+  --          pending or running, b5..4 source (1 F0, 2 F1, 3 delayed input), b6 an IIR upload
+  --          is open, b7 a FIR upload is open
+  --   85     FIR: b0 F0 valid, b1 F1 valid, b2 bank of the open (or last) upload, b7..4 the
+  --          processing's latency in output periods
+  --   86..87 FIR taps per channel   88..89, 90..91 the path's delays D_A, D_B
+  --   92..95, 96..99 CRC-32 that sealed F0, F1 (0 while invalid)   100..103 seals accepted
+  --   104..107, 108..111 peak |sample| of A, B at the EQ's input since the last record
+  --   112..115, 116..119 the same at its output, before the mute
+  --   120..123 samples with a saturated output   124..127 with a saturated node in use (both
+  --          cleared by 'C', like the counters at 16..31)
+  --   128..133 0 (for the generator's measurement sequence, step F2 of docs/fir-plan.md)
+  --   134..227 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
+    constant TAPS_U : unsigned(15 downto 0) := to_unsigned(N_TAPS, 16);
   begin
     a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
-    a(1) := '0' & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
+    a(1) := late_q & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
     a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
     a(3) := "00" & act2 & act1 & '0' & byp & std_logic_vector(sel);
     for i in 0 to 3 loop
@@ -691,12 +755,21 @@ begin
       a(44 + i) := std_logic_vector(cmd_bad(8 * i + 7 downto 8 * i));
       a(56 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
       a(60 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
-      a(76 + i) := eq_crc(8 * i + 7 downto 8 * i);
-      a(80 + i) := std_logic_vector(eq_commits(8 * i + 7 downto 8 * i));
+      a(76 + i) := eq_st.crc(8 * i + 7 downto 8 * i);
+      a(80 + i) := std_logic_vector(eq_st.commits(8 * i + 7 downto 8 * i));
+      a(92 + i) := eq_st.fcrc0(8 * i + 7 downto 8 * i);
+      a(96 + i) := eq_st.fcrc1(8 * i + 7 downto 8 * i);
+      a(100 + i) := std_logic_vector(eq_st.seals(8 * i + 7 downto 8 * i));
+      a(107 + 4 * i) := (others => '0');                      -- top bytes of the peaks
+      a(120 + i) := std_logic_vector(n_satout(8 * i + 7 downto 8 * i));
+      a(124 + i) := std_logic_vector(n_satnode(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 1 loop
       a(68 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
       a(70 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
+      a(86 + i) := std_logic_vector(TAPS_U(8 * i + 7 downto 8 * i));
+      a(88 + i) := std_logic_vector(eq_st.d_a(8 * i + 7 downto 8 * i));
+      a(90 + i) := std_logic_vector(eq_st.d_b(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 4 loop
       a(48 + i) := cs_q(8 * i + 7 downto 8 * i);
@@ -710,11 +783,18 @@ begin
     a(67) := "0000" & std_logic_vector(g_k_b(11 downto 8));
     for i in 0 to 2 loop
       a(72 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
+      a(104 + i) := std_logic_vector(pk_in_a(8 * i + 7 downto 8 * i));
+      a(108 + i) := std_logic_vector(pk_in_b(8 * i + 7 downto 8 * i));
+      a(112 + i) := std_logic_vector(pk_out_a(8 * i + 7 downto 8 * i));
+      a(116 + i) := std_logic_vector(pk_out_b(8 * i + 7 downto 8 * i));
     end loop;
     a(75) := "0000" & std_logic_vector(to_unsigned(EQ_KIND, 1))
              & std_logic_vector(to_unsigned(EQ_SL, 3));
-    a(84) := "0000" & eq_change & eq_open & eq_bank & eq_bypass;
-    a(85) := (others => '0');
+    a(84) := eq_st.fopen & eq_st.opn & eq_st.src & eq_st.change & eq_st.bank & eq_st.tap;
+    a(85) := std_logic_vector(to_unsigned(LAT_PERIODS, 4)) & '0' & eq_st.fbank & eq_st.fvalid;
+    for i in 128 to 133 loop
+      a(i) := (others => '0');
+    end loop;
     for i in 0 to LEN_SENS - 1 loop
       a(LEN_STATUS - LEN_SENS + i) := sens(8 * i + 7 downto 8 * i);
     end loop;
@@ -724,7 +804,8 @@ begin
   ---------------------------------------------------------------------------
   -- Record sender: snapshot -> shift register -> UART transmitter (one for both TX pins)
   ---------------------------------------------------------------------------
-  snap <= stat_pend and not rec_on and not rst;
+  snap_i <= stat_pend and not rec_on and not rst;
+  snap   <= snap_i;
 
   p_rec : process (clk)
     variable b : byte_t;

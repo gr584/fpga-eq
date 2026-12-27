@@ -1,7 +1,8 @@
 -- Simulation of the board core (rtl/system/eq_board_core.vhd; the clock tile, the
 -- reset and the output serializers of cmoda7_top replaced by the testbench clock and
 -- reset). The core's EQ is rtl/eq's, 2^G_EQ_STAGE_LOG2 biquads per channel (default 5,
--- as built), in bypass except in the 'eq' test.
+-- as built) behind a small FIR (G_FIR_SEGS * 2^G_FIR_SEG_LOG2 taps, delay after a reset
+-- G_FIR_D), on its dry tap except in the tests 'eq', 'bypass' and 'fir'.
 --
 -- The core's UART output is received here with ideal bit timing (1 Mbaud, sampled in
 -- the middle of each bit, stop bit checked) and written to uart.txt, one byte per line
@@ -43,11 +44,20 @@
 --              (port 2) half a byte later; at G_P_T3_US 'N' 0 (port 1) and a frame with a
 --              bad checksum (port 2) at the same time; 'T' on port 2 at G_P_T4_US and on
 --              port 1 at G_P_T5_US (status records on request)
---   eq         'I' 3; at G_EQ_T1_US 'Y' 0 (bypass off) and an EQ upload from G_EQ_FILE
---              (written by the pre_config: the 'A' data, the word count, the words, the
---              CRC): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
---              be rejected ('A' 0, 'D', 'X'); 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets
---              the EQ's size
+--   eq         'I' 3; at G_EQ_T1_US 'Y' 0, which must be rejected before the first commit,
+--              and an EQ upload from G_EQ_FILE (written by the pre_config: one "letter data"
+--              per line): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
+--              be rejected ('A' 0, 'D', 'X'); 'Y' 0 with a fade, when the commit's change is
+--              over; 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets the EQ's size
+--   fir        'I' 16#13#, silence; at G_BY_T1_US the commands of G_EQ_FILE up to its first 'Y':
+--              a FIR upload, an EQ upload with the FIR as its source, 'Y' 0; at G_BY_T2_US
+--              white noise; at G_BY_T3_US the rest of the file, an upload of F1, and a long
+--              press of the button (the dry tap): with G_BTN_IN_CHG during a tap change ('Y' 2
+--              with a fade, sent first), else so that it becomes due while a 'J' is in work;
+--              'T' at the end
+--   saturate   'I' 16#13#; the commands of G_EQ_FILE in five parts, each up to a 'T', from
+--              G_BY_T1_US on, G_SAT_US apart: two EQs that saturate, with noise and silence; a
+--              late sample (forced into the core); 'C'
 --   mute       'I' 3; 'M' with mute on at G_MT_T1_US and off at G_MT_T2_US, both with fade
 --              code G_MT_CODE, each followed by a 'T' whose record must show it at once
 --   records    'I' 3; 'T' twice back to back at G_RQ_T1_US, while a periodic record is
@@ -126,6 +136,11 @@ entity tb_selftest is
     G_BY_T3_US  : natural := 17500;
     G_BY_T4_US  : natural := 21500;
     G_MT_CODE   : natural := 6;
+    G_BTN_IN_CHG : boolean := false;
+    G_SAT_US    : natural := 8000;
+    G_FIR_SEG_LOG2 : positive := 5;
+    G_FIR_SEGS  : positive := 2;
+    G_FIR_D     : natural := 16;
     -- the Cmod A7's clock plan D: 90.624 MHz (1888 * 48 kHz), 1888 clocks per output,
     -- four output bits per clock (the status record's clock tells the host the divider)
     G_PLAN_D    : boolean := false
@@ -142,6 +157,7 @@ architecture tb of tb_selftest is
   constant BAUD    : natural := 1_000_000;
   constant T_BIT   : time := 1 sec / BAUD;
   constant BTN_LOG2 : natural := 4;
+  constant BTN_LONG : natural := 8;
   constant SINE_AMP : real := 7476354.0;               -- -1 dBFS, as the generator's
 
   signal clk       : std_logic := '0';
@@ -175,7 +191,9 @@ architecture tb of tb_selftest is
   signal tst_go    : std_logic;
   signal tst_len   : unsigned(23 downto 0);
   signal n_tst     : natural := 0;
-  signal byp_dist  : natural := 0;         -- clocks from a received frame to dp_valid
+  signal press_at  : time := 0 ns;         -- 'fir': p_press, which drives btn_p
+  signal btn_p     : std_logic := '1';
+  signal byp_dist  : natural := 0;         -- clocks from a received frame to T_IN
 begin
 
   p_clk : process
@@ -193,10 +211,11 @@ begin
       G_CLK_HZ => CLK_HZ, G_FS_CODE => G_FS_CODE, G_PPM => G_PPM, G_BAUD => BAUD,
       G_INPUT => G_INPUT, G_STATUS_LOG2 => 7, G_BTN_LOG2 => BTN_LOG2, G_HEART_BIT => 4,
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
-      G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2,
+      G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_BTN_LONG => BTN_LONG,
+      G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2, G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D,
       G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
     port map (
-      clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n,
+      clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n and btn_p,
       spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,
       sens => sens, snap => snap, tst_go => tst_go, tst_len => tst_len);
 
@@ -217,7 +236,7 @@ begin
   -- External S/PDIF sources on inputs 1 (JA-1) and 2 (DIP pin 21)
   p_dist : process (clk)
     alias fr is << signal .tb_selftest.dut.u_sys.fr_valid : std_logic >>;
-    alias dp is << signal .tb_selftest.dut.u_sys.dp_valid : std_logic >>;
+    alias dp is << signal .tb_selftest.dut.u_sys.t_in : std_logic >>;
     variable n : natural := 0;
   begin
     if rising_edge(clk) then
@@ -451,8 +470,31 @@ begin
     variable t0 : time;
     file fe     : text;
     variable le : line;
-    variable w  : integer;
-    variable n_w : natural;
+    variable c, w : integer;
+
+    -- the commands of G_EQ_FILE, up to the next `last` (sent too); ' ' 0 waits d microseconds
+    procedure send_part(last : character) is
+    begin
+      while not endfile(fe) loop
+        readline(fe, le);
+        read(le, c);
+        read(le, w);
+        if c = 32 then
+          wait for w * 1 us;
+        else
+          send_cmd(character'val(c), std_logic_vector(to_signed(w, 32)));
+        end if;
+        exit when character'val(c) = last;
+      end loop;
+    end procedure;
+    procedure send_file is
+    begin
+      file_open(fe, output_path & G_EQ_FILE, read_mode);
+      send_part(NUL);
+      file_close(fe);
+    end procedure;
+
+    alias core_late   is << signal .tb_selftest.dut.late : std_logic >>;
   begin
     test_runner_setup(runner, runner_cfg);
     rst <= '1';
@@ -528,26 +570,14 @@ begin
         wait_until_us(G_RUN_US);
       elsif run("eq") then
         wait_until_us(G_EQ_T1_US);
-        send_cmd('Y', 0);
-        file_open(fe, output_path & G_EQ_FILE, read_mode);
-        readline(fe, le);
-        read(le, w);
-        send_cmd('A', std_logic_vector(to_signed(w, 32)));
-        readline(fe, le);
-        read(le, n_w);
-        for i in 1 to n_w loop
-          readline(fe, le);
-          read(le, w);
-          send_cmd('D', std_logic_vector(to_signed(w, 32)));
-        end loop;
-        readline(fe, le);
-        read(le, w);
-        file_close(fe);
-        send_cmd('X', std_logic_vector(to_signed(w, 32)));
+        send_cmd('Y', 0);                  -- rejected: nothing committed yet
+        send_file;                         -- (w is the last command's data: the 'X')
         send_cmd('T', 0);
         send_cmd('A', 0);
         send_cmd('D', 0);
         send_cmd('X', std_logic_vector(to_signed(w, 32)));   -- incomplete: rejected
+        wait for 7 ms;                     -- the commit's fade (256 samples)
+        send_cmd('Y', 16#40#);
         wait_until_us(G_EQ_T2_US);
         send_cmd('Y', 1);
         wait_until_us(G_RUN_US);
@@ -562,22 +592,8 @@ begin
         send_cmd('W', 3);
         wait_until_us(G_BY_T2_US);
         send_cmd('W', 5);
+        send_file;
         send_cmd('Y', 0);
-        file_open(fe, output_path & G_EQ_FILE, read_mode);
-        readline(fe, le);
-        read(le, w);
-        send_cmd('A', std_logic_vector(to_signed(w, 32)));
-        readline(fe, le);
-        read(le, n_w);
-        for i in 1 to n_w loop
-          readline(fe, le);
-          read(le, w);
-          send_cmd('D', std_logic_vector(to_signed(w, 32)));
-        end loop;
-        readline(fe, le);
-        read(le, w);
-        file_close(fe);
-        send_cmd('X', std_logic_vector(to_signed(w, 32)));
         wait_until_us(G_BY_T3_US);
         check(byp_dist > 32 and byp_dist < 1888 - 32,
               "bypass: the source's frames arrive " & integer'image(byp_dist)
@@ -589,6 +605,40 @@ begin
         send_cmd('I', 3);
         send_cmd('W', 0);
         send_cmd('Y', 1);
+        wait_until_us(G_RUN_US);
+      elsif run("fir") then
+        send_cmd('W', 5);
+        send_cmd('I', 16#13#);
+        wait_until_us(G_BY_T1_US);
+        file_open(fe, output_path & G_EQ_FILE, read_mode);
+        send_part('Y');
+        wait_until_us(G_BY_T2_US);
+        send_cmd('W', 3);
+        wait_until_us(G_BY_T3_US);
+        if G_BTN_IN_CHG then
+          send_cmd('Y', 16#62#);
+        end if;
+        press_at <= now + 700 us;            -- (p_press waits for a 'J' from then on)
+        send_part(NUL);
+        file_close(fe);
+        wait_until_us(G_BY_T4_US);
+        send_cmd('T', 0);
+        wait_until_us(G_RUN_US);
+      elsif run("saturate") then
+        send_cmd('W', 5);
+        send_cmd('I', 16#13#);
+        file_open(fe, output_path & G_EQ_FILE, read_mode);
+        for i in 0 to 4 loop
+          wait_until_us(G_BY_T1_US + i * G_SAT_US);
+          if i = 2 then
+            wait until rising_edge(clk);
+            core_late <= force '1';
+            wait until rising_edge(clk);
+            core_late <= release;
+          end if;
+          send_part('T');
+        end loop;
+        file_close(fe);
         wait_until_us(G_RUN_US);
       elsif run("mute") then
         wait_until_us(G_MT_T1_US);
@@ -630,6 +680,34 @@ begin
     done <= true;
     wait for 10 ns;
     test_runner_cleanup(runner);
+  end process;
+
+  -- 'fir': the long press, BTN_LONG samples of the button long. During a tap change, or so that
+  -- the request comes about 16 clocks into the 33 in which the EQ works on a 'J': the frames
+  -- come 70 us apart, the button is sampled every 16 clocks, 2 clocks late.
+  p_press : process
+    alias core_e_busy  is << signal .tb_selftest.dut.e_busy : std_logic >>;
+    alias core_btn_dry is << signal .tb_selftest.dut.btn_dry : std_logic >>;
+    alias core_b_go    is << signal .tb_selftest.dut.b_go : std_logic >>;
+    constant CK : time := 1 fs * T_CLK;
+    constant HELD : natural := BTN_LONG * 2 ** BTN_LOG2;
+  begin
+    wait until press_at > 0 ns;
+    if not G_BTN_IN_CHG then
+      wait for press_at - now;
+      wait until rising_edge(core_e_busy);
+      wait for 70 us - (HELD - 21) * CK;
+    end if;
+    btn_p <= '0';
+    wait until rising_edge(clk) and core_btn_dry = '1';
+    if not G_BTN_IN_CHG then
+      check_equal(core_e_busy, '1', "the button's request comes while a word is in work");
+    end if;
+    check_equal(core_b_go, '0', "the button's request waits");
+    btn_p <= '1';
+    wait until rising_edge(clk) and core_b_go = '1';
+    info("the button's request waited until " & time'image(now));
+    wait;
   end process;
 
   test_runner_watchdog(runner, 100 ms);

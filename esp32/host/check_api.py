@@ -7,7 +7,8 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the latest record as received (hex, from the C encoder) parses with selftest_proto's
   Parser, and the firmware's decoding of it (C) matches field by field;
 - the command frames the firmware sends equal selftest_proto.command();
-- PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests;
+- PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests; the bypass
+  can't go off before the first upload after a reset;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
@@ -17,8 +18,9 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 On the real FPGA (UART) the same checks apply, but they change its input, bypass, mute
 and EQ.
 The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
-on, and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input,
-bypass and mute are set back. The EQ from before the run is lost (the FPGA can't be asked for it).
+on (its gain is 1), and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input,
+bypass and mute are set back. The EQ from before the run is lost (the FPGA can't be asked for it), and a
+FIR that played is switched out.
 --lock-test also drops the PLL's lock on purpose (three times), which stops the audio and
 resets every setting but the mute, which must stay on through it.
 """
@@ -39,6 +41,7 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "host"), str(ROOT)]
 import selftest_proto as sp  # noqa: E402
 from model import eq_iir  # noqa: E402
+from model.eq_fir import D_RESET  # noqa: E402
 
 failures = 0
 
@@ -290,8 +293,38 @@ def check_input(api: Api) -> None:
     check(code == 400, "PUT /api/input with broken JSON refused (400)")
 
 
+def flat_eq(n: int) -> tuple[list, str]:
+    """The commands that load a flat EQ (n words) with clear, and its CRC. Its source is the
+    delayed input: a FIR that plays would be too loud with the unity gain."""
+    img = eq_iir.bank_image(eq_iir.ChannelEq(), eq_iir.ChannelEq(), n.bit_length() - 6,
+                            (sp.SRC_DLY, D_RESET, D_RESET))
+    crc = sp.eq_crc(img)                                                # n = 2^(stages + 5)
+    return [("A", 1)] + [("D", w) for w in img] + [("X", crc)], f"{crc:08x}"
+
+
+def settle(api: Api) -> dict:
+    """Wait for the end of a change, which refuses the next one; returns the status's `fpga`."""
+    for _ in range(20):
+        fpga = api.call("GET", "/api/status")[1]["fpga"]
+        if not fpga["eq"]["change_running"]:
+            break
+        time.sleep(0.05)
+    return fpga
+
+
 def check_bypass(api: Api) -> None:
+    eq = settle(api)["eq"]
+    if eq["commits"] == 0:
+        code, ans = api.call("PUT", "/api/bypass", {"bypass": False})
+        check(code == 409 and "no EQ" in ans["error"],
+              f"PUT /api/bypass False before the first upload refused (409): {ans.get('error')}")
+        check(settle(api)["eq"]["bypass"], "  and the bypass is still on")
+    if eq["bank_words"]:
+        cmds, crc = flat_eq(eq["bank_words"])
+        upload(api, cmds)
+        check(settle(api)["eq"]["crc"] == crc, "a flat EQ is loaded")
     for on in (False, True, False):
+        settle(api)
         code, st = api.call("PUT", "/api/bypass", {"bypass": on})
         check(code == 200 and st["fpga"]["eq"]["bypass"] == on, f"PUT /api/bypass {on}")
     check(last_commands(api)[-2:] == [sp.command("Y", 0).hex(), sp.command("T").hex()],
@@ -329,20 +362,24 @@ def check_upload(api: Api) -> None:
     check(n > 0, f"EQ kind {eq['kind']}: {n} words per bank upload")
     if n == 0:
         return          # not a Cmod A7: no upload goes to it
+    settle(api)
     code, st = api.call("PUT", "/api/bypass", {"bypass": True})
     if code != 200 or not st["fpga"]["eq"]["bypass"]:
         check(False, "bypass on before the random EQ: not set, so no upload")
         return
     rng = random.Random(1)
     words = [rng.getrandbits(32) for _ in range(n)]
+    for ch in (0, 1):       # not random: keep the source and the delays, unity gain in the bypass
+        i = 2 * eq_iir.coef_addr(0, ch, 0, eq_iir.K_PATH, n.bit_length() - 6)
+        words[i:i + 4] = [0, 0, eq_iir.UNITY_GAIN & 0xFFFFFFFF, eq_iir.UNITY_GAIN >> 32]
     crc = sp.eq_crc(words)
-    body = [("A", 0)] + [("D", w) for w in words]
+    body = [("A", 1)] + [("D", w) for w in words]       # with clear: it may be the first one
 
     def counters(rec):
         return rec["commands"]["accepted"], rec["commands"]["rejected"], rec["eq"]["commits"]
 
     time.sleep(0.3)         # a record newer than every command so far (one comes per 21 ms)
-    before = api.call("GET", "/api/status")[1]["fpga"]
+    before = settle(api)
     ok0, bad0, com0 = counters(before)
     code, rec = upload(api, body + [("X", crc)])
     check(code == 200, f"upload of a whole bank ({n} words) answered")
@@ -354,6 +391,7 @@ def check_upload(api: Api) -> None:
         check(bad1 == bad0 and ok1 - ok0 == n + 3,
               f"  all {n + 3} commands accepted (A, {n} D, X, T)")
 
+    settle(api)
     code, rec = upload(api, body + [("X", crc ^ 1)])
     check(code == 200 and rec["eq"]["crc"] == f"{crc:08x}"
           and rec["commands"]["rejected"] - bad1 == 1,
@@ -386,12 +424,9 @@ def restore(api: Api, before: dict) -> None:
     flat = True
     if n:
         step("bypass on", "PUT", "/api/bypass", {"bypass": True}, lambda f: f["eq"]["bypass"])
-        flat_ch = eq_iir.ChannelEq()
-        img = eq_iir.bank_image(flat_ch, flat_ch, n.bit_length() - 6)       # 2^(n + 5) words
-        crc = sp.eq_crc(img)
-        cmds = [["A", 1]] + [["D", w] for w in img] + [["X", crc]]
+        cmds, crc = flat_eq(n)
         flat = step("a flat EQ", "POST", "/api/debug/commands", {"commands": cmds},
-                    lambda f: f["eq"]["crc"] == f"{crc:08x}")
+                    lambda f: f["eq"]["crc"] == crc)
     step(f"input {before['input']}", "PUT", "/api/input", {"input": before["input"]},
          lambda f: f["input"] == before["input"])
     if not flat:

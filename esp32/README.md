@@ -38,7 +38,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
-| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ uploads (whole bank, CRC-32) |
+| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ uploads (whole bank, CRC-32, clear for the first one after a reset); has no FIR and rejects its commands |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
@@ -119,7 +119,7 @@ part for the address.
 | `GET /api/status` | everything the page shows ([fields below](#the-status)) |
 | `GET /api/events` | what happened ([fields below](#the-events)) |
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
-| `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass |
+| `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass. After a reset of the FPGA it can't go off until an EQ has been uploaded (**409**, with this reason) |
 | `PUT /api/mute` `{"mute": true\|false}` | silences the output or lets it sound again, faded over 1024 samples (21.3 ms); the FPGA keeps it through a lock loss, but not through a power-down |
 | `GET /api/debug/record` | the latest record as received (hex) and decoded (`decoded`, `sensors`, and `lock_loss`: the stored loss in this record, `null`: an empty slot), the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |

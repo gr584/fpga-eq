@@ -2,19 +2,22 @@
 
 S/PDIF source (testbench spdif_tx, own clock) -> eq_rx_asrc (98.304 MHz, the
 simulation default; the _planD configurations: the Cmod A7's clock plan D at
-90.624 MHz) -> logged output stream and spdif_o. The EQ in eq_rx_asrc stays in bypass
-after reset except in the `eq` configurations, which upload one stage (a -6 dB peak at
-1 kHz, Q 0.7) and a gain of 0.5 into both channels through the EQ commands and switch
-the bypass off: there the expected level is the quantized filter's response at the
-tone frequency (from model/eq_iir.py) instead of the source's, and the analysis starts
-EQ_SETTLE outputs after the unmute: the unmute is a hard step (the source's sine starts
-mid-wave), and the filter rings on it for a few dozen outputs, as any filter would. The
-post_check analyses the logs (out.txt, spdif_o.txt):
+90.624 MHz) -> logged output stream and spdif_o. The EQ in eq_rx_asrc (here with a FIR of
+2 x 32 taps and D = 16, except in `fir_full`) stays on its dry tap after reset except in
+the `eq` configurations, which upload one stage (a -6 dB peak at 1 kHz, Q 0.7) and a gain of
+0.5 into both channels through the EQ commands and select the chain, and in the `fir` ones,
+which put a FIR in front of that: there the expected level is the quantized filters'
+response at the tone frequency (from model/eq_iir.py, fir_coef.py) instead of the source's,
+and the analysis starts EQ_SETTLE outputs after the unmute: the unmute is a hard step (the
+source's sine starts mid-wave), and the filters ring on it for a few dozen outputs, as any
+filter would. `fir_full` has the board's FIR (8 x 1,024 taps, D = 1,024). The post_check
+analyses the logs (out.txt, spdif_o.txt); an output n belongs to the mute and lock state D
+outputs before, and it is taken as valid from D outputs after the unmute on:
 
-  * muting: every output produced while muted is zero (muted at this output and the
-    previous one: the EQ outputs a sample 667 clocks after the ASRC computed it, so a
-    mute that starts in between is logged with the last unmuted sample); output is
-    muted before the first lock and after the line dies (unplug) or the rate changes;
+  * muting: every output that belongs to a muted input is zero (muted at the output it
+    came in with and at the previous one: the EQ takes a sample some clocks after the
+    ASRC computed it); output is muted before the first lock and after the line dies
+    (unplug) or the rate changes;
   * after lock (+ SETTLE outputs): THD+N <= -90 dB per channel over 1024 outputs
     (384 after a replug / rate change), measured as the band-limited (20 Hz..20 kHz)
     residual of a sine fit (model.analysis.thdn_fit_db: nothing near the tone is
@@ -37,7 +40,9 @@ import numpy as np
 
 from model import analysis as an
 from model import eq_iir
+from model import fir_coef as fc
 from model import spdif
+from model.eq_fir import CHAIN, F0
 
 FS_OUT = 48000.0                     # clk / 2048 at 98.304 MHz, clk / 1888 at 90.624 MHz
 AMP = 10 ** (-1 / 20) * 8388607.0    # must match tb_eq_system.AMP
@@ -58,14 +63,22 @@ CS_SYS = (1 << 2) | (1 << 25) | (1 << 32) | (1 << 33) | (1 << 35)
 FAST = dict(G_KP_LAST=10, G_DWELL_OFS=1)
 
 
-def _load(out: Path):
+D_SMALL = 16                         # tb_eq_system's G_FIR_D
+FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=1024)      # as on the board
+
+
+def _load(out: Path, delay: int = D_SMALL):
+    """The log, each output with the state (mute, locks, phase) `delay` outputs before it, when
+    its input came in; raw: the outputs as they came."""
     d = np.loadtxt(out / "out.txt", dtype=np.int64, ndmin=2)
-    return dict(a=d[:, 0], b=d[:, 1], mute=d[:, 2], mute_prev=d[:, 3], rxl=d[:, 4],
-                trk=d[:, 5], phase=d[:, 6], nonaudio=d[:, 7])
+    k = len(d) - delay
+    return dict(raw=(d[:, 0], d[:, 1]), a=d[delay:, 0], b=d[delay:, 1], mute=d[:k, 2],
+                mute_prev=d[:k, 3], rxl=d[:k, 4], trk=d[:k, 5], phase=d[:k, 6], nonaudio=d[:k, 7])
 
 
-# The `eq` configurations: stage 0 of both channels and the gain word.
+# The `eq` and `fir` configurations: stage 0 of both channels and the gain word, and the FIR.
 EQ_FILE = "eq_upload.txt"
+FIR_TAIL = 512
 EQ_SETTLE = 200      # outputs skipped after the unmute (pole radius 0.876: 0.876^200 ~ 3e-12)
 
 
@@ -74,8 +87,19 @@ def _eq_channel():
     return m.ChannelEq([m.stage_words(m.peak(1000.0, 0.7, -6.0))], m.gain_word(0.5))
 
 
-def _eq_gain(f: float) -> float:
-    """Linear gain of the `eq` configuration's EQ at f (quantized words, exact)."""
+def _fir_taps(delay: int):
+    """(taps, scale) of the `fir` configurations: main peak at `delay`; it ends FIR_TAIL taps
+    later at most, so that it has settled when the analysis begins."""
+    h = fc.example_filter(min(4 * delay, delay + FIR_TAIL), delay)
+    s = fc.scale(h)
+    return fc.quantize(h, s), s
+
+
+def _eq_gain(f: float, fir_delay: int = 0) -> float:
+    """Linear gain at f of the `eq` configuration's EQ, or of the FIR and it (quantized words,
+    exact)."""
+    if fir_delay:
+        return _eq_gain(f) * float(abs(fc.fir_response(_fir_taps(fir_delay)[0], [f])[0]))
     from scipy.signal import freqz
     m = eq_iir
     ch = _eq_channel()
@@ -84,16 +108,23 @@ def _eq_gain(f: float) -> float:
     return float(abs(h[0])) * ch.gain / m.UNITY_GAIN
 
 
-def _eq_pre():
-    """Writes the upload for tb_eq_system's p_eq: start data, word count, words, CRC,
-    bypass data (0: off); 32-bit values as signed integers."""
+def _eq_pre(fir_delay: int = 0, n_taps: int = 64):
+    """Writes the commands for tb_eq_system's p_eq: a FIR upload into F0 if fir_delay is given,
+    the EQ with clear, and the chain tap."""
     def pre(output_path: str) -> bool:
         m = eq_iir
-        img = m.bank_image(_eq_channel(), _eq_channel())
-        s32 = [w - (1 << 32) if w & 0x80000000 else w for w in img]
-        crc = m.bank_crc(img)
-        vals = [1, len(img), *s32, crc - (1 << 32) if crc & 0x80000000 else crc, 0]
-        (Path(output_path) / EQ_FILE).write_text("\n".join(map(str, vals)) + "\n")
+        cmds = []
+        path = (0, 0, 0)
+        if fir_delay:
+            t, _ = _fir_taps(fir_delay)
+            w = fc.fir_image(t, t, n_taps)
+            cmds += [("H", 0), *(("J", x) for x in w), ("Z", fc.fir_crc(0, w))]
+            path = (F0, fir_delay, fir_delay)
+        img = m.bank_image(_eq_channel(), _eq_channel(), path=path)
+        cmds += [("A", m.start_data(clear=True)), *(("D", x) for x in img), ("X", m.bank_crc(img)),
+                 ("Y", fc.tap_data(CHAIN))]
+        (Path(output_path) / EQ_FILE).write_text("".join(
+            f"{ord(c)} {x - (1 << 32) if x & 0x80000000 else x}\n" for c, x in cmds))
         return True
     return pre
 
@@ -180,7 +211,7 @@ def _check_spdif_out(out: Path, d: dict) -> bool:
     # number of frames (the tx takes the newest output at its next frame start).
     sa = np.array([a.sample for a, _ in fr], dtype=np.int64)
     sb = np.array([b.sample for _, b in fr], dtype=np.int64)
-    ya, yb = d["a"], d["b"]
+    ya, yb = d["raw"]
     nz = np.flatnonzero(ya)
     if len(nz) == 0:
         print("  spdif_o: output stream is all zeros")
@@ -203,20 +234,25 @@ def _check_spdif_out(out: Path, d: dict) -> bool:
     return ok
 
 
-def _check(test: str, ppm_last: float, eq: bool = False):
+def _check(test: str, ppm_last: float, eq: bool = False, fir: bool = False, delay: int = D_SMALL):
     def post(output_path: str) -> bool:
         out = Path(output_path)
-        d = _load(out)
+        d = _load(out, delay)
         n = len(d["a"])
         ok = True
         live = (d["rxl"] == 1) & (d["trk"] == 1) & (d["mute"] == 0)
         # 1) muted outputs are zero
-        # mute at this output's clock and at the previous output: the output comes from
-        # the EQ, 667 clocks after the ASRC computed it, so a mute that starts in
-        # between is logged with a sample computed before it (one output of grace)
+        # mute at this output's clock and at the previous output: the log line comes some
+        # hundred clocks after the EQ took the sample, so a mute that starts in between is
+        # logged with a sample taken before it (one output of grace)
         mp = np.concatenate([[1], d["mute"][:-1]])
         m = (d["mute"] == 1) & (d["mute_prev"] == 1) & (mp == 1)
-        bad = np.flatnonzero(m & ((d["a"] != 0) | (d["b"] != 0)))
+        if fir:         # it answers before its main peak: silence until the first input
+            k = int(np.argmax(live))
+            m[k:] = False
+            bad = np.flatnonzero((d["raw"][0][:k] != 0) | (d["raw"][1][:k] != 0))
+        else:
+            bad = np.flatnonzero(m & ((d["a"] != 0) | (d["b"] != 0)))
         print(f"{n} outputs logged, {int(m.sum())} muted, {len(bad)} muted but non-zero")
         ok &= len(bad) == 0
         # 2) muted until the first lock
@@ -224,7 +260,8 @@ def _check(test: str, ppm_last: float, eq: bool = False):
         if first == 0 or first == n:
             print(f"first unmuted output at {first}: expected a muted start, then lock")
             ok = False
-        ok &= bool(np.all(d["a"][:first] == 0) and np.all(d["b"][:first] == 0))
+        if not fir:
+            ok &= bool(np.all(d["a"][:first] == 0) and np.all(d["b"][:first] == 0))
         # 3) the analysed stretch: from the last lock (phase 0 for tone, 2 otherwise)
         ph = 0 if test == "tone" else 2
         sel = np.flatnonzero((d["phase"] == ph) & live)
@@ -262,12 +299,13 @@ def _check(test: str, ppm_last: float, eq: bool = False):
                   f"(first at {k0 + int(np.argmin(live[tail]))})")
             ok = False
         if eq:
-            k0 += EQ_SETTLE
-            print(f"EQ: analysis from output {k0}, {EQ_SETTLE} outputs after the unmute")
+            settle = FIR_TAIL + EQ_SETTLE if delay >= FIR_TAIL else EQ_SETTLE
+            k0 += settle
+            print(f"EQ: analysis from output {k0}, {settle} outputs after the unmute")
         print(f"analysed lock at output {k0}; {n - k0} outputs after it")
         for ch, key, f0 in (("A", "a", TONES[0]), ("B", "b", TONES[1])):
             f_exp = f0 * (1 + ppm_last * 1e-6)
-            ok &= _check_tone(d[key][k0:], ch, f_exp, n - k0, _eq_gain(f_exp) if eq else 1.0)
+            ok &= _check_tone(d[key][k0:], ch, f_exp, n - k0, _eq_gain(f_exp, delay if fir else 0) if eq else 1.0)
         ok &= _check_spdif_out(out, d)
         return bool(ok)
     return post
@@ -356,8 +394,8 @@ def configure(vu, lib, root):
     tb = lib.test_bench("tb_eq_system")
     # Run time (GHDL mcode ~0.27 ms of signal per second): lock 3-5 ms + 1064 outputs
     # (22 ms) -> 100-125 s per tone test (88.2/96 kHz slowest); NVC ~10 s.
-    n_out = SETTLE + N_ANALYSE + 8
-    n_short = SETTLE + N_SHORT + 8
+    n_out = SETTLE + N_ANALYSE + 8 + D_SMALL
+    n_short = SETTLE + N_SHORT + 8 + D_SMALL
     # +/-200 ppm at every rate; 96 kHz also at 0 ppm (exactly 1024 clocks per input
     # sample: the timestamp rounding error is constant, the tracker's worst case).
     for fs, ppm in ((44100, 200), (44100, -200), (48000, 200), (48000, -200),
@@ -380,6 +418,20 @@ def configure(vu, lib, root):
                       G_EQ_FILE=EQ_FILE),
         pre_config=_eq_pre(),
         post_check=_check("tone", 200, eq=True))
+    # The FIR in front of it, small and as on the board (clock plan D, 8 x 1,024 taps).
+    tb.test("tone").add_config(
+        name="48000Hz_+200ppm_fir",
+        generics=dict(G_FS_HZ=48000, G_PPM=200, G_N_OUT=n_out + EQ_SETTLE, **FAST,
+                      G_EQ_FILE=EQ_FILE),
+        pre_config=_eq_pre(D_SMALL),
+        post_check=_check("tone", 200, eq=True, fir=True))
+    d_full = FULL_FIR["G_FIR_D"]
+    tb.test("tone").add_config(
+        name="44100Hz_-200ppm_fir_full_planD",
+        generics=dict(G_FS_HZ=44100, G_PPM=-200, G_N_OUT=SETTLE + N_SHORT + 8 + d_full + FIR_TAIL + EQ_SETTLE,
+                      G_EQ_FILE=EQ_FILE, G_PLAN_D=True, **FULL_FIR, **FAST),
+        pre_config=_eq_pre(d_full, 8192),
+        post_check=_check("tone", -200, eq=True, fir=True, delay=d_full))
     tb.test("unplug").add_config(
         name="48000Hz_+100ppm",
         generics=dict(G_FS_HZ=48000, G_PPM=100, G_N_OUT=n_short, **FAST),

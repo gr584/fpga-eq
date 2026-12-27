@@ -1,29 +1,32 @@
 -- Bit-exact replay of a model vector file through the Cmod A7's IIR EQ engine (eq_iir).
 --
--- File (written by model.eq_iir.write_vectors in the VUnit pre_config, see
+-- File (written by model.eq_fir.write_vectors in the VUnit pre_config, see
 -- vunit_cfg.py), one operation per line, decimal integers; a 48-bit word is given as
 -- hi (bits 47..32, signed) and lo (bits 31..0 as a signed 32-bit integer):
 --   0 addr hi lo                coefficient write while the engine is idle
 --   1 addr hi lo                coefficient write during the next sample's computation
 --                               (at a random clock while busy)
---   2 a b ya yb bank byp chg    sample: in_valid with in_a = a, in_b = b; expect out_a =
---                               ya, out_b = yb at out_valid, and cur_bank = bank,
---                               cur_byp = byp, sw_busy = chg after the in_valid clock
---   3                           reset: rst for 2 clocks
---   4 sw byp clr warm fade late ok   change request: sw_req with sw_bank = sw, sw_byp =
---                               byp, ... at a random clock in the idle gap before the
+--   2 (hi lo) x 4  dry x 4  ya yb bank tap chg sn so
+--                               sample: in_valid, in_n0 and in_dry of the four streams;
+--                               expect out_a = ya, out_b = yb, sat_node = sn, sat_out = so
+--                               at out_valid, and cur_bank = bank, cur_tap = tap, sw_busy =
+--                               chg after the in_valid clock
+--   3                           reset: rst for 2 clocks; clears `committed`
+--   4 sw tap clr warm fade late ok   change request: sw_req with sw_bank = sw, sw_tap =
+--                               tap, ... at a random clock in the idle gap before the
 --                               next sample, or (late = 1) on the clock of its in_valid.
 --                               ok = 0: the engine is busy and must ignore it (sw_busy =
 --                               '1' on that clock)
---   5 sw byp clr warm fade ok   the same, at a random clock during the computation of
+--   5 sw tap clr warm fade ok   the same, at a random clock during the computation of
 --                               the sample on the line before (still before the next
 --                               in_valid)
+--   6 bank c                    committed(bank) = c, while the engine is idle
 --
 -- Per sample the testbench also checks: out_valid comes exactly LAT = 20N + 27 clocks
 -- after in_valid; busy is '1' from the clock after in_valid up to the clock before
--- out_valid; in_a / in_b are needed only on the in_valid clock (they change right
--- after); G_POKE: in_valid pulses while busy are ignored; out_valid never pulses at
--- any other time. Between samples the engine idles 0..G_GAP clocks (random).
+-- out_valid; in_n0 and in_dry are needed only on the 8 clocks after in_valid (they are
+-- inverted later); G_POKE: in_valid pulses while busy are ignored; out_valid and
+-- the sat_* never pulse at any other time. Between samples the engine idles 0..G_GAP clocks (random).
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -34,6 +37,7 @@ library vunit_lib;
 context vunit_lib.vunit_context;
 
 use work.eq_pkg.all;
+use work.eq_fir_pkg.all;
 
 entity tb_eq_iir is
   generic (
@@ -41,7 +45,6 @@ entity tb_eq_iir is
     output_path  : string;
     G_FILE       : string    := "eq_vectors.txt";
     G_STAGE_LOG2 : positive  := 5;
-    G_BYP_RST    : boolean   := true;   -- eq_iir's G_BYPASS_RST
     G_GAP        : natural   := 20;     -- max idle clocks between samples
     G_POKE       : boolean   := true;   -- pulse in_valid while busy (must be ignored)
     G_SEED       : positive  := 1
@@ -52,25 +55,22 @@ architecture tb of tb_eq_iir is
   constant N   : natural := 2**G_STAGE_LOG2;
   constant LAT : natural := 20 * N + 27;
 
-  function b2sl(b : boolean) return std_logic is
-  begin
-    if b then return '1'; else return '0'; end if;
-  end function;
-
   signal clk       : std_logic := '0';
   signal rst       : std_logic := '1';
   signal in_valid  : std_logic := '0';
-  signal in_a      : sample_t := (others => '0');
-  signal in_b      : sample_t := (others => '0');
+  signal in_n0     : node_arr_t := (others => (others => '0'));
+  signal in_dry    : fir_dly_arr_t := (others => (others => '0'));
+  signal committed : std_logic_vector(1 downto 0) := "00";
+  signal sat_node, sat_out : std_logic;
   signal sw_req    : std_logic := '0';
   signal sw_bank   : std_logic := '0';
-  signal sw_byp    : std_logic := '0';
+  signal sw_tap    : tap_t := TAP_DRY;
   signal sw_clear  : std_logic := '0';
   signal sw_warm   : unsigned(15 downto 0) := (others => '0');
   signal sw_fade   : unsigned(3 downto 0) := (others => '0');
   signal sw_busy   : std_logic;
   signal cur_bank  : std_logic;
-  signal cur_byp   : std_logic;
+  signal cur_tap   : tap_t;
   signal cw_en     : std_logic := '0';
   signal cw_addr   : unsigned(G_STAGE_LOG2 + 4 downto 0) := (others => '0');
   signal cw_data   : std_logic_vector(47 downto 0) := (others => '0');
@@ -85,19 +85,23 @@ begin
   clk <= not clk after 5 ns when not done;
 
   dut : entity work.eq_iir
-    generic map (G_STAGE_LOG2 => G_STAGE_LOG2, G_BYPASS_RST => b2sl(G_BYP_RST))
+    generic map (G_STAGE_LOG2 => G_STAGE_LOG2)
     port map (
-      clk => clk, rst => rst, in_valid => in_valid, in_a => in_a, in_b => in_b,
-      sw_req => sw_req, sw_bank => sw_bank, sw_byp => sw_byp, sw_clear => sw_clear,
+      clk => clk, rst => rst, in_valid => in_valid, in_n0 => in_n0, in_dry => in_dry,
+      committed => committed,
+      sw_req => sw_req, sw_bank => sw_bank, sw_tap => sw_tap, sw_clear => sw_clear,
       sw_warm => sw_warm, sw_fade => sw_fade, sw_busy => sw_busy, cur_bank => cur_bank,
-      cur_byp => cur_byp, cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
-      busy => busy, out_valid => out_valid, out_a => out_a, out_b => out_b);
+      cur_tap => cur_tap, cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
+      busy => busy, out_valid => out_valid, out_a => out_a, out_b => out_b,
+      sat_node => sat_node, sat_out => sat_out);
 
   p_mon : process (clk)
   begin
     if rising_edge(clk) then
       if out_valid = '1' then
         n_ovld <= n_ovld + 1;
+      else
+        check(sat_node = '0' and sat_out = '0', "sat_node or sat_out without out_valid");
       end if;
     end if;
   end process;
@@ -109,8 +113,9 @@ begin
     variable have_nl : boolean := false;
     variable op     : integer;
     variable a, b   : integer;
+    variable dry    : integer_vector(0 to 3);
     variable ya, yb : integer;
-    variable ebk, eby, ech : integer;
+    variable ebk, etp, ech, esn, eso : integer;
     variable addr, hi, lo : integer;
     variable s1, s2 : positive := G_SEED;
     variable rnd    : real;
@@ -161,7 +166,7 @@ begin
     begin
       sw_req   <= '1';
       sw_bank  <= '1' when r(0) = 1 else '0';
-      sw_byp   <= '1' when r(1) = 1 else '0';
+      sw_tap   <= std_logic_vector(to_unsigned(r(1), 2));
       sw_clear <= '1' when r(2) = 1 else '0';
       sw_warm  <= to_unsigned(r(3), 16);
       sw_fade  <= to_unsigned(r(4), 4);
@@ -180,7 +185,7 @@ begin
     begin
       sw_req   <= '0';
       sw_bank  <= not sw_bank;                  -- only sampled with sw_req
-      sw_byp   <= not sw_byp;
+      sw_tap   <= not sw_tap;
       sw_clear <= not sw_clear;
       sw_warm  <= not sw_warm;
       sw_fade  <= sw_fade + 5;
@@ -235,8 +240,15 @@ begin
           end if;
 
         when 2 =>
-          read(l, a); read(l, b); read(l, ya); read(l, yb);
-          read(l, ebk); read(l, eby); read(l, ech);
+          for i in 0 to 3 loop
+            read(l, hi); read(l, lo);
+            in_n0(i) <= signed(word48(hi, lo));
+          end loop;
+          for i in 0 to 3 loop
+            read(l, dry(i));
+          end loop;
+          read(l, ya); read(l, yb);
+          read(l, ebk); read(l, etp); read(l, ech); read(l, esn); read(l, eso);
           -- look ahead: op 5 on the next line goes in during this sample's computation
           if not endfile(f) then
             readline(f, nl);
@@ -254,8 +266,9 @@ begin
           end if;
 
           check_equal(busy, '0', "busy before a sample");
-          in_a     <= to_signed(a, SAMPLE_W);
-          in_b     <= to_signed(b, SAMPLE_W);
+          for i in 0 to 3 loop
+            in_dry(i) <= to_signed(dry(i), SAMPLE_W);
+          end loop;
           in_valid <= '1';
           if lt_p then
             drive_req(rq_l);
@@ -272,13 +285,17 @@ begin
             lt_p := false;
           end if;
           in_valid <= '0';
-          in_a     <= not in_a;               -- registered with in_valid
-          in_b     <= in_b + 12345;
           t := 1;
           loop
+            if t = 9 then
+              for i in 0 to 3 loop
+                in_n0(i)  <= not in_n0(i);
+                in_dry(i) <= not in_dry(i);
+              end loop;
+            end if;
             if t = 2 then                    -- the values registered at in_valid
               check_equal(cur_bank, ebk = 1, "cur_bank, sample " & integer'image(n_smp));
-              check_equal(cur_byp, eby = 1, "cur_byp, sample " & integer'image(n_smp));
+              check_equal(to_integer(unsigned(cur_tap)), etp, "cur_tap, sample " & integer'image(n_smp));
               check_equal(sw_busy, ech = 1, "sw_busy, sample " & integer'image(n_smp));
             end if;
             if wb_p and t = t_wr then
@@ -313,6 +330,8 @@ begin
           wb_p := false;
           check_equal(out_valid, '1', "out_valid " & integer'image(LAT) & " clocks after in_valid");
           check_equal(busy, '0', "busy at out_valid");
+          check_equal(sat_node, esn = 1, "sat_node, sample " & integer'image(n_smp));
+          check_equal(sat_out, eso = 1, "sat_out, sample " & integer'image(n_smp));
           if out_a /= to_signed(ya, SAMPLE_W) or out_b /= to_signed(yb, SAMPLE_W) then
             n_err := n_err + 1;
             if n_err <= 10 then
@@ -328,8 +347,14 @@ begin
 
         when 3 =>
           rst <= '1';
+          committed <= "00";
           tick; tick;
           rst <= '0';
+          tick;
+
+        when 6 =>
+          read(l, a); read(l, b);
+          committed(a) <= '1' when b = 1 else '0';
           tick;
 
         when others =>

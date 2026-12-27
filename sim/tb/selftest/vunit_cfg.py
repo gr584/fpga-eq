@@ -8,7 +8,8 @@ parser (host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, o
 per output sample, written by the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    consecutive sequence numbers, at least two records, format version 9, and the board
+    consecutive sequence numbers, at least two records, format version 10, the FIR's size and
+    the chain's latency, no late sample, nothing saturated, and the board
     sensor bytes of every record = the core's `sens` port (the testbench's pattern, and
     the count of `snap` strobes, one per record);
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
@@ -31,16 +32,27 @@ per output sample, written by the testbench from inside the core), and checks:
     port 2) all applied, counters per port, the records sent for 'T' (flagged, soon
     after the command, and no other record flagged).
   * `eq` (the EQ here with 8 biquads per channel, so the upload is 256 words, committed
-    with clear and a 256-sample crossfade): an EQ upload over the UART (a peak on tone
-    A, a shelf and a peak on B, output gains) goes live: the EQ fields of the record
-    answering 'T' (bypass off, the upload's CRC, one commit, still bank 0 with the
-    change running), then bank 1; the incomplete upload after it rejected (already its
-    start, as the change still runs); the EQ kind (1) and size in every record; each
-    tone's level = the quantized EQ's response at its frequency times the gain word,
-    then with bypass on the gain word alone.
+    with clear and a 256-sample crossfade): the bypass can't be switched off before the first
+    commit; an EQ upload over the UART (a peak on tone A, a shelf and a peak on B, output
+    gains) goes live: the EQ fields of the record answering 'T' (the upload's CRC, one
+    commit, still bank 0 with the change running), then bank 1; the incomplete upload after
+    it rejected (already its start, as the change still runs); the EQ kind (1) and size in
+    every record; with the bypass off each tone's level = the quantized EQ's response at its
+    frequency times the gain word, then with bypass on the dry gain word alone;
+  * `fir`: a FIR and an EQ behind it uploaded over the UART; white noise past the resampler
+    through both equals the models bit for bit, also while a long press of the button fades to
+    the dry tap (another delay on each channel) during an upload into the other FIR bank, which
+    must come out valid. Two configurations: the press comes during a fade to the FIR alone and
+    waits for its end, or it becomes due while an upload word is in work. It counts as no
+    command and leaves the input alone; the path and FIR fields of the last record, the peaks
+    at the EQ's input and output;
+  * `saturate`: an EQ whose output saturates and one with a saturated node: both counters equal
+    the model's; a late sample (forced) sets its flag; 'C' clears all three.
 
-All configurations run the board core with the EQ in the path (in bypass except in
-`eq`), 2^G_EQ_STAGE_LOG2 biquads per channel (the testbench's default 5, as built).
+All configurations run the board core with the EQ in the path (on its dry tap except in `eq`,
+`bypass` and `fir`), 2^G_EQ_STAGE_LOG2 biquads per channel (the testbench's default 5, as
+built) behind a FIR of 2 x 32 taps, D = 16; `default` at clock plan D has the board's own
+8 x 1,024 taps, D = 1,024. An output belongs to the input D outputs before (Out).
 """
 
 import sys
@@ -50,6 +62,8 @@ import numpy as np
 
 from model import analysis as an
 from model import eq_iir
+from model import fir_coef as fc
+from model.eq_fir import CHAIN, DRY, F0, FIR_ONLY, Chain
 
 FS_OUT = 48000.0
 CLK_HZ = 98_304_000
@@ -58,6 +72,9 @@ RESID_MAX = 2.0 ** 23 * 10 ** (-80 / 20)
 STATUS_OUTS = 2 ** 7  # outputs per periodic status record (tb_selftest's G_STATUS_LOG2)
 DELAY_US = 2500       # 'generator': window start after a command
 WHITE_DBFS = -10.79   # white noise RMS at 0 dB attenuation
+D_SMALL = 16          # tb_selftest's G_FIR_D, its other FIR generics below
+SMALL_FIR = dict(G_FIR_SEG_LOG2=5, G_FIR_SEGS=2, G_FIR_D=D_SMALL)
+FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=1024)
 RATE_FS = {1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 
 
@@ -77,12 +94,13 @@ def _nco_inc(fs: int, ppm: int) -> int:
 class Out:
     """The core's output samples from audio.txt: "A B flags" per output (output n since
     reset = line n); flags b0 muted, b1 rx locked, b2 tracker locked, b3 source on, b4
-    sweep started since the previous output, b6..5 selected input."""
+    sweep started since the previous output, b6..5 selected input. Index n here is an input's:
+    a[n], b[n] is the output `delay` lines later, the flags those of line n."""
 
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, delay: int):
         d = np.loadtxt(path, dtype=np.int64, ndmin=2) if path.stat().st_size else \
             np.zeros((0, 3), dtype=np.int64)
-        self.a, self.b, fl = d[:, 0], d[:, 1], d[:, 2]
+        self.a, self.b, fl = d[delay:, 0], d[delay:, 1], d[:max(len(d) - delay, 0), 2]
         self.muted = (fl & 1) != 0
         self.locked = ((fl & 2) != 0) & ((fl & 4) != 0)
         self.sweep = (fl & 16) != 0
@@ -108,7 +126,10 @@ class Out:
                 f"unlocked, good runs (input, length) {r}")
 
 
-def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
+def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ, fir: dict = SMALL_FIR,
+          paths: tuple = (), clean: bool = True):
+    """paths: delays (D_A, D_B) that the records may show besides the reset's; clean: no record
+    may show a late sample or saturation."""
     pr = _proto(root)
     data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
     p = pr.Parser()
@@ -119,8 +140,8 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
           and p.wrong_format == 0 and all(s.clk_hz == clk_hz for s in st)
           and [s.seq for s in st] == [i % 256 for i in range(len(st))])
     # tb_selftest's sens port: SENS_TB, bytes 6 and 7 = the snap strobes before this record
-    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 86)]
-    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(85) + bytes(pat[:6])
+    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 134)]
+    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(133) + bytes(pat[:6])
                             + n.to_bytes(2, "little") + bytes(pat[8:])).sensors
             for n in range(len(st))]
     if None in want or [s.sensors for s in st] != want:
@@ -128,7 +149,15 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ):
         ok = False
     for s in st:
         print("  " + s.line())
-    out = Out(Path(output_path) / "audio.txt")
+    size = (fir["G_FIR_SEGS"] << fir["G_FIR_SEG_LOG2"], fir["G_FIR_D"])
+    ok &= _report({"every record: the FIR's size, D, latency; no late sample, nothing saturated, "
+                   "no measurement sequence": all(
+        s.fir_taps == size[0] and (s.d_a, s.d_b) in ((size[1],) * 2, *paths)
+        and s.latency == (2 if size[0] > 64 else 1)
+        and (not clean or not s.late and s.out_sat == s.node_sat == 0)
+        and not any((s.gen_gap, s.seq_seg, s.seq_run, s.seq_loud, s.seq_count, s.seq_pattern))
+        for s in st)})
+    out = Out(Path(output_path) / "audio.txt", fir["G_FIR_D"])
     print(out.summary())
     # a record is due every STATUS_OUTS outputs, and at most one record in progress delays
     # it; checked for those that had time to arrive before the run ended
@@ -169,11 +198,11 @@ def _report(checks: dict) -> bool:
 
 
 def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int,
-           clk_hz: int = CLK_HZ):
+           clk_hz: int = CLK_HZ, fir: dict = SMALL_FIR):
     """'default' and 'commands': the final status and the dual sine."""
     def post(output_path: str) -> bool:
         from model import testgen_tables as tt  # noqa: PLC0415
-        pr, st, out, ok = _load(root, output_path, clk_hz)
+        pr, st, out, ok = _load(root, output_path, clk_hz, fir)
         s = st[-1]
         exp_per = s.expected_period()
         per_ppm = (s.period / 65536.0 / exp_per - 1) * 1e6
@@ -192,6 +221,12 @@ def _check(root: Path, code: int, n_cmd_ok: int, n_cmd_bad: int, n_frames: int,
             "generator: dual sine, 0 dB, both channels": s.wave == 0 and s.atten == 0
             and s.route_a and s.route_b,
             "generator k_a/k_b = the rate's": s.k_a == d["k_a"] and s.k_b == d["k_b"],
+            "path: dry, delayed input, bank 0, nothing uploaded": s.tap == pr.TAP_DRY
+            and s.src == pr.SRC_DLY and s.eq_bank == 0 and s.fir_valid == (False, False)
+            and s.fir_crc == (0, 0) and s.fir_seals == s.eq_commits == 0 and not s.eq_change
+            and not s.eq_open and not s.fir_open,
+            f"peaks: the tones' amplitude within 0.1 dB, in and out {s.in_peak} {s.out_peak}": all(
+                abs(20 * np.log10(max(p, 1) / pr.SINE_AMP)) <= 0.1 for p in (*s.in_peak, *s.out_peak)),
         })
         print(f"  period {s.period / 65536:.4f} clocks, NCO {exp_per:.4f} ({per_ppm:+.1f} ppm)")
         a, b = out.longest()
@@ -377,7 +412,8 @@ def _check_mute(root: Path, g: dict):
         n = 2 ** g["G_MT_CODE"]
         req = [x for x in st if x.requested]
         # an 'M' (0.07 ms) works from the next output on
-        i1, i2 = (_idx(g[k] + 70) for k in ("G_MT_T1_US", "G_MT_T2_US"))
+        # (it acts on the output, D_SMALL after the input that `out` counts)
+        i1, i2 = (_idx(g[k] + 70) - D_SMALL for k in ("G_MT_T1_US", "G_MT_T2_US"))
         start = max(i0 for i0, _ in out.runs())
         fades = {}
         for ch, x, k in (("A", out.a, s.k_a), ("B", out.b, s.k_b)):
@@ -414,15 +450,195 @@ def _noise_eq():
                          m.stage_words(m.high_shelf(4000.0, 0.7, 4.0))], m.gain_word_db(-6.0)))
 
 
+def _eq_commands(img: list[int], start: int) -> list[tuple[str, int]]:
+    return [("A", start), *(("D", w) for w in img), ("X", eq_iir.bank_crc(img))]
+
+
+def _write_commands(output_path: str, cmds: list[tuple[str, int]]) -> None:
+    (Path(output_path) / EQ_FILE).write_bytes("".join(
+        f"{ord(c)} {v - (1 << 32) if v & 1 << 31 else v}\n" for c, v in cmds).encode())
+
+
 def _bypass_pre(g: dict):
     def pre(output_path: str) -> bool:
         img = eq_iir.bank_image(*_noise_eq(), g["G_EQ_STAGE_LOG2"])
-        s32 = lambda v: v - (1 << 32) if v & 1 << 31 else v   # noqa: E731
-        vals = [eq_iir.start_data(clear=True), len(img)] + [s32(w) for w in img] + [
-            s32(eq_iir.bank_crc(img))]
-        (Path(output_path) / EQ_FILE).write_bytes(("\n".join(map(str, vals)) + "\n").encode())
+        _write_commands(output_path, _eq_commands(img, eq_iir.start_data(clear=True)))
         return True
     return pre
+
+
+FIR_D = (D_SMALL, 9)        # 'fir': D_A, D_B
+
+
+def _fir_commands(g: dict) -> list[tuple[str, int]]:
+    """'fir': F0, an EQ behind it with another dry gain, the chain tap; then F1."""
+    n = SMALL_FIR["G_FIR_SEGS"] << SMALL_FIR["G_FIR_SEG_LOG2"]
+    w = fc.fir_image(fc.lcg_taps(n, 5, 3), fc.lcg_taps(n, 6, 3), n)
+    ea, eb = _noise_eq()
+    ea.dry, eb.dry = eq_iir.gain_word_db(-1.0), eq_iir.gain_word_db(-2.0)
+    img = eq_iir.bank_image(ea, eb, g["G_EQ_STAGE_LOG2"], (F0, *FIR_D))
+    w1 = fc.fir_image(fc.lcg_taps(n, 7, 3), fc.lcg_taps(n, 8, 3), n)
+    return [("H", 0), *(("J", x) for x in w), ("Z", fc.fir_crc(0, w)),
+            *_eq_commands(img, eq_iir.start_data(clear=True)), ("Y", fc.tap_data(CHAIN)),
+            ("H", 1), *(("J", x) for x in w1), ("Z", fc.fir_crc(1, w1))]
+
+
+def _fir_pre(g: dict):
+    def pre(output_path: str) -> bool:
+        _write_commands(output_path, _fir_commands(g))
+        return True
+    return pre
+
+
+def _check_fir(root: Path, g: dict):
+    """'fir': the noise through the chain and the button's fade to dry, bit for bit."""
+    def post(output_path: str) -> bool:
+        from model import testgen_model as tm  # noqa: PLC0415
+        pr, st, out, ok = _load(root, output_path, paths=(FIR_D,))
+        in_chg = g["G_BTN_IN_CHG"]
+        cmds = _fir_commands(g)
+        n_first = 1 + next(i for i, (c, _) in enumerate(cmds) if c == "Y")
+        i2, i3 = _idx(g["G_BY_T2_US"]), _idx(g["G_BY_T3_US"])
+        y = np.stack([out.a, out.b], axis=1)[i2:]
+        gen = tm.TestGen(g["G_FS_CODE"])
+        gen.command("W", tm.WHITE)
+        noise = [gen.frame()[:2] for _ in range(len(y) + D_SMALL)]
+
+        def model(n_tap: int) -> np.ndarray:
+            """The chain's outputs, D_SMALL taken off, and as they come, with the button's 'Y'
+            before input n_tap; or there the 'Y' of a fade to the FIR alone and the button's as
+            soon as that is over. (F1's upload changes nothing that is heard.)"""
+            c = Chain(g["G_EQ_STAGE_LOG2"], SMALL_FIR["G_FIR_SEGS"] << SMALL_FIR["G_FIR_SEG_LOG2"], D_SMALL)
+            for x in cmds[:n_first]:
+                assert c.command(*x)
+                while c.ctl.change:
+                    c.sample(0, 0)
+            r = []
+            button = False
+            for i, x in enumerate(noise):
+                if i == n_tap and in_chg:
+                    assert c.command("Y", fc.tap_data(FIR_ONLY, 6))
+                    button = True
+                elif i == n_tap:
+                    assert c.command("Y", fc.tap_data(DRY, 10))
+                elif button and not c.ctl.change:
+                    assert c.command("Y", fc.tap_data(DRY, 10))
+                    button = False
+                r.append(c.sample(*map(int, x)))
+            return np.array(r)[D_SMALL:], np.array(r)
+
+        # where the noise begins in the outputs, by the undisturbed chain; then the 'Y'
+        want, raw = model(-1)
+        n_cmp = 100
+        at = [k for k in range(60) if np.array_equal(y[k:k + n_cmp], want[:n_cmp])]
+        same = press = None
+        if len(at) == 1:
+            z = y[at[0]:]
+            first = int(np.argmax((z != want[:len(z)]).any(axis=1)))        # the fade has begun
+            for press in range(first + D_SMALL - 3, first + D_SMALL + 2):
+                w, raw = model(press)
+                same = np.array_equal(z, w[:len(z)])
+                if same:
+                    break
+        s = st[-1]
+        n_ok = len(cmds) + 5 + in_chg               # I W I, W, T and maybe Y
+        crcs = tuple(v for c, v in cmds if c == "Z")
+        print(f"  noise from output {i2 + (at[0] if at else 0)}, the 'Y' before its sample {press}")
+        ok &= _report({
+            "noise through the FIR and the EQ: the models', bit for bit": len(at) == 1,
+            "the button's fade to dry (after the one to the FIR alone), too": bool(same)
+            and len(y) - at[0] - press > 1100,
+            "the change begins in time": press is not None and same
+            and 0 <= i2 + at[0] + press - i3 <= (12 if in_chg else 60),
+            "never muted meanwhile": out.good[i2:].all(),
+            "final path: dry, bank 1, F0, D, no change": s.tap == pr.TAP_DRY and s.eq_bank == 1
+            and s.src == pr.SRC_F0 and (s.d_a, s.d_b) == FIR_D and not s.eq_change
+            and s.eq_crc == next(v for c, v in cmds if c == "X") and s.eq_commits == 1,
+            "both FIR banks valid, by their seals": s.fir_valid == (True, True) and s.fir_seals == 2
+            and s.fir_crc == crcs and not s.fir_open and s.fir_bank == 1 and not s.eq_open,
+            f"commands {n_ok} ok / 0 bad: the button is none": s.cmd_ok == n_ok and s.cmd_bad == 0
+            and s.frames_p1 == n_ok,
+            "still input 3, resampler bypassed": s.input_sel == 3 and s.asrc_byp,
+            "input peaks: the largest samples since the record before": bool(at)
+            and _peaks_ok(st, "in_peak", noise, i2 + at[0]),
+            "output peaks, too": bool(at) and bool(same) and _peaks_ok(st, "out_peak", raw, i2 + at[0]),
+        })
+        return bool(ok)
+    return post
+
+
+def _peaks_ok(st, name: str, x, at: int) -> bool:
+    """The peaks (in_peak, out_peak) of the records that lie wholly in x, whose first sample has the
+    number `at`: the largest sample between two records (their out_count, +- 3 samples)."""
+    n = np.abs(np.array(x))
+    bad = checked = 0
+    for p, s in zip(st, st[1:]):
+        lo, hi = p.out_count - at, s.out_count - at
+        if lo < 3 or hi > len(n) - 3:
+            continue
+        for ch in (0, 1):
+            tight, wide = (n[lo + e:hi - e, ch].max() for e in (3, -3))
+            bad += not tight <= getattr(s, name)[ch] <= wide
+            checked += 1
+    return checked >= 4 and not bad
+
+
+def _sat_commands(g: dict) -> list[tuple[str, int]]:
+    """'saturate': the five parts, each to its 'T'; (" ", t) waits t microseconds. The first EQ is a
+    gain of 3 on A, the second a node at 62 times the input, brought down again by its gain."""
+    m = eq_iir
+    big = (m.q_coef(7.9), 0, 0, 0, 0)
+    noise = [("Y", fc.tap_data(CHAIN)), ("W", 3), (" ", 1000), ("W", 5), (" ", 500), ("T", 0)]
+    one, two = (_eq_commands(m.bank_image(a, b, g["G_EQ_STAGE_LOG2"]), m.start_data(clear=True))
+                for a, b in ((m.ChannelEq([], m.gain_word(3.0)), m.ChannelEq()),
+                             (m.ChannelEq([big, big], m.gain_word(0.01)), m.ChannelEq())))
+    return [*one, *noise, *two, *noise, ("T", 0), ("C", 0), ("T", 0), ("T", 0)]
+
+
+def _sat_pre(g: dict):
+    def pre(output_path: str) -> bool:
+        _write_commands(output_path, _sat_commands(g))
+        return True
+    return pre
+
+
+def _check_saturate(root: Path, g: dict):
+    """'saturate': the counters and the late flag in the five requested records."""
+    def post(output_path: str) -> bool:
+        from model import testgen_model as tm  # noqa: PLC0415
+        pr, st, out, ok = _load(root, output_path, clean=False)
+        req = [s for s in st if s.requested]
+        cmds = _sat_commands(g)
+        gen = tm.TestGen(g["G_FS_CODE"])
+        gen.command("W", tm.WHITE)
+        noise = [gen.frame()[:2] for _ in range(200)]
+        want, exact = [(0, 0)], True
+        for k in (0, 1):
+            c = Chain(g["G_EQ_STAGE_LOG2"], SMALL_FIR["G_FIR_SEGS"] << SMALL_FIR["G_FIR_SEG_LOG2"], D_SMALL)
+            eqs = [i for i, (x, _) in enumerate(cmds) if x == "A"]
+            for x in cmds[eqs[k]:][: next(i for i, (y, _) in enumerate(cmds) if y == "Y") + 1]:
+                assert c.command(*x)
+                while c.ctl.change:
+                    c.sample(0, 0)
+            # the burst's length: from its first to its last sample on the clean channel B
+            lo = _idx(g["G_BY_T1_US"] + k * g["G_SAT_US"])
+            nz = np.nonzero(out.b[lo:lo + _idx(g["G_SAT_US"])])[0]
+            n = int(nz[-1] - nz[0] + 1) if len(nz) else 0
+            r = np.array([c.sample(*map(int, x)) for x in noise[:n] + [(0, 0)] * D_SMALL])[D_SMALL:]
+            i = lo + int(nz[0]) - 0 if n else 0
+            exact &= n > 30 and np.array_equal(np.stack([out.a[i:i + n], out.b[i:i + n]], axis=1), r)
+            want.append((want[-1][0] + c.iir.n_out_sat, want[-1][1] + c.iir.n_node_sat))
+        got = [(s.out_sat, s.node_sat, s.late) for s in req]
+        print(f"  model: (output, node) {want[1:]}; the requested records: {got}")
+        ok &= _report({
+            "both bursts bit for bit": bool(exact),
+            "each EQ saturates in its own place": want[1][0] > 5 and want[1][1] == 0
+            and want[2][0] == want[1][0] and want[2][1] > 5,
+            "the counters, the late flag after it was forced, all cleared by 'C'": len(got) == 5 and got == [
+                (*want[1], False), (*want[2], False), (*want[2], True), (0, 0, False), (0, 0, False)],
+        })
+        return bool(ok)
+    return post
 
 
 def _check_bypass(root: Path, g: dict, clk_hz: int = CLK_HZ):
@@ -446,7 +662,7 @@ def _check_bypass(root: Path, g: dict, clk_hz: int = CLK_HZ):
             n = min(hi - i, len(want))
             same = (out.a[i:i + n] == want[:n, 0]) & (out.b[i:i + n] == want[:n, 1])
             print(f"  {what}: from output {i}, {int(same.sum())} of {n} samples equal")
-            return n >= (hi - lo) - 60 and bool(same.all()) and not out.b[lo:i].any()
+            return n >= (hi - lo) - 60 - D_SMALL and bool(same.all()) and not out.b[lo:i].any()
 
         ea, eb = _noise_eq()
         eqd = np.stack([eq_iir.run_mono(e.stages, noise[:, c], e.gain)
@@ -455,7 +671,7 @@ def _check_bypass(root: Path, g: dict, clk_hz: int = CLK_HZ):
         s = st[-1]
         ok &= _report({
             "noise, EQ bypassed: the generator's, bit for bit": exact("dry", i1, i2, noise),
-            "noise through the EQ: the model's, bit for bit": exact("EQ", i3, i4, eqd),
+            "noise through the EQ: the model's, bit for bit": exact("EQ", i3, i4 - D_SMALL, eqd),
             "never muted meanwhile": out.good[i1:i4].all(),
             "records with the bypass flag: input 3, 48 kHz, CS 48 kHz once locked": len(by) >= 3
             and all(x.input_sel == 3 for x in by) and all(
@@ -500,9 +716,12 @@ def _check_ports(root: Path, g: dict):
             "final: input 3, locked, unmuted, not non-audio": s.input_sel == 3
             and s.rx_locked and s.track_locked and not s.muted and not (s.cs >> 1) & 1,
             "two records flagged as requested": len(req) == 2,
-            # the frame ends 0.07 ms after its start; out_count is whole outputs (0.02 ms)
-            "each within 0.2 ms of its 'T' frame's end": len(req) == 2
-            and all(t + 0.04 <= ms(x) <= t + 0.27 for x, t in zip(req, (t4, t5))),
+            # the frame ends 0.07 ms after its start; out_count is whole outputs (0.02 ms). The
+            # second one comes while a record is being sent
+            "the first within 0.2 ms of its 'T' frame's end": len(req) == 2
+            and t4 + 0.04 <= ms(req[0]) <= t4 + 0.27,
+            "the second right after the record in progress": len(req) == 2
+            and t5 + 0.04 <= ms(req[1]) <= t5 + 0.1 + (pr.LEN_STATUS + 7) * 0.01,
         })
         cyc = s.inc_cycles_per_output(g["G_F_INC"])
         w_a = _window(g["G_P_T2_US"], g["G_RUN_US"])
@@ -565,11 +784,7 @@ def _resp_db(g: dict, ch, f: float, bypass: bool = False) -> float:
 
 def _eq_pre(g: dict):
     def pre(output_path: str) -> bool:
-        img = _eq_image(g)
-        start = eq_iir.start_data(clear=True, fade=EQ_FADE)
-        s32 = lambda v: v - (1 << 32) if v & 1 << 31 else v   # noqa: E731
-        vals = [start, len(img)] + [s32(w) for w in img] + [s32(_eq_model(g).bank_crc(img))]
-        (Path(output_path) / EQ_FILE).write_bytes(("\n".join(map(str, vals)) + "\n").encode())
+        _write_commands(output_path, _eq_commands(_eq_image(g), eq_iir.start_data(clear=True, fade=EQ_FADE)))
         return True
     return pre
 
@@ -586,22 +801,24 @@ def _check_eq(root: Path, g: dict):
         req = [x for x in st if x.requested]
         ms = lambda x: x.out_count / FS_OUT * 1e3   # noqa: E731
         r = req[0] if req else None
-        # ok: I, Y, A, the D's, X, T, Y; the crossfade still runs at the second A, so A,
-        # D, X are all rejected.
+        # ok: I, A, the D's, X, T, Y, Y; rejected: Y before the commit; the crossfade still runs
+        # at the second A, so A, D, X.
         n_ok = nw + 6
-        n_bad = 3
+        n_bad = 4
         # the requested record comes right after the commit: the crossfade
         # (2^EQ_FADE samples) is still running
-        after = (r is not None and not r.eq_bypass and r.eq_crc == crc and r.eq_commits == 1
+        after = (r is not None and r.eq_bypass and r.eq_crc == crc and r.eq_commits == 1
                  and not r.eq_open and r.eq_bank == 0 and r.eq_change)
         ok &= _report({
             "one record flagged as requested": len(req) == 1,
-            "after the upload: bypass off, the upload's CRC, 1 commit, closed, "
+            "after the upload: bypass still on, the upload's CRC, 1 commit, closed, "
             "bank 0 with the change running": after,
             "before the upload: bank 0, CRC 0, no commit": all(
                 x.eq_bank == 0 and x.eq_crc == 0 and x.eq_commits == 0
                 for x in st if r is not None and x.out_count < r.out_count - 800),
             "bypass on after reset": st[0].eq_bypass,
+            "bypass off between the two 'Y's": any(
+                not x.eq_bypass and x.eq_bank == 1 and not x.eq_change for x in st),
             f"EQ kind 1, 2^{_eq_sl(g)} biquads in every record": all(
                 x.eq_kind == pr.EQ_KIND_A7 == 1 and x.eq_stage_log2 == _eq_sl(g) for x in st),
             f"the host's words per upload for that record = {nw}":
@@ -611,8 +828,8 @@ def _check_eq(root: Path, g: dict):
             and not s.eq_change,
             f"commands {n_ok} ok / {n_bad} bad (more than 8 bits hold)":
                 s.cmd_ok == n_ok > 255 and s.cmd_bad == n_bad,
-            f"frames {nw + 9} on port 1":
-                s.frames_p1 == nw + 9 and s.frames_p2 == 0,
+            f"frames {nw + 10} on port 1":
+                s.frames_p1 == nw + 10 and s.frames_p2 == 0,
             "final: input 3, locked, unmuted": s.input_sel == 3 and s.rx_locked
             and s.track_locked and not s.muted,
         })
@@ -621,7 +838,7 @@ def _check_eq(root: Path, g: dict):
         t_x = ms(r)
         print(f"  upload committed at about {t_x:.2f} ms; tones {f_a:.2f} Hz (A), "
               f"{f_b:.2f} Hz (B)")
-        w_eq = slice(_idx(t_x * 1e3 + 6000), _idx(g["G_EQ_T2_US"]))
+        w_eq = slice(_idx(t_x * 1e3 + 9000), _idx(g["G_EQ_T2_US"]) - D_SMALL)
         w_byp = slice(_idx(g["G_EQ_T2_US"] + 2500), _idx(g["G_RUN_US"]))
         ok &= not (~out.good[w_eq]).any() and not (~out.good[w_byp]).any()
         cyc_a, cyc_b = f_a / FS_OUT, f_b / FS_OUT
@@ -652,8 +869,8 @@ def configure(vu, lib, root):
     # clock): the host takes the divider from the record's clock (Status.out_div).
     tb.test("default").add_config(
         name="44100Hz_+150ppm_planD",
-        generics=dict(G_FS_CODE=2, G_PPM=150, G_RUN_US=11000, G_PLAN_D=True),
-        post_check=_check(root, 2, 1, 0, 1, clk_hz=90_624_000))
+        generics=dict(G_FS_CODE=2, G_PPM=150, G_RUN_US=33000, G_PLAN_D=True, **FULL_FIR),
+        post_check=_check(root, 2, 1, 0, 1, clk_hz=90_624_000, fir=FULL_FIR))
     tb.test("commands").add_config(
         name="44100Hz_to_96000Hz",
         generics=dict(G_FS_CODE=2, G_PPM=-150, G_CMD_RATE=5, G_RUN_US=12000),
@@ -685,23 +902,33 @@ def configure(vu, lib, root):
                      G_BY_T4_US=21500, G_RUN_US=32000)
         tb.test("bypass").add_config(name=name, generics=g_by, pre_config=_bypass_pre(g_by),
                                      post_check=_check_bypass(root, g_by, clk))
-    g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=6,
-                G_RUN_US=22000)
+    for name, in_chg in (("button_during_a_change", True), ("button_during_a_word", False)):
+        g_fir = dict(G_FS_CODE=3, G_PPM=100, G_EQ_STAGE_LOG2=1, G_BY_T1_US=9000, G_BY_T2_US=20000,
+                     G_BY_T3_US=23000, G_BY_T4_US=46500, G_RUN_US=51500, G_BTN_IN_CHG=in_chg)
+        tb.test("fir").add_config(name=name, generics=g_fir, pre_config=_fir_pre(g_fir),
+                                  post_check=_check_fir(root, g_fir))
+    g_sat = dict(G_FS_CODE=3, G_PPM=100, G_EQ_STAGE_LOG2=1, G_BY_T1_US=9000, G_SAT_US=12000,
+                 G_RUN_US=69500)
+    tb.test("saturate").add_config(name="counters_late_clear", generics=g_sat, pre_config=_sat_pre(g_sat),
+                                   post_check=_check_saturate(root, g_sat))
+    # the fade is longer than the wait for a 'T''s record while another is being sent
+    g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=7,
+                G_RUN_US=25000)
     tb.test("mute").add_config(
         name="44100Hz_mute_unmute", generics=g_mt, post_check=_check_mute(root, g_mt))
-    # the second 'T' falls into the idle time between the fourth record (a periodic one, late
-    # because the requested one delayed the third: out at 10.15 ms) and the next periodic one
-    # (10.67 ms)
-    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=10300, G_RUN_US=13000)
+    # a record takes 2.35 ms of the 2.67 between two periodic ones: the requested one delays those
+    # after it by less and less, and from 23.8 ms on the line is idle again before each. The
+    # second 'T' falls into such a time (26.35 .. 26.67 ms)
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=26400, G_RUN_US=29500)
     tb.test("records").add_config(
         name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
-    # the 'T' at T5 ends in the idle time between two periodic records (15.58 .. 16.00 ms)
+    # the 'T' at T4 ends in the idle time between two periodic records (10.35 .. 10.67 ms)
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
-               G_P_T4_US=9900, G_P_T5_US=15700, G_RUN_US=18500, G_F_INC=194783098)
+               G_P_T4_US=10370, G_P_T5_US=15700, G_RUN_US=20500, G_F_INC=194783098)
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))
-    g_eq = dict(G_FS_CODE=2, G_PPM=150, G_EQ_T1_US=3000, G_EQ_T2_US=30000, G_RUN_US=36000,
+    g_eq = dict(G_FS_CODE=2, G_PPM=150, G_EQ_T1_US=3000, G_EQ_T2_US=37000, G_RUN_US=43500,
                 G_EQ_STAGE_LOG2=3)
     tb.test("eq").add_config(
         name="44100Hz_upload_commit_bypass", generics=g_eq,

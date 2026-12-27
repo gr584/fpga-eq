@@ -1,5 +1,10 @@
 """The Cmod A7's IIR EQ: coefficient quantization, the upload format and the bit-exact
-model of rtl/eq/eq_iir.vhd (engine) and rtl/eq/eq_ctl.vhd (command layer).
+arithmetic of rtl/eq/eq_iir.vhd.
+
+The hardware has a FIR ahead of the IIR: its engine and command layer are ChainIir and
+ChainCtl in model/eq_fir.py, built on EqIir and EqCtl here. These two alone describe the IIR
+with one input for both banks, a bypass that is that input times the gain word, and no
+"committed" flags. That is enough for the filters' quality and for the upload format.
 
 Spec: docs/eq-iir-design.md. Where that page and this model differ, the model wins.
 Filter design (the RBJ "Audio EQ Cookbook") is in model/biquad.py; its names are
@@ -57,7 +62,6 @@ from __future__ import annotations
 import math
 import zlib
 from dataclasses import dataclass, field
-from pathlib import Path
 from typing import Iterable, Sequence
 
 import numpy as np
@@ -85,7 +89,7 @@ IDENTITY = (ONE, 0, 0, 0, 0)        # a stage that passes its input unchanged
 
 K_GAIN = 5                  # word 5 of stage 0 = the channel's output gain
 # Words 6 and 7 of stage 0 are for the chain with the FIR (docs/eq-fir-design.md, model/
-# eq_fir.py): today's hardware stores and ignores them.
+# eq_fir.py); EqIir ignores them.
 K_PATH = 6                  # bits 15..0 the channel's delay; channel A bits 17..16 the source
 K_DRY = 7                   # the gain of the dry tap
 STAGE_LOG2 = 5              # default: 32 stages per channel (generic G_STAGE_LOG2)
@@ -262,8 +266,7 @@ def warm_code(stages_a: Sequence[Sequence[int]], stages_b: Sequence[Sequence[int
 
 def coef_ram_init(stage_log2: int = STAGE_LOG2) -> list[int]:
     """The coefficient RAM's contents after configuration (the RTL's init function):
-    identity stages and unity gains in both banks, every other word 0. (The dry gain word,
-    which today's engine never reads, is in the RTL's init from step F9 on.)"""
+    identity stages and unity gains (the dry one, too) in both banks, every other word 0."""
     mem = [0] * (1 << (stage_log2 + 5))
     for bank in (0, 1):
         for addr, w in bank_writes(bank, ChannelEq(), ChannelEq(), stage_log2):
@@ -304,7 +307,8 @@ class _BankState:
 
 
 class EqIir:
-    """The engine of rtl/eq/eq_iir.vhd, one output sample per `sample()` call.
+    """The engine of rtl/eq/eq_iir.vhd without the FIR's additions (eq_fir.ChainIir), one output
+    sample per `sample()` call.
 
     State: the coefficient RAM (`write`), both banks' filter histories, the active side
     (cur_bank, cur_bypass), a pending request and the change in progress. `reset()` is
@@ -534,7 +538,8 @@ def float_cascade(stages: Sequence[Sequence[int]], x: np.ndarray,
 # --- the command layer -------------------------------------------------------------------
 
 class EqCtl:
-    """The command layer of rtl/eq/eq_ctl.vhd on top of an engine model: uploads into
+    """The IIR part of rtl/eq/eq_ctl.vhd on top of an engine model (all of it:
+    eq_fir.ChainCtl): uploads into
     the shadow bank (two words per coefficient), a checked commit that requests a bank
     switch, bypass changes; verdicts and status. A start, commit or bypass command is
     rejected while the engine is busy with a change (`change`)."""
@@ -596,83 +601,3 @@ class EqCtl:
             return False
         assert self.e.request(Request(False, bypass=bool(data & 1), fade=(data >> 4) & 15))
         return True
-
-
-# --- vector files for tb_eq_iir ----------------------------------------------------------
-
-class Replay:
-    """Applies tb_eq_iir operations to an engine model one by one and collects the
-    vector file lines (write_vectors); scenario generators use it to follow the state.
-
-    ops: ("w", addr, word)       coefficient write between samples
-         ("wb", addr, word)      coefficient write during the next sample's computation
-         ("q", Request[, when])  change request: when = "gap" (default) in the idle gap
-                                 before the next sample, "during" while the sample on the
-                                 op before is computed (taken as "gap" unless right after
-                                 an "s"), "late" on the next sample's in_valid clock
-                                 (taken one sample later; it belongs to that sample, so
-                                 it counts after a reset in between); `ok` = whether the
-                                 engine takes it (not busy)
-         ("s", a, b)             one sample; the expected output is computed here
-         ("r",)                  reset
-    File lines (decimal; a 48-bit word as hi = bits 47..32 signed and lo = bits 31..0 as
-    a signed 32-bit integer): 0 addr hi lo | 1 addr hi lo | 2 a b ya yb bank byp change
-    | 3 | 4 switch byp clear warm fade late ok | 5 switch byp clear warm fade ok."""
-
-    def __init__(self, stage_log2: int = STAGE_LOG2, bypass_rst: bool = True):
-        self.e = EqIir(stage_log2, bypass_rst)
-        self.n = 0
-        self.lines: list[str] = []
-        self.prev: str | None = None
-        self.late: Request | None = None        # a late request waits for its sample
-
-    @property
-    def busy(self) -> bool:
-        """A change is pending or running, or a late request waits."""
-        return self.e.busy or self.late is not None
-
-    def __call__(self, op: tuple) -> None:
-        e = self.e
-        if op[0] in ("w", "wb"):
-            e.write(op[1], op[2])
-            w = _wrap(op[2], COEF_W)
-            self.lines.append(f"{0 if op[0] == 'w' else 1} {op[1]} {w >> 32} {_wrap(w, 32)}")
-        elif op[0] == "q":
-            req, when = op[1], (op[2] if len(op) > 2 else "gap")
-            if when == "during" and self.prev != "s":
-                when = "gap"
-            if when == "late":
-                self.late = req
-            else:
-                ok = e.request(req)
-                fl = f"{int(req.switch)} {int(req.bypass)} {int(req.clear)} {req.warm} {req.fade}"
-                self.lines.append(f"5 {fl} {int(ok)}" if when == "during" else f"4 {fl} 0 {int(ok)}")
-        elif op[0] == "s":
-            if self.late is not None:
-                lt = self.late
-                ok = e.request(lt, True)
-                self.lines.append(f"4 {int(lt.switch)} {int(lt.bypass)} {int(lt.clear)} "
-                                  f"{lt.warm} {lt.fade} 1 {int(ok)}")
-                self.late = None
-            ya, yb = e.sample(op[1], op[2])
-            self.lines.append(f"2 {op[1]} {op[2]} {ya} {yb} {e.cur_bank} {int(e.cur_bypass)} "
-                              f"{int(e.busy)}")
-            self.n += 1
-        elif op[0] == "r":
-            e.reset()
-            self.lines.append("3")
-        else:
-            raise ValueError(op)
-        self.prev = op[0]
-
-
-def write_vectors(path: str | Path, ops: Sequence[tuple], stage_log2: int = STAGE_LOG2,
-                  bypass_rst: bool = True) -> tuple[int, dict[int, int], int]:
-    """Run `ops` (see Replay) through the model and write tb_eq_iir's vector file.
-    Returns the number of samples, the saturation counts {48: nodes, 24: outputs} and
-    the number of changes started."""
-    r = Replay(stage_log2, bypass_rst)
-    for op in ops:
-        r(op)
-    Path(path).write_text("".join(s + "\n" for s in r.lines), newline="\n")
-    return r.n, dict(r.e.sat), r.e.n_changes

@@ -1,8 +1,8 @@
 """Bit-exact model of the FIR ahead of the IIR EQ and of the whole chain with its commands.
 
 Spec: docs/eq-fir-design.md. Where that page and this model differ, the model wins. EqFir is
-rtl/eq/eq_fir.vhd (step F8, tested by tb_eq_fir); the rest follows in step F9, and until then
-the hardware on the board is model/eq_iir.py's EqIir and EqCtl alone. Quantization, the upload's words and the responses
+rtl/eq/eq_fir.vhd, ChainIir eq_iir.vhd, ChainCtl eq_ctl.vhd and Chain eq_block.vhd (tested by
+tb_eq_fir, tb_eq_iir and tb_eq_block). Quantization, the upload's words and the responses
 are in model/fir_coef.py.
 
     EqFir      the FIR engine: one sample history, two coefficient banks F0 and F1, always
@@ -26,6 +26,7 @@ input just given, so the dry tap is x[n - D].
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Sequence
 
 import numpy as np
@@ -117,7 +118,7 @@ class EqFir:
 
 
 class ChainIir(EqIir):
-    """The IIR engine as step F9 changes it. Differences from EqIir: node 0 per bank; `tap`
+    """The IIR engine (rtl/eq/eq_iir.vhd). Differences from EqIir: node 0 per bank; `tap`
     (CHAIN, DRY, FIR_ONLY) in place of the bypass (Request.bypass carries it); the dry tap is
     a value of its own with a gain word of its own (K_DRY); a bank that is not committed plays
     at unity gain; two saturation counters."""
@@ -362,3 +363,97 @@ class Chain:
         out = [self.sample(int(a), int(b)) for a, b in zip(xa, xb)]
         y = np.array(out, dtype=np.int64).reshape(-1, 2)
         return y[:, 0], y[:, 1]
+
+
+# --- vector files for tb_eq_iir ----------------------------------------------------------
+
+class Replay:
+    """Applies tb_eq_iir operations to a ChainIir one by one and collects the vector file's lines
+    (write_vectors); scenario generators use it to follow the state.
+
+    ops: ("w", addr, word)       coefficient write between samples
+         ("wb", addr, word)      coefficient write during the next sample's computation
+         ("c", bank, 0 | 1)      the bank's "committed" flag, between samples
+         ("q", Request[, when])  change request: when = "gap" (default) in the idle gap
+                                 before the next sample, "during" while the sample on the
+                                 op before is computed (taken as "gap" unless right after
+                                 a sample), "late" on the next sample's in_valid clock
+                                 (taken one sample later; it belongs to that sample, so
+                                 it counts after a reset in between); `ok` = whether the
+                                 engine takes it (not busy)
+         ("s", a, b)             one sample, the same 24-bit input for both banks and the dry
+                                 tap; the expected output is computed here
+         ("n", node0, dry)       one sample: node0[bank][ch] 48-bit nodes, dry[bank][ch]
+                                 24-bit samples
+         ("r",)                  reset (it clears the "committed" flags, too)
+    File lines (decimal; a 48-bit word as hi = bits 47..32 signed and lo = bits 31..0 as a
+    signed 32-bit integer): 0 addr hi lo | 1 addr hi lo | 2 (hi lo) x 4 dry x 4 ya yb bank tap
+    change sat_node sat_out | 3 | 4 switch tap clear warm fade late ok | 5 switch tap clear
+    warm fade ok | 6 bank committed."""
+
+    def __init__(self, stage_log2: int = STAGE_LOG2):
+        self.e = ChainIir(stage_log2)
+        self.n = 0
+        self.lines: list[str] = []
+        self.prev: str | None = None
+        self.late: Request | None = None        # a late request waits for its sample
+
+    @property
+    def busy(self) -> bool:
+        """A change is pending or running, or a late request waits."""
+        return self.e.busy or self.late is not None
+
+    def __call__(self, op: tuple) -> None:
+        e = self.e
+        w48 = lambda w: f"{wrap(w, 48) >> 32} {wrap(w, 32)}"        # noqa: E731
+        if op[0] in ("w", "wb"):
+            e.write(op[1], op[2])
+            self.lines.append(f"{0 if op[0] == 'w' else 1} {op[1]} {w48(op[2])}")
+        elif op[0] == "c":
+            e.committed[op[1]] = bool(op[2])
+            self.lines.append(f"6 {op[1]} {op[2]}")
+        elif op[0] == "q":
+            req, when = op[1], (op[2] if len(op) > 2 else "gap")
+            if when == "during" and self.prev not in ("s", "n"):
+                when = "gap"
+            if when == "late":
+                self.late = req
+            else:
+                ok = e.request(req)
+                fl = f"{int(req.switch)} {int(req.bypass)} {int(req.clear)} {req.warm} {req.fade}"
+                self.lines.append(f"5 {fl} {int(ok)}" if when == "during" else f"4 {fl} 0 {int(ok)}")
+        elif op[0] in ("s", "n"):
+            if self.late is not None:
+                lt = self.late
+                ok = e.request(lt, True)
+                self.lines.append(f"4 {int(lt.switch)} {int(lt.bypass)} {int(lt.clear)} "
+                                  f"{lt.warm} {lt.fade} 1 {int(ok)}")
+                self.late = None
+            if op[0] == "s":
+                dry = [[op[1], op[2]]] * 2
+                node0 = [[v << NODE_F for v in d] for d in dry]
+            else:
+                node0, dry = op[1], op[2]
+            sat = e.n_node_sat, e.n_out_sat
+            ya, yb = e.sample_nodes(node0, [[v << NODE_F for v in d] for d in dry])
+            self.lines.append(" ".join(["2", *(w48(v) for d in node0 for v in d),
+                                        *(str(v) for d in dry for v in d),
+                                        f"{ya} {yb} {e.cur_bank} {e.cur_tap} {int(e.busy)} "
+                                        f"{e.n_node_sat - sat[0]} {e.n_out_sat - sat[1]}"]))
+            self.n += 1
+        elif op[0] == "r":
+            e.reset()
+            self.lines.append("3")
+        else:
+            raise ValueError(op)
+        self.prev = op[0]
+
+
+def write_vectors(path: str | Path, ops: Sequence[tuple],
+                  stage_log2: int = STAGE_LOG2) -> Replay:
+    """Run `ops` (see Replay) through the model and write tb_eq_iir's vector file."""
+    r = Replay(stage_log2)
+    for op in ops:
+        r(op)
+    Path(path).write_text("".join(s + "\n" for s in r.lines), newline="\n")
+    return r

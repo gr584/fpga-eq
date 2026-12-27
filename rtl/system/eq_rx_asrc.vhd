@@ -1,14 +1,14 @@
--- S/PDIF receiver + ASRC + IIR EQ + mute + S/PDIF transmitter: the system glue of
--- docs/rx-asrc-design.md and docs/eq-iir-design.md.
+-- S/PDIF receiver + ASRC + EQ (FIR and IIR) + mute + S/PDIF transmitter: the system glue of
+-- docs/rx-asrc-design.md, docs/eq-fir-design.md and docs/eq-iir-design.md.
 --
 --   spdif_i -> spdif_rx -> asrc_datapath <-> asrc_track -> EQ -> soft_mute
 --                                                             -> out_valid/out_a/out_b
 --                                                             -> spdif_tx -> spdif_o
--- The EQ is eq_block (rtl/eq/: 2^G_EQ_STAGE_LOG2 biquads per channel, crossfaded
--- changes; docs/eq-iir-design.md), driven by the EQ commands (eq_start 'A', eq_word 'D',
--- eq_commit 'X', eq_set_byp 'Y'). After configuration and reset the EQ is in bypass (the
--- output is the input, bit for bit) and both banks hold identity filters and unity gain;
--- the eq_* command inputs default to idle.
+-- The EQ is eq_block (rtl/eq/: a FIR of G_FIR_SEGS * 2^G_FIR_SEG_LOG2 taps, then
+-- 2^G_EQ_STAGE_LOG2 biquads per channel, crossfaded changes), driven by the EQ commands
+-- (eq_start 'A', eq_word 'D', eq_commit 'X', eq_set_tap 'Y', eq_fopen 'H', eq_fword 'J',
+-- eq_fseal 'Z'). After configuration and reset it plays its dry tap: the input, G_FIR_D
+-- samples later, bit for bit; the eq_* command inputs default to idle.
 --
 -- soft_mute (rtl/common/) silences the output on request (mt_set, 'M'), with a short
 -- fade, whatever the input does; the S/PDIF output keeps running. It keeps its setting
@@ -58,25 +58,33 @@
 -- Resampler bypass (asrc_byp = '1', for tests: docs/eq-fir-design.md section 8): the EQ gets
 -- the receiver's samples as they are instead of the resampler's. That needs a source that
 -- runs at exactly the output's rate, i.e. from ui_tick (eq_board_core's internal source); its
--- frames must arrive at a clock of the period well away from dp_valid, which takes them.
+-- frames must arrive at a clock of the period well away from T_IN, which takes them.
 -- The receiver, the tracker and the mute work as always, so the bypass changes nothing but
 -- the samples. Change it only while the output is muted.
 --
+-- The EQ takes its sample at T_IN = EQ_T_IN clocks after out_tick, whenever the datapath's came
+-- (~150..330 clocks after out_tick), so that its latency is the same for every rate. One that
+-- comes later cannot happen by that bound; eq_late reports it (the EQ then gets the sample
+-- before it again).
+--
 -- Output stream: out_valid/out_a/out_b = the EQ's output after soft_mute: one strobe per
--- out_tick, EQ_LAT + 6 clocks after the datapath's (which comes ~150..330 clocks after
--- out_tick): EQ_LAT = 20N + 27 = 667 with N = 2^G_EQ_STAGE_LOG2 = 32 biquads, so at most
--- ~1000 clocks after out_tick. spdif_tx takes soft_mute's output registers at its
--- next frame start (sample_req = the out_tick clock), i.e. one output period of
--- latency; they never change near an out_tick. The tracker issues rd_valid on every
--- out_tick, locked or not, so the datapath delivers a (zero while muted) sample every
--- period. While muted the EQ's input is zero; its output decays from the last audio to
--- exactly zero (filter tails; at once with the default identity filters).
+-- out_tick, eq_lat() + MUTE_LAT clocks after T_IN: on the Cmod A7 2173 clocks after the
+-- sample's out_tick. spdif_tx takes soft_mute's output registers at its next frame start
+-- (sample_req = the out_tick clock), so the processing takes eq_periods() output periods,
+-- 2 on the Cmod A7; the registers never change near an out_tick (assertion). The delay of
+-- the path (D samples) comes on top. The tracker issues rd_valid on every out_tick, locked or
+-- not, so the datapath delivers a (zero while muted) sample every period. While muted the
+-- EQ's input is zero; its output goes on for the D samples and the filters' tails.
+--
+-- Peak meters: the largest |sample| at the EQ's input (at T_IN) and at its output (before
+-- soft_mute) since the last pk_snap (rtl/common/peak_meter.vhd).
 -- Channel status: consumer, PCM, copying permitted, 48 kHz, 24 bits.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
 use work.eq_pkg.all;
+use work.eq_fir_pkg.all;
 use work.asrc_coef_pkg.all;
 
 entity eq_rx_asrc is
@@ -88,7 +96,10 @@ entity eq_rx_asrc is
     G_KP_LAST   : natural := 13;
     G_DWELL_OFS : natural := 2;
     G_LOCK_KP   : natural := 6;
-    G_EQ_STAGE_LOG2 : positive := 5     -- the EQ: 2^G biquads per channel
+    G_EQ_STAGE_LOG2 : positive := 5;    -- the EQ: 2^G biquads per channel,
+    G_FIR_SEG_LOG2  : positive := 10;   -- FIR: 2^G taps per segment,
+    G_FIR_SEGS      : positive := 8;    -- segments per channel,
+    G_FIR_D         : natural  := 1024  -- delay after a reset, samples
   );
   port (
     clk, rst     : in  std_logic;
@@ -102,17 +113,23 @@ entity eq_rx_asrc is
     eq_start     : in  std_logic := '0';
     eq_word      : in  std_logic := '0';
     eq_commit    : in  std_logic := '0';
-    eq_set_byp   : in  std_logic := '0';
+    eq_set_tap   : in  std_logic := '0';
+    eq_fopen     : in  std_logic := '0';
+    eq_fword     : in  std_logic := '0';
+    eq_fseal     : in  std_logic := '0';
     eq_data      : in  std_logic_vector(31 downto 0) := (others => '0');
     eq_busy      : out std_logic;                 -- a word's CRC update runs
     eq_ok        : out std_logic;                 -- verdict, one clock after the strobe
     eq_bad       : out std_logic;
-    eq_st_bypass : out std_logic;                 -- the active side: bypass, bank
-    eq_st_bank   : out std_logic;
-    eq_st_open   : out std_logic;                 -- an upload is open
-    eq_st_change : out std_logic;                 -- a change is pending or running
-    eq_st_crc    : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
-    eq_st_commits : out unsigned(31 downto 0);
+    eq_st        : out eq_status_t;
+    eq_sat_node  : out std_logic;                 -- strobes: in this output sample a node in
+    eq_sat_out   : out std_logic;                 -- use, the output saturated
+    eq_late      : out std_logic;                 -- strobe: no new sample at T_IN
+    pk_snap      : in  std_logic := '0';          -- peak meters: the window ends
+    pk_in_a      : out unsigned(SAMPLE_W - 1 downto 0);
+    pk_in_b      : out unsigned(SAMPLE_W - 1 downto 0);
+    pk_out_a     : out unsigned(SAMPLE_W - 1 downto 0);
+    pk_out_b     : out unsigned(SAMPLE_W - 1 downto 0);
     -- mute on request (soft_mute): strobe; mt_data bit 0 = mute, bits 7..4 = fade code
     mt_set       : in  std_logic := '0';
     mt_data      : in  std_logic_vector(31 downto 0) := (others => '0');
@@ -143,6 +160,9 @@ end entity;
 architecture rtl of eq_rx_asrc is
 
   constant UI_BITS : natural := G_LANES * G_OUT_DIV / 128;   -- output bits per UI
+  -- the clock after an out_tick at which soft_mute's output changes
+  constant OUT_POS : natural :=
+    (EQ_T_IN + eq_lat(G_EQ_STAGE_LOG2, G_FIR_SEG_LOG2) + MUTE_LAT) mod G_OUT_DIV;
 
   -- Channel status bits 0..39 (bit k = cs bit k), IEC 60958-3 consumer:
   --   0 = 0 consumer, 1 = 0 PCM audio, 2 = 1 copying permitted, 3..5 = 000 no
@@ -191,6 +211,9 @@ architecture rtl of eq_rx_asrc is
   signal rx_b      : sample_t := (others => '0');
   signal ei_a      : sample_t;
   signal ei_b      : sample_t;
+  signal t_in      : std_logic := '0';     -- T_IN: the EQ takes ei_a, ei_b
+  signal dp_new    : std_logic := '0';     -- the datapath's sample came since the last T_IN
+  signal late      : std_logic := '0';
 
   -- control
   signal rate_q    : rate_t := RATE_UNKNOWN;
@@ -231,6 +254,10 @@ begin
       if div_cnt = 0 then
         out_tk <= '1';
       end if;
+      t_in    <= '0';
+      if div_cnt = EQ_T_IN then
+        t_in <= '1';
+      end if;
       if div_cnt = G_OUT_DIV - 1 then
         div_cnt <= 0;
       else
@@ -250,6 +277,7 @@ begin
         ui_rem  <= 0;
         out_tk  <= '0';
         ui_tk   <= '0';
+        t_in    <= '0';
       end if;
     end if;
   end process;
@@ -345,7 +373,8 @@ begin
       locked => trk_lock, period => track_period);
 
   ---------------------------------------------------------------------------
-  -- Resampler bypass: the frame received last, taken by the EQ with dp_valid
+  -- The EQ's input at T_IN: the datapath's sample, or with the resampler bypass the frame
+  -- received last
   ---------------------------------------------------------------------------
   p_byp : process (clk)
   begin
@@ -357,6 +386,25 @@ begin
     end if;
   end process;
 
+  p_late : process (clk)
+  begin
+    if rising_edge(clk) then
+      late <= '0';
+      if t_in = '1' then
+        dp_new <= '0';
+        late   <= not (dp_new or dp_valid);
+      elsif dp_valid = '1' then
+        dp_new <= '1';
+      end if;
+      if rst = '1' then
+        dp_new <= '0';
+        late   <= '0';
+      end if;
+      assert late = '0' report "eq_rx_asrc: the resampler's sample came after T_IN" severity error;
+    end if;
+  end process;
+  eq_late <= late;
+
   ei_a <= dp_a when asrc_byp = '0' else rx_a when mute = '0' else (others => '0');
   ei_b <= dp_b when asrc_byp = '0' else rx_b when mute = '0' else (others => '0');
 
@@ -364,14 +412,30 @@ begin
   -- EQ
   ---------------------------------------------------------------------------
   u_eq : entity work.eq_block
-    generic map (G_STAGE_LOG2 => G_EQ_STAGE_LOG2)
+    generic map (
+      G_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2,
+      G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, start => eq_start, word => eq_word, commit => eq_commit,
-      set_byp => eq_set_byp, data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
-      in_valid => dp_valid, in_a => ei_a, in_b => ei_b,
+      set_tap => eq_set_tap, f_open => eq_fopen, f_word => eq_fword, f_seal => eq_fseal,
+      data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
+      in_valid => t_in, in_a => ei_a, in_b => ei_b,
       out_valid => eq_valid, out_a => eq_a, out_b => eq_b,
-      st_bypass => eq_st_bypass, st_bank => eq_st_bank, st_open => eq_st_open,
-      st_change => eq_st_change, st_crc => eq_st_crc, st_commits => eq_st_commits);
+      sat_node => eq_sat_node, sat_out => eq_sat_out, st => eq_st);
+
+  -- the period leaves room for the chain, and its output stays put around the ticks
+  assert eq_gap(G_EQ_STAGE_LOG2, G_FIR_SEG_LOG2) <= G_OUT_DIV
+         and OUT_POS >= 16 and OUT_POS <= G_OUT_DIV - 16
+    report "eq_rx_asrc: the EQ does not fit into the output period" severity failure;
+
+  u_pk_ia : entity work.peak_meter
+    port map (clk => clk, snap => pk_snap, en => t_in, x => ei_a, peak => pk_in_a);
+  u_pk_ib : entity work.peak_meter
+    port map (clk => clk, snap => pk_snap, en => t_in, x => ei_b, peak => pk_in_b);
+  u_pk_oa : entity work.peak_meter
+    port map (clk => clk, snap => pk_snap, en => eq_valid, x => eq_a, peak => pk_out_a);
+  u_pk_ob : entity work.peak_meter
+    port map (clk => clk, snap => pk_snap, en => eq_valid, x => eq_b, peak => pk_out_b);
 
   u_mute : entity work.soft_mute
     port map (

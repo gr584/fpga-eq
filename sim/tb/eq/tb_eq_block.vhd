@@ -1,46 +1,51 @@
--- Testbench of the Cmod A7's EQ block rtl/eq/eq_block.vhd (eq_ctl + eq_iir): commands,
--- status and audio against the model (model/eq_iir.py EqCtl on EqIir; the script comes
--- from sim/tb/eq/vunit_cfg.py), one operation per line, 32-bit values as signed integers:
+-- Testbench of the EQ chain rtl/eq/eq_block.vhd (eq_ctl, eq_fir, eq_iir): commands, status
+-- and audio against the model (`Chain` in model/eq_fir.py; the script comes from
+-- vunit_cfg.py). Every operation has its exact clock, so commands meet samples at any phase:
+-- a line is "dt op ...", dt = clocks since the line before (0: the same clock); 32-bit
+-- values as signed integers.
 --
---   1 data ok                start ('A'); ok = the expected verdict
---   2 word ok                one upload word ('D')
---   3 crc ok                 commit ('X')
---   4 data ok                bypass ('Y')
---   5 bank byp open chg crc commits   check the status outputs
---   6 a b ya yb              one sample: in_valid with in_a = a, in_b = b; expect out_a =
---                            ya, out_b = yb at out_valid (20N + 27 clocks later)
---   7                        reset: rst for 2 clocks
+--   s a b ya yb sn so        a sample (op 0): in_valid with in_a = a, in_b = b; eq_lat()
+--                            clocks later expect out_valid with out_a = ya, out_b = yb,
+--                            sat_node = sn, sat_out = so
+--   c data ok                a command (op 1 'A', 2 'D', 3 'X', 4 'Y', 5 'H', 6 'J', 7 'Z');
+--                            ok = the verdict expected on the next clock
+--   status (op 8)            bank tap src d_a d_b change open crc commits fopen fbank
+--                            fvalid fcrc0 fcrc1 seals: check the status in this clock (fbank
+--                            only while fopen)
+--   reset (op 9)             rst for this clock; samples still in work give no output
 --
--- Commands and samples take turns, so the order is the model's: each command waits
--- until the block is not busy plus a random 0..3 clocks and holds `data` until the
--- next one; a sample waits for its out_valid, then 0..3 clocks.
+-- Also checked on every clock: out_valid, sat_node and sat_out come at no other time, ok and
+-- bad only after a command, busy is '0' when a command comes; data is scrambled while no
+-- word is in work.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
-use ieee.math_real.all;
 use std.textio.all;
 
 library vunit_lib;
 context vunit_lib.vunit_context;
 
 use work.eq_pkg.all;
+use work.eq_fir_pkg.all;
 
 entity tb_eq_block is
   generic (
-    runner_cfg   : string;
-    output_path  : string;
-    G_FILE       : string   := "block_vectors.txt";
-    G_STAGE_LOG2 : positive := 1;
-    G_SEED       : positive := 1
+    runner_cfg     : string;
+    output_path    : string;
+    G_FILE         : string   := "block_vectors.txt";
+    G_STAGE_LOG2   : positive := 1;
+    G_FIR_SEG_LOG2 : positive := 5;
+    G_FIR_SEGS     : positive := 2;
+    G_FIR_D        : natural  := 20
   );
 end entity;
 
 architecture tb of tb_eq_block is
-  constant LAT : natural := 20 * 2**G_STAGE_LOG2 + 27;
+  constant LAT : natural := eq_lat(G_STAGE_LOG2, G_FIR_SEG_LOG2);
 
   signal clk       : std_logic := '0';
   signal rst       : std_logic := '1';
-  signal start, word, commit, set_byp : std_logic := '0';
+  signal cmd       : std_logic_vector(1 to 7) := (others => '0');
   signal data      : std_logic_vector(31 downto 0) := (others => '0');
   signal busy, ok, bad : std_logic;
   signal in_valid  : std_logic := '0';
@@ -49,139 +54,181 @@ architecture tb of tb_eq_block is
   signal out_valid : std_logic;
   signal out_a     : sample_t;
   signal out_b     : sample_t;
-  signal st_bypass, st_bank, st_open, st_change : std_logic;
-  signal st_crc    : std_logic_vector(31 downto 0);
-  signal st_commits : unsigned(31 downto 0);
+  signal sat_node, sat_out : std_logic;
+  signal st        : eq_status_t;
   signal done      : boolean := false;
 begin
   clk <= not clk after 5 ns when not done;
 
   dut : entity work.eq_block
-    generic map (G_STAGE_LOG2 => G_STAGE_LOG2)
+    generic map (
+      G_STAGE_LOG2 => G_STAGE_LOG2, G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2,
+      G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
-      clk => clk, rst => rst, start => start, word => word, commit => commit,
-      set_byp => set_byp, data => data, busy => busy, ok => ok, bad => bad,
+      clk => clk, rst => rst, start => cmd(1), word => cmd(2), commit => cmd(3),
+      set_tap => cmd(4), f_open => cmd(5), f_word => cmd(6), f_seal => cmd(7),
+      data => data, busy => busy, ok => ok, bad => bad,
       in_valid => in_valid, in_a => in_a, in_b => in_b, out_valid => out_valid,
-      out_a => out_a, out_b => out_b, st_bypass => st_bypass, st_bank => st_bank,
-      st_open => st_open, st_change => st_change, st_crc => st_crc,
-      st_commits => st_commits);
+      out_a => out_a, out_b => out_b, sat_node => sat_node, sat_out => sat_out, st => st);
 
   p_main : process
     file f        : text;
     variable l    : line;
-    variable op, a, b, c, d, e, g : integer;
-    variable s1   : positive := G_SEED;
-    variable s2   : positive := 3;
-    variable n_cmd, n_smp, n_err, n_bad : natural := 0;
+    variable dt, op, v, w : integer;
+    variable now_c : natural := 0;                        -- this clock
+    -- expected outputs in order
+    type exp_t is record
+      due, ya, yb, sn, so : integer;
+    end record;
+    type exp_arr_t is array (0 to 7) of exp_t;
+    variable ex   : exp_arr_t;
+    variable n_ex : natural := 0;
+    -- expected verdict of the command in the last clock: -1 none
+    variable vd, vd_q : integer := -1;
+    -- status check in this clock
+    variable stv  : integer_vector(0 to 14);
+    variable st_p : boolean := false;
+    variable n_cmd, n_smp, n_err, n_bad, n_st, n_rst : natural := 0;
 
-    impure function urand(n : positive) return natural is   -- 0 .. n-1
-      variable r : real;
+    procedure fail(msg : string) is
     begin
-      uniform(s1, s2, r);
-      return integer(floor(r * real(n))) mod n;
+      n_err := n_err + 1;
+      if n_err <= 10 then
+        error("clock " & integer'image(now_c) & ", sample " & integer'image(n_smp)
+              & ", command " & integer'image(n_cmd) & ": " & msg);
+      end if;
+    end procedure;
+
+    function s32(i : integer) return std_logic_vector is
+    begin
+      return std_logic_vector(to_signed(i, 32));
     end function;
 
+    procedure check_status is
+      procedure c(name : string; good : boolean) is
+      begin
+        if not good then
+          fail("status " & name);
+        end if;
+      end procedure;
+    begin
+      c("bank", (st.bank = '1') = (stv(0) = 1));
+      c("tap", to_integer(unsigned(st.tap)) = stv(1));
+      c("src", to_integer(unsigned(st.src)) = stv(2));
+      c("d_a", to_integer(st.d_a) = stv(3));
+      c("d_b", to_integer(st.d_b) = stv(4));
+      c("change", (st.change = '1') = (stv(5) = 1));
+      c("open", (st.opn = '1') = (stv(6) = 1));
+      c("crc", st.crc = s32(stv(7)));
+      c("commits", st.commits = stv(8));
+      c("fopen", (st.fopen = '1') = (stv(9) = 1));
+      c("fbank", stv(9) = 0 or (st.fbank = '1') = (stv(10) = 1));
+      c("fvalid", to_integer(unsigned(st.fvalid)) = stv(11));
+      c("fcrc0", st.fcrc0 = s32(stv(12)));
+      c("fcrc1", st.fcrc1 = s32(stv(13)));
+      c("seals", st.seals = stv(14));
+      n_st := n_st + 1;
+      st_p := false;
+    end procedure;
+
+    -- the end of this clock: check its outputs, then the next clock begins
     procedure tick is
     begin
       wait until rising_edge(clk);
-    end procedure;
-
-    procedure cmd(signal s : out std_logic; v : integer; exp_ok : boolean; msg : string) is
-    begin
-      while busy = '1' loop
-        tick;
-      end loop;
-      for i in 1 to urand(4) loop
-        tick;
-      end loop;
-      data <= std_logic_vector(to_signed(v, 32));
-      s    <= '1';
-      tick;
-      s    <= '0';
-      tick;
-      check_equal(ok, exp_ok, msg & ": ok (command " & integer'image(n_cmd) & ")");
-      check_equal(bad, not exp_ok, msg & ": bad (command " & integer'image(n_cmd) & ")");
-      if not exp_ok then
-        n_bad := n_bad + 1;
+      if n_ex > 0 and ex(0).due = now_c then
+        if out_valid /= '1' then
+          fail("no out_valid");
+        elsif out_a /= to_signed(ex(0).ya, SAMPLE_W) or out_b /= to_signed(ex(0).yb, SAMPLE_W) then
+          fail("got " & integer'image(to_integer(out_a)) & " " & integer'image(to_integer(out_b))
+               & ", expected " & integer'image(ex(0).ya) & " " & integer'image(ex(0).yb));
+        end if;
+        if (sat_node = '1') /= (ex(0).sn = 1) or (sat_out = '1') /= (ex(0).so = 1) then
+          fail("sat_node or sat_out");
+        end if;
+        ex(0 to 6) := ex(1 to 7);
+        n_ex  := n_ex - 1;
+        n_smp := n_smp + 1;
+      elsif out_valid /= '0' or sat_node /= '0' or sat_out /= '0' then
+        fail("out_valid, sat_node or sat_out without a sample");
       end if;
-      n_cmd := n_cmd + 1;
+      if cmd /= "0000000" and busy /= '0' then
+        fail("busy when a command comes");
+      end if;
+      if (ok = '1') /= (vd_q = 1) or (bad = '1') /= (vd_q = 0) then
+        fail("verdict: ok = " & std_logic'image(ok) & ", bad = " & std_logic'image(bad)
+             & ", expected " & integer'image(vd_q));
+      end if;
+      if st_p then
+        check_status;
+      end if;
+      if rst = '1' then
+        n_ex := 0;                                        -- (one due in this clock is out)
+        vd   := -1;
+      end if;
+      vd_q     := vd;
+      vd       := -1;
+      now_c    := now_c + 1;
+      in_valid <= '0';
+      cmd      <= (others => '0');
+      rst      <= '0';
+      in_a     <= in_a + 4711;
+      in_b     <= not in_b;
+      if vd_q = -1 and busy = '0' then
+        data <= not data;
+      end if;
     end procedure;
   begin
     test_runner_setup(runner, runner_cfg);
     file_open(f, output_path & G_FILE, read_mode);
-    tick; tick;
-    rst <= '0';
     tick;
 
     while not endfile(f) loop
       readline(f, l);
+      read(l, dt);
+      for i in 1 to dt loop
+        tick;
+      end loop;
       read(l, op);
       case op is
-        when 1 =>
-          read(l, a); read(l, b);
-          cmd(start, a, b = 1, "start");
-        when 2 =>
-          read(l, a); read(l, b);
-          cmd(word, a, b = 1, "word");
-        when 3 =>
-          read(l, a); read(l, b);
-          cmd(commit, a, b = 1, "commit");
-        when 4 =>
-          read(l, a); read(l, b);
-          cmd(set_byp, a, b = 1, "bypass");
-        when 5 =>
-          read(l, a); read(l, b); read(l, c); read(l, d); read(l, e); read(l, g);
-          while busy = '1' loop
-            tick;
-          end loop;
-          check_equal(st_bank, a = 1, "status: bank");
-          check_equal(st_bypass, b = 1, "status: bypass");
-          check_equal(st_open, c = 1, "status: upload open");
-          check_equal(st_change, d = 1, "status: change");
-          check_equal(st_crc, std_logic_vector(to_signed(e, 32)), "status: crc");
-          check_equal(st_commits, to_unsigned(g, 32), "status: commits");
-        when 6 =>
-          read(l, a); read(l, b); read(l, c); read(l, d);
-          while busy = '1' loop
-            tick;
-          end loop;
-          in_a     <= to_signed(a, SAMPLE_W);
-          in_b     <= to_signed(b, SAMPLE_W);
+        when 0 =>
+          ex(n_ex).due := now_c + LAT;
+          read(l, v); in_a <= to_signed(v, SAMPLE_W);
+          read(l, v); in_b <= to_signed(v, SAMPLE_W);
+          read(l, ex(n_ex).ya); read(l, ex(n_ex).yb);
+          read(l, ex(n_ex).sn); read(l, ex(n_ex).so);
           in_valid <= '1';
-          tick;
-          in_valid <= '0';
-          for i in 1 to LAT loop
-            tick;
-          end loop;
-          check_equal(out_valid, '1', "out_valid");
-          if out_a /= to_signed(c, SAMPLE_W) or out_b /= to_signed(d, SAMPLE_W) then
-            n_err := n_err + 1;
-            if n_err <= 10 then
-              error("sample " & integer'image(n_smp) & ": got " &
-                    integer'image(to_integer(out_a)) & " " & integer'image(to_integer(out_b)) &
-                    ", expected " & integer'image(c) & " " & integer'image(d));
-            end if;
+          n_ex := n_ex + 1;
+        when 1 to 7 =>
+          read(l, v); read(l, w);
+          cmd(op) <= '1';
+          data    <= s32(v);
+          vd      := w;
+          n_cmd   := n_cmd + 1;
+          if w = 0 then
+            n_bad := n_bad + 1;
           end if;
-          n_smp := n_smp + 1;
-          for i in 1 to urand(4) loop
-            tick;
+        when 8 =>
+          for i in stv'range loop
+            read(l, stv(i));
           end loop;
-        when 7 =>
-          rst <= '1';
-          tick; tick;
-          rst <= '0';
-          tick;
+          st_p := true;
+        when 9 =>
+          rst   <= '1';
+          n_rst := n_rst + 1;
         when others =>
           failure("bad vector file line, op " & integer'image(op));
       end case;
     end loop;
     file_close(f);
-    check_equal(n_err, 0, "samples that differ from the model");
-    info(integer'image(n_cmd) & " commands (" & integer'image(n_bad) & " rejected), " &
-         integer'image(n_smp) & " samples");
+    for i in 1 to LAT + 2 loop
+      tick;
+    end loop;
+    check_equal(n_ex, 0, "samples without an output");
+    check_equal(n_err, 0, "differences from the model");
+    info(integer'image(n_cmd) & " commands (" & integer'image(n_bad) & " rejected), "
+         & integer'image(n_smp) & " samples, " & integer'image(n_st) & " status checks, "
+         & integer'image(n_rst) & " resets");
     done <= true;
     test_runner_cleanup(runner);
   end process;
-
-  test_runner_watchdog(runner, 500 ms);
 end architecture;

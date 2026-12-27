@@ -14,7 +14,7 @@ import pytest
 from model import eq_iir as iir
 from model import fir_coef as fc
 from model.eq_fir import (CHAIN, DLY, DRY, F0, F1, FIR_ONLY, KEEP, SUM_LIMIT, Chain, EqFir, chain_mono,
-                          fir_exact, wrap)
+                          fir_exact, wrap, write_vectors)
 
 FS = 48000
 FULL = 1 << 23
@@ -661,3 +661,34 @@ def test_golden_file_is_current():
             raw = bytes.fromhex(e["image"])
             w = [int.from_bytes(raw[i:i + 4], "little") for i in range(0, len(raw), 4)]
             assert fc.unpack(w) == e["taps"] and f"{fc.fir_crc(0, w):08x}" == e["crc_f0"]
+
+
+# --- tb_eq_iir's vector file --------------------------------------------------------------------
+
+def test_replay_and_vector_file(tmp_path):
+    k = iir.coef_addr(1, 0, 0, iir.K_DRY, 1)
+    b0 = iir.coef_addr(1, 0, 0, 0, 1)
+    ops = [("w", k, iir.gain_word(0.5)),
+           ("c", 1, 1),
+           ("q", iir.Request(True, clear=True)),
+           ("s", 1000, -1000),
+           ("q", iir.Request(False, bypass=CHAIN), "during"),       # busy: ignored
+           ("s", 3, 4),
+           ("q", iir.Request(False, bypass=CHAIN, fade=1), "late"),
+           ("r",),                                                  # the late one counts after this
+           ("n", [[-(1 << 47), 0], [0, 0]], [[5, 6], [7, 8]]),
+           ("wb", b0, -(1 << 40))]
+    r = write_vectors(tmp_path / "v.txt", ops, 1)
+    assert r.n == 3 and r.e.n_changes == 1 and r.e.sat == {iir.NODE_W: 0, iir.SAMPLE_W: 0}
+    a, b = 1000 << 20, 3 << 20
+    assert (tmp_path / "v.txt").read_text().splitlines() == [
+        f"0 {k} {(1 << 43) >> 32} 0",
+        "6 1 1",
+        "4 1 0 1 0 0 0 1",
+        f"2 0 {a} -1 {-a} 0 {a} -1 {-a} 1000 -1000 1000 -1000 500 -1000 0 1 1 0 0",   # bank 1 at once
+        "5 0 0 0 0 0 0",
+        f"2 0 {b} 0 {4 << 20} 0 {b} 0 {4 << 20} 3 4 3 4 2 4 1 1 0 0 0",               # 1.5 rounds up
+        "3",
+        "4 0 0 0 0 1 1 1",
+        "2 -32768 0 0 0 0 0 0 0 5 6 7 8 5 6 0 1 1 0 0",             # after the reset: bank 0, dry
+        f"1 {b0} {-(1 << 40) >> 32} 0"]

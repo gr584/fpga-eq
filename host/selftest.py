@@ -31,7 +31,8 @@ recorded by the test bed's Juli@ from the coax output (DIP pin 43 -> T301 -> pan
 J304 -> Juli@ coax in; docs/test-rig.md), streamed here over SSH while the test runs
 (juli.py; it sets the Juli@ to `IEC958 In` and back). A capture is the stretch of that
 recording between two marks; each mark comes at least 0.3 s after the last command,
-which covers the recording's delay (about 20 ms) and the ASRC's transient. Mutes and
+which covers the recording's delay (about 20 ms), the box's own (22 ms, most of it the
+FIR path's delay D) and the ASRC's transient. Mutes and
 gaps show as runs of exact zeros (a -1 dBFS sine never gives more than one), and every
 status record that arrives during a capture is checked for mute and lock. With
 --no-audio no recording is made and only the status checks run.
@@ -43,8 +44,12 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
   * the link: no CRC errors, no gap in the status records' sequence numbers; the
     recording complete (no arecord overruns, the expected number of samples);
   * the receiver: locked at the source's rate, channel status = the source's fs code, no
-    parity / coding errors, no unlock of the receiver or the tracker, never muted;
+    parity / coding errors, no unlock of the receiver or the tracker, never muted, no late
+    sample of the resampler;
+  * the path: the bypass (dry tap) with the delay of 1024 samples, and the FIR's size;
   * the tracker: input period within --period-tol ppm of the NCO's exact period;
+  * the status records' peaks before and after the EQ: -1 dBFS within --level-tol dB in
+    every record, nothing saturated (also with --no-audio);
   * the audio, per channel: THD+N <= --thdn-limit, measured as the band-limited residual
     of a sine fit (model.analysis.thdn_fit_db, which also counts close-in phase noise and
     spurs; the windowed analyze_tone figure is printed too), frequency within
@@ -65,13 +70,15 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
     changes nothing; an EQ designed at the two tones (a peak on A, a shelf and a peak on
     B, output gains) goes live with clear (status: CRC, bank, commit counter, bypass off),
     and each tone's level equals the quantized EQ's response times the gain word; with
-    bypass the gain word alone; a small edit committed without clear; then flat again.
-    The status checks also run with --no-audio. The EQ's size comes from the status
+    bypass the dry gain word alone (another one than the gain word); a small edit committed
+    without clear; then flat again. Without the audio the levels are checked on the status
+    records' peaks only. The EQ's size comes from the status
     record (EqBoard: 1024-word uploads for 32 biquads); the test commits with a 64-sample
     crossfade and waits for each change to end. A record that names another EQ kind
     fails the test (no upload).
-Test mode starts by loading a flat EQ (identity filters, unity gain) with bypass on, so
-an EQ left loaded by an earlier run doesn't change the levels.
+Test mode starts by loading a flat EQ (identity filters, unity gain, fed by the delayed
+input) with bypass on, so an EQ or a FIR left loaded by an earlier run doesn't change the
+levels. This is also the commit that a board needs after a reset before it leaves the bypass.
 
 --input 1 / 2 (an external S/PDIF source on the optical board, Pmod JA-1, or on the coax
 input, DIP pin 21): selects it, waits for lock, captures --seconds and checks the link,
@@ -110,6 +117,7 @@ import juli  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import analysis as an  # noqa: E402
 from model import testgen_model as tm  # noqa: E402
+from model.eq_fir import D_RESET, LATENCY, N_TAPS  # noqa: E402
 
 # The Cmod A7's USB UART: the FTDI serial number of the FT2232H's port B (COM5 on the
 # development PC), and where the bitstream comes from.
@@ -120,7 +128,7 @@ RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
 MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
 FADE_RESID_DBFS = -90.0 # a sample of a mute's fade against the straight line, at most
-RX_BUFFER = 1 << 18     # Windows' buffer for the port: 32 s of records
+RX_BUFFER = 1 << 18     # Windows' buffer for the port: 24 s of records
 
 
 def find_port() -> str:
@@ -371,12 +379,29 @@ def lock_ok(check, cap: Capture, code: int | None, n_in: int, tone: bool) -> Non
     zr = juli.max_zero_run(cap.a, cap.b) if tone and len(cap.a) else 0
     check(st.input_sel == n_in and st.rx_locked and st.track_locked and not st.muted
           and (code is None or st.rx_rate == code) and cap.muted_records() == 0
-          and zr <= MAX_ZERO_RUN and st.rx_unlocks == 0 and st.track_unlocks == 0,
+          and zr <= MAX_ZERO_RUN and st.rx_unlocks == 0 and st.track_unlocks == 0
+          and not st.late,
           f"lock: input {st.input_sel}, rx {pr.RATE_NAME.get(st.rx_rate, '?')}"
           + (f" (source {pr.RATE_NAME[code]})" if code is not None else "")
           + f", records muted/unlocked {cap.muted_records()} of {len(cap.stats) + 1}"
           + (f", longest zero run {zr} samples" if tone and len(cap.a) else "")
-          + f", unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}")
+          + f", unlocks rx {st.rx_unlocks} tracker {st.track_unlocks}"
+          + (", a LATE sample of the resampler" if st.late else ""))
+
+
+def peaks_ok(check, cap: Capture, what: str, tol: float, gains=(0.0, 0.0)) -> None:
+    """The peaks in every record of the capture, on the dual sine: -1 dBFS before the EQ, and
+    changed by `gains` (dB, channels A and B) after it. A record covers at least 111 samples
+    (about the time it takes to send the one before), whose peak is within 0.05 dB of the tone's."""
+    ref = pr.dbfs(pr.SINE_AMP)
+    off = [max(abs(pr.dbfs(getattr(s, name)[c]) - ref - g[c])
+               for s in cap.stats + [cap.st] for c in (0, 1))
+           for name, g in (("in_peak", (0.0, 0.0)), ("out_peak", gains))]
+    st = cap.st
+    check(max(off) <= tol and st.out_sat == st.node_sat == 0,
+          f"{what}: peaks in {len(cap.stats) + 1} records within {off[0]:.3f} dB before the EQ, "
+          f"{off[1]:.3f} dB after it (expected {ref + gains[0]:.2f} / {ref + gains[1]:.2f} dBFS); "
+          f"saturated samples: output {st.out_sat}, nodes {st.node_sat}")
 
 
 def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
@@ -447,6 +472,11 @@ def run_rate(link: Link, rec: juli.JuliRec | None, name: str, args) -> bool:
     check(abs(pppm) <= args.period_tol,
           f"tracker period {per:.4f} clocks, NCO {exp:.4f} ({pppm:+.3f} ppm; source offset "
           f"{src_ppm:+.1f} ppm)")
+    check(st.tap == pr.TAP_DRY and st.src == pr.SRC_DLY and st.d_a == st.d_b == D_RESET
+          and st.fir_taps == N_TAPS and st.latency == LATENCY,
+          f"path: tap {pr.TAP_NAME.get(st.tap, '?')}, source {pr.SRC_NAME.get(st.src, '?')}, D "
+          f"{st.d_a} / {st.d_b}, {st.fir_taps} taps, {st.latency} output periods of processing")
+    peaks_ok(check, cap, "dual sine", args.level_tol)
 
     if rec is None:
         print("  (--no-audio: no tone, robustness audio or generator checks)")
@@ -627,36 +657,40 @@ def eq_wait(link: Link, timeout: float = 1.0) -> pr.Status | None:
 
 def eq_upload(link: Link, eq: EqBoard, a, b, clear: bool) -> tuple[int, pr.Status | None]:
     """Load (a, b) into the bank not in use and commit it ('A', the 'D's, 'X'): 72 ms for
-    1024 words at 1 Mbaud. Returns the upload's CRC and a status record requested after
-    the change is over."""
-    img = eq.m.bank_image(a, b, eq.sl)
+    1024 words at 1 Mbaud. With clear the EQ is fed by the delayed input; without, by what
+    feeds it now (a handoff allows nothing else). Returns the upload's CRC and a status
+    record requested after the change is over."""
+    img = eq.m.bank_image(a, b, eq.sl, (pr.SRC_DLY, D_RESET, D_RESET) if clear else (0, 0, 0))
     link.send_raw(pr.eq_upload(img, eq.start_data(clear), eq.nw))
     link.pump(eq.nw * 7 * 10 / pr.BAUD + 0.01)
     return eq.m.bank_crc(img), eq_wait(link)
 
 
-def eq_bypass(link: Link, eq: EqBoard, on: bool) -> None:
-    """'Y' (at once: crossfade code 0), then wait for the change to end."""
-    link.send("Y", int(on))
+def eq_bypass(link: Link, on: bool) -> pr.Status | None:
+    """'Y' (at once: crossfade code 0); a status record requested after the change is over.
+    Off only after a commit: until then the board refuses it."""
+    link.send("Y", pr.TAP_DRY if on else pr.TAP_CHAIN)
     link.pump(0.005)
-    eq_wait(link)
+    return eq_wait(link)
 
 
 def eq_reset(link: Link, eq: EqBoard) -> bool:
-    """A flat EQ (identity, unity gain) live, with clear, and bypass on."""
-    crc, st = eq_upload(link, eq, *eq.flat(), clear=True)
-    eq_bypass(link, eq, True)
+    """A flat EQ (identity, unity gain) on the delayed input live, with clear, and bypass on.
+    Works in any state of the board, also after a reset."""
+    crc, _ = eq_upload(link, eq, *eq.flat(), clear=True)
+    eq_bypass(link, True)
     link.pump(0.02)
     st = link.request()
     ok = (st is not None and st.eq_crc == crc and st.eq_bypass and not st.eq_open
-          and not st.eq_change)
+          and not st.eq_change and st.src == pr.SRC_DLY and st.d_a == st.d_b == D_RESET)
     print(f"  EQ flat, bypass on: {'ok' if ok else 'FAIL'}" + (f" ({st.line()})" if st else ""))
     return ok
 
 
 def _eq_db(eq: EqBoard, ch, f: float, bypass: bool = False) -> float:
-    """The EQ's gain at f, dB: the quantized stages (none with bypass) times the gain word."""
-    g = ch.gain / eq.m.UNITY_GAIN
+    """The EQ's gain at f, dB: the quantized stages times the gain word; with bypass the dry
+    gain word alone."""
+    g = (ch.dry if bypass and ch.dry is not None else ch.gain) / eq.m.UNITY_GAIN
     for w in [] if bypass else ch.stages:
         bq = eq.m.words_biquad(w)
         g *= abs(signal.freqz(bq.b, bq.a, worN=[f], fs=FS_OUT)[1][0])
@@ -664,8 +698,8 @@ def _eq_db(eq: EqBoard, ch, f: float, bypass: bool = False) -> float:
 
 
 def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
-    """The EQ commands, on the dual sine: status after each upload; with the audio, each
-    tone's level against the model's response (see the module doc)."""
+    """The EQ commands, on the dual sine: status after each upload, and each tone's level
+    against the model's response: the records' peaks, and the audio (see the module doc)."""
     ok0 = True
 
     def chk(cond: bool, what: str) -> None:
@@ -682,25 +716,31 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
     m = eq.m
     print(f"  EQ: the Cmod A7's, {1 << eq.sl} biquads per channel, {eq.nw} words per upload")
     f_a, f_b = (FS_OUT * st0.tone_cycles_per_output(k) for k in (st0.k_a, st0.k_b))
-    eq_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0))
+    eq_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0),
+                       m.gain_word_db(-5.0))
     eq_b = m.ChannelEq([m.stage_words(m.low_shelf(300.0, 0.7, 4.0)),
-                        m.stage_words(m.peak(f_b, 1.0, 3.0))], m.gain_word_db(-4.0))
+                        m.stage_words(m.peak(f_b, 1.0, 3.0))], m.gain_word_db(-4.0),
+                       m.gain_word_db(-3.0))
 
     def levels(what: str, a, b, bypass: bool) -> None:
         """Capture 1 s and check both tones against the EQ (a, b)."""
+        exp_a, exp_b = _eq_db(eq, a, f_a, bypass), _eq_db(eq, b, f_b, bypass)
         link.pump(CMD_SETTLE)
         cap = capture(link, rec, 1.0)
         link_ok(chk, cap, rec)
         st = cap.st
         zr = juli.max_zero_run(cap.a, cap.b)
         chk(st.rx_locked and st.track_locked and not st.muted and cap.muted_records() == 0
-            and zr <= MAX_ZERO_RUN, f"{what}: locked, never muted, longest zero run {zr}")
-        for ch, x, f_exp, e in (("A", cap.a, f_a, a), ("B", cap.b, f_b, b)):
+            and zr <= MAX_ZERO_RUN, f"{what}: locked, never muted"
+            + (f", longest zero run {zr}" if rec else ""))
+        peaks_ok(chk, cap, what, args.level_tol, (exp_a, exp_b))
+        if rec is None:
+            return
+        for ch, x, f_exp, exp in (("A", cap.a, f_a, exp_a), ("B", cap.b, f_b, exp_b)):
             x = x.astype(float)
             if len(x) < 4096:
                 chk(False, f"{what}: {ch}: only {len(x)} recorded samples")
                 continue
-            exp = _eq_db(eq, e, f_exp, bypass)
             f, amp, _, _, _ = an.sine_fit(x, FS_OUT, f0=f_exp)
             lvl = 20 * np.log10(amp / pr.SINE_AMP)
             thdn = an.thdn_fit_db(x, FS_OUT, f0=f_exp)
@@ -720,27 +760,24 @@ def eq_checks(link: Link, rec: juli.JuliRec | None, args, check) -> bool:
         + (f" (rejected commands +{st.cmd_bad - st0.cmd_bad})" if st else ""))
 
     # 2) the EQ, live with clear, bypass off
-    eq_bypass(link, eq, False)
+    eq_bypass(link, False)
     crc, st = eq_upload(link, eq, eq_a, eq_b, clear=True)
     chk(st is not None and st.eq_crc == crc and st.eq_bank != st0.eq_bank
         and st.eq_commits == st0.eq_commits + 1 and not st.eq_bypass
         and not st.eq_open and st.cmd_bad - st0.cmd_bad == 1,
         f"EQ: upload committed: CRC {crc:08x}, bank {st0.eq_bank} -> "
         f"{st.eq_bank if st else '?'}, bypass off" if st else "EQ: no status after the upload")
-    if rec is not None:
-        levels("EQ on", eq_a, eq_b, False)
-        # 3) bypass: the gain words only
-        eq_bypass(link, eq, True)
-        levels("EQ bypass", eq_a, eq_b, True)
-        # 4) a small edit (A's peak 1 dB less deep) without clear (handoff)
-        eq_bypass(link, eq, False)
-        edit_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -5.0))], eq_a.gain)
-        crc, st = eq_upload(link, eq, edit_a, eq_b, clear=False)
-        chk(st is not None and st.eq_crc == crc and not st.eq_bypass and not st.eq_change,
-            "EQ: small edit committed without clear")
-        levels("EQ edited", edit_a, eq_b, False)
-    else:
-        print("  (--no-audio: no EQ level checks)")
+    levels("EQ on", eq_a, eq_b, False)
+    # 3) bypass: the dry gain words only
+    eq_bypass(link, True)
+    levels("EQ bypass", eq_a, eq_b, True)
+    # 4) a small edit (A's peak 1 dB less deep) without clear (handoff)
+    eq_bypass(link, False)
+    edit_a = m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -5.0))], eq_a.gain)
+    crc, st = eq_upload(link, eq, edit_a, eq_b, clear=False)
+    chk(st is not None and st.eq_crc == crc and not st.eq_bypass and not st.eq_change,
+        "EQ: small edit committed without clear")
+    levels("EQ edited", edit_a, eq_b, False)
     # 5) flat again, bypass on
     chk(eq_reset(link, eq), "EQ: flat again, bypass on")
     return ok0
@@ -813,10 +850,11 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
             want = np.stack([eq.m.run_mono(c.stages, want[:, i], c.gain)
                              for i, c in enumerate(e)], axis=1)
         link.send("W", pr.WAVE_SILENCE)
-        if e is not None:                       # its filters start cleared, in the silence
-            crc, s = eq_upload(link, eq, *e, clear=True)
-            eq_bypass(link, eq, False)
-            check(s is not None and s.eq_crc == crc, f"{what}: EQ uploaded")
+        if e is not None:                       # its filters start cleared, in the silence:
+            link.pump(CMD_SETTLE)               # the path still held 22 ms of the run before
+            crc, _ = eq_upload(link, eq, *e, clear=True)
+            s = eq_bypass(link, False)
+            check(s is not None and s.eq_crc == crc and not s.eq_bypass, f"{what}: EQ uploaded")
         link.pump(CMD_SETTLE)
         f0 = rec.frames()
         link.send("W", wave)
@@ -834,7 +872,7 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
         _exact_eq(eq.m, eq.sl))
     s = link.request() or link.status
     check(s.asrc_byp and s.parity_err == s.frame_err == s.rx_unlocks == s.track_unlocks == 0
-          and not rec.problems(), f"no errors: parity {s.parity_err}, coding {s.frame_err}, "
+          and not s.late and not rec.problems(), f"no errors: parity {s.parity_err}, coding {s.frame_err}, "
           f"unlocks rx {s.rx_unlocks} tracker {s.track_unlocks}")
     # back to the normal test source
     link.send("I", pr.INPUT_GEN)
@@ -1254,7 +1292,10 @@ def lock_test(link: Link, args) -> int:
             "in the first record after it": isinstance(link, WifiLink) or y.loss == loss,
             "the longest is at least this one": y.max_out >= loss.cycles,
             "uptime goes on": 0 <= y.uptime_s - x.uptime_s <= 3 and y.since_reset_s <= 1,
-            "settings at their defaults": b.input_sel == 1 and b.eq_bypass and b.eq_crc == 0,
+            "settings at their defaults": b.input_sel == 1 and b.eq_bypass and b.eq_crc == 0
+                and b.src == pr.SRC_DLY and b.d_a == b.d_b == D_RESET
+                and b.fir_valid == (False, False) and b.fir_crc == (0, 0)
+                and (b.fir_taps, b.latency) == (N_TAPS, LATENCY),
             "still muted": b.mute,
         }
         ok = all(checks.values())

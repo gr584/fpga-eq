@@ -1,10 +1,13 @@
 # IIR EQ for the Cmod A7 — biquad engine with crossfaded changes
 
-Status: **built, verified in simulation and on the Cmod A7.**
+Status: **built, verified in simulation and on the Cmod A7. Since 2026-12-27 a FIR sits ahead of
+it** ([eq-fir-design.md](eq-fir-design.md), in simulation so far), which brought each bank an input
+of its own, a third tap and more commands; that page describes them, this one the filters.
 [rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) (engine) and
 [rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd) (commands), joined in
 [rtl/eq/eq_block.vhd](../rtl/eq/eq_block.vhd), match the Python model
-[model/eq_iir.py](../model/eq_iir.py) bit for bit (2026-12-06). The block sits in
+[model/eq_iir.py](../model/eq_iir.py) bit for bit (2026-12-06; with the FIR's additions
+`ChainIir` and `ChainCtl` in [model/eq_fir.py](../model/eq_fir.py)). The block sits in
 `eq_rx_asrc` between the ASRC and `spdif_tx`. On the board, `host/selftest.py`'s EQ
 checks pass: status only on 2026-12-11, and with audio on 2026-12-12 (upload, crossfade,
 bypass and edit, tone levels on the Juli@ recording;
@@ -99,10 +102,11 @@ error is 45 dB above its 24-bit rounding).
 
 ## 3. Changes: bank switches, bypass, crossfade
 
-**Both banks always run**, each with its own filter history (node 0, the input, is
-shared). The output comes from the active side ("cur"); during a change it is a linear
-crossfade from cur to the next side. A side is a bank and a tap (the last node, or node 0
-for bypass) times that bank's gain word. A change is one of:
+**Both banks always run**, each with its own input (node 0: a FIR bank or the delayed input,
+[eq-fir-design.md](eq-fir-design.md#2-signal-path)) and filter history. The output comes from the
+active side ("cur"); during a change it is a linear crossfade from cur to the next side. A side
+is a bank and a tap: chain (the last node) times that bank's gain word, dry (the delayed input,
+"bypass") times its dry gain word, or FIR only (node 0) times the gain word. A change is one of:
 
 - **Bank switch** (a commit): the other bank becomes the next side, with the current
   tap. Its filters restart in the first sample of the change, either
@@ -111,7 +115,7 @@ for bypass) times that bank's gain word. A change is one of:
     equals that of a freshly started engine; or
   - **handoff:** the same terms are read from the active bank, i.e. the new filters
     continue the old ones' history (a switch without clear).
-- **Bypass change:** the next side is the same bank with the other tap; nothing
+- **Tap change** (bypass on or off): the next side is the same bank with the other tap; nothing
   restarts.
 
 Then **warm-up** samples (`warm` × 16) in which the output stays all cur while the
@@ -130,7 +134,7 @@ Rules (the engine's, enforced by the command layer):
   running on the garbage of half-written coefficients; no output ever uses it, because a
   change into it restarts it first.
 - After configuration and reset: bank 0, bypass on, no change; the first sample clears
-  both banks.
+  both banks. Until the first commit the gain is unity, and only the dry tap can be chosen.
 
 **Why linear in amplitude:** both sides are filtered versions of the same input, so they
 are strongly correlated; a linear crossfade keeps the level of correlated signals (an
@@ -167,12 +171,15 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
 | `A` start | bit 0 = restart cleared (else handoff), bits 7..4 = fade code (2^code samples), bits 31..16 = warm-up (× 16 samples) | opens an upload into the shadow bank: word pointer 0, CRC restarted; the parameters are kept for the commit. **Rejected** (and any open upload closed) while a change is pending or running |
 | `D` word | one 32-bit word | the next word of the bank, two per coefficient (below); into the CRC; the second of a pair writes the 48-bit RAM word into the shadow bank. Rejected (and the upload closed) if none is open or all words are in |
 | `X` commit | CRC-32 | if the upload is open, complete and the CRC matches **and no change runs**: the engine gets a bank switch with the start's parameters. Otherwise rejected, nothing changes. Closes the upload either way |
-| `Y` bypass | bit 0 = bypass, bits 7..4 = fade code | a bypass change (it fades even if the tap does not change). **Rejected** while a change is pending or running |
+| `Y` tap | bits 1..0 = tap (0 chain, 1 dry = bypass, 2 FIR only), bits 7..4 = fade code | a tap change (it fades even if the tap does not change). **Rejected** while a change is pending or running, and for any tap but dry before the first commit |
+
+With the FIR came more conditions for `X` (the path in the image) and the commands `H`, `J`, `Z`:
+[eq-fir-design.md](eq-fir-design.md#7-commands).
 
 - **Upload format:** always a whole bank, 2^(G+5) words: 1024 for 32 biquads. Each RAM
   word (address ch & stage & k in the bank, k = 0..4 the stage words, k = 5 of stage 0
-  the gain; k = 6 and 7 of stage 0 the path (0) and the gain of the bypass, both ignored until the
-  FIR is there ([eq-fir-design.md](eq-fir-design.md#6-path-changes)); the rest 0) as its 64-bit two's complement value in two words, low word
+  the gain; k = 6 and 7 of stage 0 the path (0: keep source and delays) and the gain of the dry
+  tap ([eq-fir-design.md](eq-fir-design.md#6-path-changes)); the rest 0) as its 64-bit two's complement value in two words, low word
   first; the FPGA keeps bits 47..0 (the high word's bits 31..16 are the sign extension
   and ignored, but in the CRC). An upload is 1026 frames, 72 ms at 1 Mbaud.
   `bank_image()` makes the words, `bank_crc()` the CRC, `start_data()` and
@@ -192,12 +199,12 @@ portable: it takes one-clock strobes and a data word from the decoder, not lette
   shadow bank is never in use (an upload opens only while no change runs, a commit
   closes it, and a bypass change during an upload keeps the bank). Nothing waits for the
   engine.
-- **"A change runs"** (`st_change`) is the engine's `sw_busy` or a request on its way to
-  it. A host sends a command, then `T`, and waits for a record without the flag before
+- **"A change runs"** (`st_change`) is the engine's `sw_busy` or a request that waits for T_IN
+  or is on its way to it. A host sends a command, then `T`, and waits for a record without the flag before
   the next change; the XIAO does that anyway after every commit.
-- **Status** (format 9, [uart-link.md](uart-link.md#record-format)): byte 84 has bypass,
-  the active bank and "upload open" (the active side: during a change still the old
-  one), and b3 = a change is pending or running; byte 75: b2..0 = log2 of the biquads
+- **Status** (format 10, [uart-link.md](uart-link.md#record-format)): byte 84 has the tap,
+  the active bank, its source and "upload open" (the active side: during a change still the
+  old one), and b3 = a change is pending or running; byte 75: b2..0 = log2 of the biquads
   per channel (5), b3 = the EQ's kind, always 1 (this EQ). Bytes 76..83: the CRC of the
   last accepted upload and the commit counter. Rejected commands count with the others
   (the record's command counters).
@@ -208,7 +215,7 @@ One multiply-accumulate per clock, fully pipelined. Per sample (in_valid = clock
 
 | Clock | Work |
 |---|---|
-| 1, 2 | IN: node 0 of ch A, B ← sample << 20 (the inputs are registered with in_valid) |
+| 1..8 | IN: node 0 of the four streams, then their dry values as node N + 1 (the inputs must hold for these clocks) |
 | 1..4 | W: the gain words of (cur, A), (next, A), (cur, B), (next, B); a separate multiplier makes the four weights by clock 9 |
 | 5 .. 20N + 4 | ST: for each stage s, for each of the four streams (bank 0 ch A, bank 0 ch B, bank 1 ch A, bank 1 ch B), the five terms on five clocks: −a1 · node s+1 [n−1] (with its remainder), −a2 · node s+1 [n−2], b1 · node s [n−1], b2 · node s [n−2], b0 · node s [n] |
 | 20N + 14 .. +17 | OUT: per channel v_cur · w_cur, v_next · w_next |
@@ -223,27 +230,26 @@ One multiply-accumulate per clock, fully pipelined. Per sample (in_valid = clock
 - **Memories** (both inferred as block RAM by Vivado): coefficient RAM 2^(G+5) × 48
   (address bank & ch & stage & k; after configuration identity stages and unity gains in
   both banks), node RAM 2^(G+5) × 92 (node and remainder; address bank & ch & node &
-  slot, slot = sample count − age mod 4; node 0 lives at bank 0 for both).
+  slot, slot = sample count − age mod 4).
 - **Restart flags** per bank and sample: zero (clear) or other-bank (handoff) for the
   terms of age 1 (and the remainder) and of age 2, set at in_valid; the next sample
   keeps the age-2 flag.
 - **Interface:** `in_valid` while `busy` is ignored; `out_a`, `out_b` are final at
   `out_valid` and hold until the next sample's OUT; `rst` sets them to 0 and restarts the
-  control (bank 0, bypass `G_BYPASS_RST`, no change, the next sample clears both banks).
+  control (bank 0, tap dry, no change, the next sample clears both banks). `sat_node` and `sat_out`
+  come with `out_valid`: a node in a bank in use, or an output, saturated in this sample.
   The coefficient RAM keeps its contents through `rst`.
-- **In the system:** `eq_rx_asrc` feeds it the ASRC's output; the ASRC's sample comes up
-  to about 330 clocks after `out_tick`, so the EQ's output is ready at most about 1,000
-  clocks after it, of the 1,888 per output sample at 90.625 MHz (clock plan D; 2,048 at
-  the simulation default of 98.304 MHz). The transmitter takes it at the next
-  `out_tick`.
+- **In the system** it starts at a fixed clock after the FIR, 1,500 clocks after `out_tick`, and
+  is done at 2,167, of 1,888 per output sample: the transmitter takes the sample 2 output
+  periods after its tick ([eq-fir-design.md](eq-fir-design.md#schedule)).
 - **More stages** cost almost no logic, only RAM words and clocks (20 per stage): by
   the formula, 64 stages per channel (`G_STAGE_LOG2` = 6) would take 1,307 clocks, which
-  with the ASRC's 330 still fits the 1,888 (our estimate; not built or simulated).
+  still fits the period (our estimate; not built or simulated).
 
 ## 6. Resources and timing
 
 Vivado 2026.2, `tools/vivado_check.sh -c 90.625 eq_iir` (out of context, post-synthesis
-estimate), 2026-12-22:
+estimate), 2026-12-22, before the FIR's additions:
 
 | | |
 |---|---|
@@ -326,17 +332,14 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
   requests in the idle gap, during a sample and on an in_valid clock, some while busy
   (ignored); coefficient writes during samples; `in_valid` pulses while busy; resets,
   also in the middle of a fade.
-  - `init`: start contents, bypass and bank changes with fades on identity banks.
+  - `init`: start contents, tap and bank changes with fades on identity banks.
   - `filters`: realistic EQs (including 12 Hz Q 16 and 15 Hz Q 30 notches), every kind
     of change, a reset in a fade; nothing may saturate.
   - `saturate`: node and output saturation, also during a fade.
-  - `random`: random 48-bit words, requests and resets (`G_STAGE_LOG2` = 2).
-  - `small`: `G_STAGE_LOG2` = 1, bypass off after reset.
-- **VUnit `tb_eq_block` (2 configurations, `small` with 64-word banks and `full` with
-  1024):** commands, status and audio together against `EqCtl` on `EqIir`: uploads with
-  clear and handoff, warm-up and fades; start, commit and bypass rejected while a change
-  runs; a commit rejected after a bypass change during the upload; wrong CRC, word
-  counts, no start, restarted uploads; a reset in a change; random uploads.
+  - `random`: random 48-bit words, nodes, taps, requests and resets (`G_STAGE_LOG2` = 2).
+  - `small`: the same with `G_STAGE_LOG2` = 1.
+- **VUnit `tb_eq_block` (3 configurations):** the whole chain with its commands
+  ([eq-fir-design.md](eq-fir-design.md#10-tests)).
 - **VUnit `tb_eq_system` `48000Hz_+200ppm_eq` and `48000Hz_+200ppm_eq_planD`:** the
   system path (receiver, ASRC, this EQ, transmitter) with an upload through the
   commands, at the simulation default clock and at clock plan D's: the tone levels
@@ -359,6 +362,5 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
 - The XIAO firmware chooses warm-up and fade per change ([3](#3-changes-bank-switches-bypass-crossfade));
   its filter design must reproduce `stage_words()` bit for bit (48-bit words), checked
   against the golden vectors of `model/eq_coef.py`.
-- The FIR filter goes ahead of this EQ in the chain and writes into its node 0, one per
-  bank. What changes in this engine is specified in
-  [eq-fir-design.md](eq-fir-design.md#5-changes-to-the-iir-engine) (not built).
+- The chain with the FIR has not run on the board yet
+  ([eq-fir-design.md](eq-fir-design.md)).

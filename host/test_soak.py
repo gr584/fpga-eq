@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import selftest_proto as pr  # noqa: E402
 import soak  # noqa: E402
+from test_selftest import Board  # noqa: E402
 
 NUM = 93 * 267_500_000 * 1888 + 12_345       # about 0.0209 cycles per sample
 N = 48_000
@@ -97,16 +98,16 @@ def _status(seq: int, **kw) -> pr.Status:
     p = bytearray(pr.LEN_STATUS)
     p[0], p[1] = pr.ST_VERSION, 0x03
     p[4:8] = (90_625_000).to_bytes(4, "little")
-    p[86], p[87] = 0x83, 26
-    p[88:90] = (2570 << 4).to_bytes(2, "little")                     # 43 C
-    p[94:96] = (600).to_bytes(2, "little")
+    p[134], p[135] = 0x83, 26
+    p[136:138] = (2570 << 4).to_bytes(2, "little")                     # 43 C
+    p[142:144] = (600).to_bytes(2, "little")
     f = {"up": 100, "since": 100, "loss": 0, "dip": 4051} | kw
     for i, c in enumerate((f["dip"], 1365, 2451, 1365)):             # 3.28, 1.0, 1.8, 1.0 V
-        for at, v, n in ((96 + 4 * i, (c - 1) << 4, 2), (98 + 4 * i, (c + 1) << 4, 2),
-                         (112 + 4 * i, 600 * (c << 4), 4)):
+        for at, v, n in ((144 + 4 * i, (c - 1) << 4, 2), (146 + 4 * i, (c + 1) << 4, 2),
+                         (160 + 4 * i, 600 * (c << 4), 4)):
             p[at:at + n] = v.to_bytes(n, "little")
-    for at, v in ((128, 8_886_120), (132, 48_000_000), (140, f["up"]), (144, f["since"]),
-                  (148, f["loss"]), (160, f["loss"]), (164, f["up"]), (172, 453)):
+    for at, v in ((176, 8_886_120), (180, 48_000_000), (188, f["up"]), (192, f["since"]),
+                  (196, f["loss"]), (208, f["loss"]), (212, f["up"]), (220, 453)):
         p[at:at + 4] = v.to_bytes(4, "little")
     return pr.Status.parse(seq, bytes(p))
 
@@ -125,6 +126,28 @@ def test_records_judged():
     s.on_record(_status(0, up=101, since=0, loss=1))                 # seq starts again: no loss
     assert s.reset_seen
     assert s.log.problems == {"usb records lost": 1, "reading": 1, "fpga reset": 1}
+
+
+def test_counters_judged():
+    s = _Quiet()
+    s.on_record(_status(1))
+    for i, f in enumerate(("late", "out_sat", "node_sat")):
+        x = _status(2 + i)
+        setattr(x, f, 1)
+        s.on_record(x)
+        s.last = _status(2 + i)
+    assert s.log.problems == {"fpga counters": 3}
+
+
+def test_set_up_after_a_reset():
+    """The board is in its defaults, with no bank committed: the bypass goes off after the
+    upload, not before it."""
+    s = _Quiet()
+    s.link = b = Board()
+    s.pump = b.pump
+    s.rec = types.SimpleNamespace(eof=False, frames=lambda: 0, drop=lambda _: None)
+    assert s.configure() and not s.log.problems and b.bad == 0
+    assert not b.request().eq_bypass
 
 
 def _answer(events=(), losses=(), state="running", ref=(12e6, 0.5), up=100, xiao_up=9, **kw):

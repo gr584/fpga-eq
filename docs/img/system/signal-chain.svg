@@ -19,7 +19,7 @@
 <text x="475.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">asrc_datapath</text>
 <text x="475.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">buffer, interpolator</text>
 <rect x="612" y="118.0" width="80" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="652.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">IIR EQ</text>
+<text x="652.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">FIR, IIR</text>
 <text x="652.0" y="164.0" font-size="12" text-anchor="middle" fill="#57606a">eq_block</text>
 <rect x="712" y="118.0" width="86" height="64" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="755.0" y="147.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">soft_mute</text>

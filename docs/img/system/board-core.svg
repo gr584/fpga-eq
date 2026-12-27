@@ -75,7 +75,7 @@
 <polyline points="478,404 478,345 180,345 180,294" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
 <text x="320" y="338" font-size="12" text-anchor="middle" fill="#57606a">source and generator commands</text>
 <polyline points="540,404 540,345 655,345 655,232" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
-<text x="664" y="284" font-size="12" text-anchor="start" fill="#57606a">EQ commands A D X Y</text>
+<text x="664" y="284" font-size="12" text-anchor="start" fill="#57606a">EQ commands A D X Y H J Z</text>
 <polyline points="560,430 598,430" fill="none" stroke="#57606a" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#ag)"/>
 <rect x="600" y="404" width="120" height="52" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="660.0" y="427.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">status record</text>
@@ -95,5 +95,5 @@
 <rect x="24" y="510" width="952" height="76" rx="8" fill="#f6f8fa" stroke="#d0d7de" stroke-width="1"/>
 <text x="40" y="534" font-size="12.5" text-anchor="start" fill="#1f2328">The internal source runs all the time, whatever input is selected. Both S/PDIF outputs carry the same 48 kHz stream, both UART</text>
 <text x="40" y="553" font-size="12.5" text-anchor="start" fill="#1f2328">outputs the same status records. The status record also shows whether each external input has edges, selected or not. BTN0 changes</text>
-<text x="40" y="572" font-size="12.5" text-anchor="start" fill="#1f2328">the input too.</text>
+<text x="40" y="572" font-size="12.5" text-anchor="start" fill="#1f2328">the input too; held for a second it selects the dry tap.</text>
 </svg>

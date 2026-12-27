@@ -9,7 +9,8 @@
  *   GET  /api/events           what happened: the FPGA's last 32 lock losses and the XIAO's
  *                              last 64 events, each newest first; the status has their numbers
  *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
- *   PUT  /api/bypass           {"bypass": true|false}
+ *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
+ *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
  *                              the last command frames sent (EQ_DEBUG_API)
@@ -54,7 +55,7 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
                "EQ_PASSWORD in wifi_secrets.h must be 8 to 64 characters");
 #endif
 
-#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.9 to 3.8 ms; periodic records 21 ms */
+#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 2.4 to 4.7 ms; periodic records 21 ms */
 #define MUTE_FADE      10    /* over 2^n samples: 1024, 21.3 ms (as selftest_proto.MUTE_FADE) */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
@@ -175,7 +176,7 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddNumberToObject(eq, "biquads", 1u << st->eq_stage_log2);
     cJSON_AddNumberToObject(eq, "bank_words",
                             (double)fpga_eq_bank_words(st->eq_kind, st->eq_stage_log2));
-    cJSON_AddBoolToObject(eq, "bypass", st->eq_bypass);
+    cJSON_AddBoolToObject(eq, "bypass", st->tap == FPGA_TAP_DRY);
     cJSON_AddNumberToObject(eq, "bank", st->eq_bank);
     snprintf(crc, sizeof crc, "%08lx", (unsigned long)st->eq_crc);
     cJSON_AddStringToObject(eq, "crc", crc);
@@ -531,9 +532,9 @@ static esp_err_t put_input(httpd_req_t *req)
     return answer_exec(req, res, "the input");
 }
 
-static bool bypass_is(const fpga_status_t *st, void *arg)
+static bool tap_is(const fpga_status_t *st, void *arg)
 {
-    return st->eq_bypass == (bool)(uintptr_t)arg;
+    return st->tap == (uintptr_t)arg;
 }
 
 static esp_err_t put_bypass(httpd_req_t *req)
@@ -551,9 +552,14 @@ static esp_err_t put_bypass(httpd_req_t *req)
     }
     /* Cmod A7: d bits 7..4 = fade code, 0 here for now (the firmware's choice of fade
      * is still open, docs/control-design.md section 13) */
-    const uint32_t value = on ? 1 : 0;
-    const esp_err_t res = fpga_link_exec("Y", &value, 1, bypass_is, (void *)(uintptr_t)on,
-                                         CMD_TIMEOUT_MS, NULL);
+    const uint32_t value = on ? FPGA_TAP_DRY : FPGA_TAP_CHAIN;
+    fpga_status_t st;
+    const esp_err_t res = fpga_link_exec("Y", &value, 1, tap_is, (void *)(uintptr_t)value,
+                                         CMD_TIMEOUT_MS, &st);
+    if (res == ESP_FAIL && !on && !st.eq_commits) {
+        return send_error(req, "409 Conflict", "the bypass stays on: no EQ has been uploaded "
+                                               "since the FPGA's last reset");
+    }
     return answer_exec(req, res, "the bypass (a change may be running)");
 }
 

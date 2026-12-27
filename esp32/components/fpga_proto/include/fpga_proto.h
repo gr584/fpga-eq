@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 180, format 9;
+ * over type..payload. The only type is the status record (type 'T', len 228, format 10;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -16,15 +16,20 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     180
-#define FPGA_STATUS_VERSION 9
-#define FPGA_STATUS_LEN_MAX 240     /* longer 'T' packets are garbage, not another format */
+#define FPGA_STATUS_LEN     228
+#define FPGA_STATUS_VERSION 10
+#define FPGA_STATUS_LEN_MAX 255     /* what the length byte can say, in any format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
 /* Status byte 75 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
 enum { FPGA_EQ_KIND_A7 = 1 };
 /* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
 enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
+/* What the output plays ('Y'): the FIR and the IIR EQ, the delayed input (the bypass, the only
+ * one before the first commit after a reset), or the FIR alone. */
+enum { FPGA_TAP_CHAIN, FPGA_TAP_DRY, FPGA_TAP_FIR };
+/* What feeds the IIR EQ: a FIR bank or the delayed input. */
+enum { FPGA_SRC_F0 = 1, FPGA_SRC_F1, FPGA_SRC_DLY };
 
 /* The rails with a window of readings, in record order (selftest_proto.RAILS). */
 enum { FPGA_RAIL_DIP15, FPGA_RAIL_VCCINT, FPGA_RAIL_VCCAUX, FPGA_RAIL_VCCBRAM, FPGA_RAILS };
@@ -74,6 +79,7 @@ typedef struct {
     bool requested;             /* this record answers a 'T' command */
     bool mute;                  /* the user's mute ('M'); `muted` is the automatic one */
     bool mute_fade;             /* its fade runs */
+    bool late;                  /* a late sample of the resampler was seen ('C' clears it) */
     uint8_t rx_rate, src_rate;  /* rate codes: 0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz */
     uint32_t period;            /* tracker input period, clocks * 2^16 */
     uint32_t parity_err, frame_err, rx_unlocks, track_unlocks;
@@ -92,7 +98,7 @@ typedef struct {
     uint32_t f_inc, sw_step;
     uint16_t sw_lo, sw_hi;
     uint8_t sw_count;
-    bool eq_bypass;
+    uint8_t tap;                /* FPGA_TAP_* */
     uint8_t eq_bank;
     bool eq_open;               /* an EQ upload is open */
     uint32_t eq_crc;            /* CRC-32 of the active bank's upload (0: none since reset) */
@@ -100,6 +106,24 @@ typedef struct {
     uint8_t eq_stage_log2;      /* log2 of the biquads per channel */
     uint8_t eq_kind;            /* FPGA_EQ_KIND_* */
     bool eq_change;             /* a crossfaded change is pending or running */
+    uint8_t src;                /* FPGA_SRC_* */
+    bool fir_open;              /* a FIR upload is open */
+    bool fir_valid[2];          /* F0, F1 hold a sealed filter */
+    uint8_t fir_bank;           /* the bank of the open or last FIR upload */
+    uint8_t latency;            /* output periods from a sample's tick to its output, without D */
+    uint16_t fir_taps;          /* per channel; 0: no FIR */
+    uint16_t d_a, d_b;          /* the path's delays, samples */
+    uint32_t fir_crc[2];        /* CRC-32 that sealed F0, F1 (0: invalid) */
+    uint32_t fir_seals;         /* FIR seals accepted */
+    uint32_t in_peak[2];        /* peak |sample| of A, B since the last record, 0..2^23: before */
+    uint32_t out_peak[2];       /* the FIR; after the EQ, before the mute */
+    uint32_t out_sat;           /* samples with a saturated output */
+    uint32_t node_sat;          /* samples with a saturated node in a bank in use */
+    uint16_t gen_gap;           /* the generator's gap and sequence: 0 until step F2 */
+    uint8_t seq_seg;
+    bool seq_run, seq_loud;
+    uint8_t seq_count;
+    uint16_t seq_pattern;
     fpga_sensors_t sensors;
 } fpga_status_t;
 

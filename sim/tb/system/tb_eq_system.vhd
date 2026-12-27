@@ -1,11 +1,11 @@
 -- End-to-end test of eq_rx_asrc: S/PDIF in -> rx -> ASRC -> EQ -> tx -> S/PDIF out.
 --
--- EQ (rtl/eq's, 32 biquads per channel): without G_EQ_FILE it stays as after reset,
--- in bypass, so the output equals the ASRC's. With G_EQ_FILE the testbench
--- loads it through its commands right after reset (long before the first lock; each
--- command waits for the change flag to drop): 'A' with the file's first number, one
--- 'D' per word (the count is the second number), 'X' with the CRC, 'Y' with the last
--- number; every verdict must be ok.
+-- EQ (rtl/eq's, 32 biquads per channel, a FIR of G_FIR_SEGS * 2^G_FIR_SEG_LOG2 taps):
+-- without G_EQ_FILE it stays as after reset, on its dry tap, so the output equals the
+-- ASRC's, G_FIR_D samples later. With G_EQ_FILE the testbench loads it through its commands
+-- right after reset (long before the first lock), one "letter data" per line (a letter's
+-- ASCII code, the data as a signed 32-bit integer); a command that starts or needs a change
+-- waits for the change flag to drop; every verdict must be ok.
 --
 -- A testbench spdif_tx on its own clock (128 * fs * (1 + ppm), ui_tick = '1') sends
 -- a -1 dBFS sine on each channel (A: 1000 Hz, B: 997 Hz, different phases; the
@@ -55,6 +55,7 @@ context vunit_lib.vunit_context;
 
 library eq;
 use eq.eq_pkg.all;
+use eq.eq_fir_pkg.all;
 
 entity tb_eq_system is
   generic (
@@ -77,6 +78,9 @@ entity tb_eq_system is
     G_DWELL_OFS : natural := 1;
     -- EQ: an upload to load (output_path & G_EQ_FILE; "" = none)
     G_EQ_FILE   : string := "";
+    G_FIR_SEG_LOG2 : positive := 5;
+    G_FIR_SEGS  : positive := 2;
+    G_FIR_D     : natural := 16;
     G_PLAN_D    : boolean := false    -- the Cmod A7's clock plan D (see above)
   );
 end entity;
@@ -118,10 +122,10 @@ architecture tb of tb_eq_system is
   signal spdif_o4      : std_logic_vector(LANES - 1 downto 0);
   signal out_valid     : std_logic;
   signal out_a, out_b  : sample_t;
-  signal eq_start, eq_word, eq_commit, eq_set_byp : std_logic := '0';
+  signal eq_cmd        : std_logic_vector(1 to 7) := (others => '0');   -- A D X Y H J Z
   signal eq_data       : std_logic_vector(31 downto 0) := (others => '0');
   signal eq_busy, eq_ok, eq_bad : std_logic;
-  signal eq_change     : std_logic;
+  signal eq_st         : eq_status_t;
   signal out_tick      : std_logic;
   signal ui_tick       : std_logic;
   signal rx_locked     : std_logic;
@@ -261,58 +265,53 @@ begin
   ---------------------------------------------------------------------------
   dut : entity eq.eq_rx_asrc
     generic map (G_CLK_HZ => natural(CLK_HZ), G_OUT_DIV => OUT_DV, G_LANES => LANES,
-                 G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS)
+                 G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS,
+                 G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2, G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, spdif_i => line_in, spdif_o => spdif_o, spdif_o4 => spdif_o4,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => out_tick, ui_tick => ui_tick,
       rx_locked => rx_locked, rate => rate, track_locked => track_locked, muted => muted,
       nonaudio => nonaudio,
-      eq_start => eq_start, eq_word => eq_word, eq_commit => eq_commit,
-      eq_set_byp => eq_set_byp, eq_data => eq_data, eq_busy => eq_busy, eq_ok => eq_ok,
-      eq_bad => eq_bad, eq_st_change => eq_change);
+      eq_start => eq_cmd(1), eq_word => eq_cmd(2), eq_commit => eq_cmd(3),
+      eq_set_tap => eq_cmd(4), eq_fopen => eq_cmd(5), eq_fword => eq_cmd(6),
+      eq_fseal => eq_cmd(7), eq_data => eq_data, eq_busy => eq_busy, eq_ok => eq_ok,
+      eq_bad => eq_bad, eq_st => eq_st);
 
   ---------------------------------------------------------------------------
-  -- EQ load (right after reset, before the first lock): the upload in G_EQ_FILE
-  -- (start data, word count, the words, the CRC, the bypass data), each verdict ok.
-  -- Each command waits until the EQ has no change running (the EQ rejects start and
-  -- bypass while its bank switch runs).
+  -- EQ load (right after reset, before the first lock): the commands in G_EQ_FILE, each
+  -- verdict ok. Each command waits until the EQ has no change running (it rejects most of
+  -- them then).
   ---------------------------------------------------------------------------
   p_eq : process
     file f       : text;
     variable l   : line;
-    variable v   : integer;
-    variable n_w : integer;
-
-    procedure send(signal s : out std_logic; d : integer; msg : string) is
-    begin
-      while eq_busy = '1' or eq_change = '1' loop
-        wait until rising_edge(clk);
-      end loop;
-      eq_data <= std_logic_vector(to_signed(d, 32));
-      s <= '1';
-      wait until rising_edge(clk);
-      s <= '0';
-      wait until rising_edge(clk);
-      check_equal(eq_ok, '1', "EQ load: " & msg);
-    end procedure;
+    variable c, v : integer;
+    variable n    : natural := 0;
+    constant LETTERS : string(1 to 7) := "ADXYHJZ";
   begin
     if G_EQ_FILE /= "" then
       wait until rising_edge(clk) and rst = '0';
       file_open(f, output_path & G_EQ_FILE, read_mode);
-      readline(f, l); read(l, v);
-      send(eq_start, v, "start");
-      readline(f, l); read(l, n_w);
-      for i in 1 to n_w loop
-        readline(f, l); read(l, v);
-        send(eq_word, v, "word " & integer'image(i));
+      while not endfile(f) loop
+        readline(f, l); read(l, c); read(l, v);
+        while eq_busy = '1' or eq_st.change = '1' loop
+          wait until rising_edge(clk);
+        end loop;
+        eq_data <= std_logic_vector(to_signed(v, 32));
+        for i in LETTERS'range loop
+          if character'pos(LETTERS(i)) = c then
+            eq_cmd(i) <= '1';
+          end if;
+        end loop;
+        wait until rising_edge(clk);
+        eq_cmd <= (others => '0');
+        wait until rising_edge(clk);
+        n := n + 1;
+        check_equal(eq_ok, '1', "EQ load: command " & integer'image(n) & ", " & character'val(c));
       end loop;
-      readline(f, l); read(l, v);
-      send(eq_commit, v, "commit");
-      readline(f, l); read(l, v);
-      send(eq_set_byp, v, "bypass");
       file_close(f);
-      info("EQ loaded: " & integer'image(n_w) & " words");
+      info("EQ loaded: " & integer'image(n) & " commands");
     end if;
     wait;
   end process;

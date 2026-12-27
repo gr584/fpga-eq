@@ -37,8 +37,8 @@ package selftest_pkg is
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 180;                        -- packet = 5 + 180 + 2 = 187 bytes
-  constant ST_VERSION : natural := 9;
+  constant LEN_STATUS : natural := 228;                        -- packet = 5 + 228 + 2 = 235 bytes
+  constant ST_VERSION : natural := 10;
   -- The record's last bytes: the board sensors, from the board top (cmoda7_sensors.vhd)
   constant LEN_SENS  : natural := 94;
 
@@ -60,7 +60,11 @@ package selftest_pkg is
   constant CMD_EQ_START  : std_logic_vector(7 downto 0) := x"41";  -- 'A' d0 bit 0 = clear, d7..4 fade, d31..16 warm-up
   constant CMD_EQ_WORD   : std_logic_vector(7 downto 0) := x"44";  -- 'D' d = one coefficient word
   constant CMD_EQ_COMMIT : std_logic_vector(7 downto 0) := x"58";  -- 'X' d = CRC-32 of the upload
-  constant CMD_EQ_BYPASS : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d0 bit 0 = bypass (on after reset), d7..4 fade
+  constant CMD_EQ_TAP    : std_logic_vector(7 downto 0) := x"59";  -- 'Y' d1..0 = tap (0 chain, 1 dry, 2 FIR only), d7..4 fade
+  -- FIR bank: H, then one J per word of the taps (2 N 18 / 32 words), then Z
+  constant CMD_FIR_OPEN  : std_logic_vector(7 downto 0) := x"48";  -- 'H' d = bank 0 or 1
+  constant CMD_FIR_WORD  : std_logic_vector(7 downto 0) := x"4A";  -- 'J' d = 32 bits of the tap stream
+  constant CMD_FIR_SEAL  : std_logic_vector(7 downto 0) := x"5A";  -- 'Z' d = CRC-32 of the H word and the J words
   constant CMD_MUTE   : std_logic_vector(7 downto 0) := x"4D";     -- 'M' d0 bit 0 = mute, d7..4 fade (kept through a reset)
   -- Any other letter goes to the test-signal generator (testgen_pkg: W F L S E K).
 

@@ -7,7 +7,9 @@
  * unlocked, muted); input 3, the test generator, locks at its rate. The clock is clock
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
- * FPGA checks them: whole bank, then the CRC-32 in 'X'. The board sensors in the records
+ * FPGA checks them: whole bank, then the CRC-32 in 'X'; the first one after a reset must clear,
+ * and only then can the bypass (the dry tap) go off. There is no FIR (0 taps): H, J and Z are
+ * rejected, and so is an EQ that names a source. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
  * settings except the mute; the records do not pause. Each record carries one of the last 32
@@ -15,6 +17,7 @@
  */
 #include "fpga_transport.h"
 
+#include <math.h>
 #include <string.h>
 
 #include "esp_log.h"
@@ -30,6 +33,8 @@
 #define READINGS         105        /* of each rail per record */
 #define OUT_BUF          (4 * FPGA_PACKET_LEN)
 #define CHANGE_US        100000     /* how long a change runs here */
+#define PATH_WORD        12         /* an upload's word with the source in bits 17..16: low half of
+                                     * channel A's stage 0, k = 6 */
 
 static const char *TAG = "fpga_mock";
 
@@ -39,8 +44,11 @@ static fpga_status_t s_st;           /* what the next record reports */
 static size_t s_bank_words;
 static struct {
     bool open;
+    bool clear;
     size_t ptr;
     uint32_t crc;
+    uint8_t src;                    /* the image's path */
+    uint16_t d[2];
 } s_up;
 static int64_t s_change_until;
 static int64_t s_reset_us;           /* the last reset */
@@ -81,6 +89,10 @@ static void update_signal(void)
     } else {
         s_st.period = 0;
     }
+    /* every waveform as if it were a sine of -1 dBFS; the EQ changes nothing here */
+    const double peak = gen && s_st.wave != 5 ? 7476354 * pow(10, -s_st.atten / 20.0) : 0;
+    s_st.in_peak[0] = s_st.out_peak[0] = s_st.route_a ? (uint32_t)peak : 0;
+    s_st.in_peak[1] = s_st.out_peak[1] = s_st.route_b ? (uint32_t)peak : 0;
     s_st.eq_change = changing();
     s_st.sensors.uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
     s_st.sensors.since_reset_s = (uint32_t)((esp_timer_get_time() - s_reset_us) / 1000000);
@@ -147,7 +159,9 @@ static void reset_core(void)
     s_st.input_sel = FPGA_INPUT_JA1;
     set_rate(3);
     s_st.route_a = s_st.route_b = true;
-    s_st.eq_bypass = true;
+    s_st.tap = FPGA_TAP_DRY;
+    s_st.src = FPGA_SRC_DLY;
+    s_st.latency = 1;
     s_up.open = false;
     s_change_until = 0;
     s_reset_us = esp_timer_get_time();
@@ -227,12 +241,11 @@ static bool exec(char c, uint32_t d)
         s_st.route_b = d & 2;
         return true;
     case 'A':
-        if (changing()) return false;
-        s_up.open = true;
+        s_up.open = s_st.eq_open = !changing();
+        s_up.clear = d & 1;
         s_up.ptr = 0;
         s_up.crc = 0;
-        s_st.eq_open = true;
-        return true;
+        return s_up.open;
     case 'D': {
         if (!s_up.open || s_up.ptr >= s_bank_words) {
             s_up.open = s_st.eq_open = false;
@@ -240,26 +253,39 @@ static bool exec(char c, uint32_t d)
         }
         const uint8_t b[4] = {(uint8_t)d, (uint8_t)(d >> 8), (uint8_t)(d >> 16), (uint8_t)(d >> 24)};
         s_up.crc = fpga_crc32(s_up.crc, b, sizeof b);
+        if (s_up.ptr == PATH_WORD) {
+            s_up.src = (d >> 16) & 3;
+            s_up.d[0] = (uint16_t)d;
+        } else if (s_up.ptr == PATH_WORD + s_bank_words / 2) {
+            s_up.d[1] = (uint16_t)d;
+        }
         s_up.ptr++;
         return true;
     }
     case 'X': {
-        const bool ok = !changing() && s_up.open && s_up.ptr == s_bank_words && d == s_up.crc;
+        const bool ok = !changing() && s_up.open && s_up.ptr == s_bank_words && d == s_up.crc &&
+                        (s_up.src == 0 || (s_up.src == FPGA_SRC_DLY && s_up.clear)) &&
+                        (s_up.clear || s_st.eq_commits);
         s_up.open = s_st.eq_open = false;
         if (ok) {
             s_st.eq_crc = s_up.crc;
             s_st.eq_bank ^= 1;
             s_st.eq_commits++;
+            if (s_up.src) {
+                s_st.d_a = s_up.d[0];
+                s_st.d_b = s_up.d[1];
+            }
             s_change_until = esp_timer_get_time() + CHANGE_US;
         }
         return ok;
     }
     case 'Y':
-        if (changing()) return false;
-        if ((bool)(d & 1) != s_st.eq_bypass) {
+        d &= 3;
+        if (changing() || d > FPGA_TAP_FIR || (d != FPGA_TAP_DRY && !s_st.eq_commits)) return false;
+        if (d != s_st.tap) {
             s_change_until = esp_timer_get_time() + CHANGE_US;
         }
-        s_st.eq_bypass = d & 1;
+        s_st.tap = (uint8_t)d;
         return true;
     default:
         return false;

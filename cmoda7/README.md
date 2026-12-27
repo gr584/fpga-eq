@@ -14,11 +14,12 @@ written to the flash; the board starts it at power-up.
 Board: Digilent Cmod A7-35T, AMD Artix-7 **xc7a35tcpg236-1**, Vivado 2026.2 (free tier,
 see CLAUDE.md). One bitstream: the board core
 [`rtl/system/eq_board_core.vhd`](../rtl/system/eq_board_core.vhd) (input selector,
-internal source and test generator, `eq_rx_asrc` with the IIR EQ, two UART command
+internal source and test generator, `eq_rx_asrc` with the FIR and the IIR EQ, two UART command
 ports, status records with the board sensors) inside this directory's top level.
 Commands, record formats, the test generator and the self-test host are documented in
-[docs/uart-link.md](../docs/uart-link.md). The IIR EQ: [`rtl/eq/`](../rtl/eq/),
-[docs/eq-iir-design.md](../docs/eq-iir-design.md) (32 biquads per channel, 48-bit
+[docs/uart-link.md](../docs/uart-link.md). The EQ: [`rtl/eq/`](../rtl/eq/),
+[docs/eq-fir-design.md](../docs/eq-fir-design.md) (the FIR, 2 banks of 8,192 taps per channel, and
+the path) and [docs/eq-iir-design.md](../docs/eq-iir-design.md) (32 biquads per channel, 48-bit
 coefficients, crossfaded changes, 1024-word uploads).
 
 Related documents: [docs/cmoda7-board.md](../docs/cmoda7-board.md) (board facts, pin
@@ -90,8 +91,9 @@ Until 2026-12-12, LD1 showed the receiver's lock (the RGB's blinking shows it to
 LD2 the tracker's lock and unmute.
 
 **Button:** BTN0 (debounced, sampled every 2^20 clocks = 11.6 ms) cycles the input
-1 → 2 → 3 → 1, with the same switch gap as the `I` command
-([docs/uart-link.md](../docs/uart-link.md#design)). The source rate is changed with `R`
+1 → 2 → 3 → 1 when it is released, with the same switch gap as the `I` command
+([docs/uart-link.md](../docs/uart-link.md#design)). Held for a second it selects the dry tap
+instead (the bypass of FIR and IIR EQ, faded; since 2026-12-27). The source rate is changed with `R`
 over the UART.
 
 Checked on the board 2026-12-12: input 1 with no signal blinks the RGB green;
@@ -360,3 +362,10 @@ bit-exact checks included, THD+N -101.9 to -110.5 dB, no record lost.
 2026-12-27: the clean build of commit 03927ef has the same slacks. It was written to the flash and booted
 from it, with the XIAO's firmware from the same commit; `esp32/host/check_api.py --lock-test` and
 `host/selftest.py` with audio at 44.1 kHz pass again.
+
+2026-12-27, **the FIR ahead of the IIR EQ** (step F9 of [docs/fir-plan.md](../docs/fir-plan.md): two banks of
+8,192 taps per channel, the path and tap commands, status format 10, [docs/eq-fir-design.md](../docs/eq-fir-design.md)),
+a build with uncommitted changes on commit 5d6c645: setup +1.558 ns (a counter's enable in the EQ's
+command layer), hold +0.025 ns, 7,765 LUTs (37.3 %), 10,856 registers, 36 block RAM tiles, 49 DSPs.
+Vivado's power estimate is 0.23 W for the FPGA (0.16 W dynamic, low confidence). **Not loaded into the
+board yet.** It needs the XIAO's firmware from the same commit (status format 10).

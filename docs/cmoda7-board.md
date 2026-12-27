@@ -53,10 +53,9 @@ and 6): an Artix-7 XC7A35T with room for FIR filters next to the receiver, resam
 | Tools | Vivado (free tier); openXC7 / openFPGALoader possible | Vivado 2026.2 ([4.1](#41-toolchain)) |
 
 Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.625 /
-362.5 MHz, setup +2.791 ns). The FIR is specified in
-[eq-fir-design.md](eq-fir-design.md#resources): 8,192 taps per channel would bring
-the design of 2026-12-26 to 36 of 50 block RAM tiles, 49 of 90 DSP48E1 and about 7,500–8,300
-LUTs (36–40 %) (estimate).
+362.5 MHz, setup +2.791 ns). With the FIR of 8,192 taps per channel (2026-12-27,
+[eq-fir-design.md](eq-fir-design.md#resources)): 36 of 50 block RAM tiles, 49 of 90 DSP48E1,
+7,765 LUTs (37.3 %).
 
 ## 2. The board
 

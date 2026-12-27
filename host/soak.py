@@ -44,8 +44,9 @@ load is not mixed up with the time of day.
 --data DIR: every reading with this PC's time (seconds since 1970), to look for connections
 between them afterwards: log.txt (what is printed), records.csv (every status record),
 api.csv (every poll of the XIAO), audio.csv (every block and channel) and audio_*.npz (the
-recording around each lock loss and each bad block). The audio's times are accurate to a few
-hundredths of a second (the recording's delay on its way here).
+recording around each lock loss and each bad block). The audio's times are those of the FPGA's
+output, 22 ms after its input, accurate to a few hundredths of a second (the recording's delay
+on its way here).
 
 Every problem is printed when it happens, with the rails around it, and a progress line
 every REPORT_S seconds. No problem ends the run: when USB goes away, the audio and the XIAO are
@@ -107,7 +108,8 @@ COLUMNS = {
                 "lock_tests", "max_out", "loss_id", "loss_uptime_s", "loss_tick", "loss_cycles",
                 "loss_wd_resets", "loss_test", "input_sel", "rx_locked", "track_locked",
                 "muted", "parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad",
-                "eq_commits", "period", "temp_c", "ref_count", "mon_count"]
+                "eq_commits", "late", "out_sat", "node_sat", "in_peak_a", "in_peak_b",
+                "out_peak_a", "out_peak_b", "period", "temp_c", "ref_count", "mon_count"]
                + [f"{r}_{x}" for r in RAIL3 for x in ("lo", "avg", "hi")],
     "api": ["t", "took_ms", "error", "uptime_s", "vu_lo", "vu_avg", "vu_hi", "v33_lo", "v33_avg",
             "v33_hi", "temp_c", "rssi", "state", "wire_high", "wire_driven", "dips", "last_us",
@@ -197,8 +199,9 @@ class Data:
         n = s.sensors
         v = {k: getattr(s, k) for k in ("seq", "input_sel", "parity_err", "frame_err",
                                         "rx_unlocks", "track_unlocks", "cmd_bad", "eq_commits",
-                                        "period")}
-        v |= {k: int(getattr(s, k)) for k in ("rx_locked", "track_locked", "muted")}
+                                        "out_sat", "node_sat", "period")}
+        v |= {k: int(getattr(s, k)) for k in ("rx_locked", "track_locked", "muted", "late")}
+        v |= {f"{k}_{c}": x for k in ("in_peak", "out_peak") for c, x in zip("ab", getattr(s, k))}
         if n is not None:
             v |= {k: getattr(n, k) for k in ("uptime_s", "since_reset_s", "pll_losses",
                                              "wd_resets", "lock_tests", "max_out")}
@@ -425,9 +428,10 @@ class Soak:
         if self.expect_ok:
             if s.muted or not (s.rx_locked and s.track_locked):
                 self.log.problem("muted or unlocked", s.line())
-            for f in ("parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad"):
+            for f in ("parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad", "late",
+                      "out_sat", "node_sat"):
                 if getattr(s, f) != getattr(p, f):
-                    self.log.problem("receiver or commands",
+                    self.log.problem("fpga counters",
                                      f"{f} {getattr(p, f)} -> {getattr(s, f)}")
 
     def on_loss(self, s: pr.Status, p: pr.Status | None) -> None:
@@ -606,8 +610,8 @@ class Soak:
         self.ch = (m.ChannelEq([m.stage_words(m.peak(f_a, 2.0, -6.0))], m.gain_word_db(-2.0)),
                    m.ChannelEq([m.stage_words(m.low_shelf(300.0, 0.7, 4.0)),
                                 m.stage_words(m.peak(f_b, 1.0, 3.0))], m.gain_word_db(-4.0)))
-        stt.eq_bypass(ln, self.eq, False)
-        crc, st = stt.eq_upload(ln, self.eq, *self.ch, clear=True)
+        crc, _ = stt.eq_upload(ln, self.eq, *self.ch, clear=True)
+        st = stt.eq_bypass(ln, False)           # refused after a reset until the upload is live
         if st is None or st.eq_crc != crc or st.eq_bypass:
             self.log.problem("set-up", "the EQ upload was not taken")
             return False

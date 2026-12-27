@@ -485,27 +485,3 @@ def test_eq_ctl_model():
     for x in range(nw - 2):
         m.word(x)
     assert not m.commit(eq.bank_crc([7, 9] + list(range(nw - 2))))   # still changing
-
-
-def test_replay_and_vector_file(tmp_path):
-    ops = [("w", eq.coef_addr(1, 0, 0, eq.K_GAIN, 1), eq.gain_word(0.5)),
-           ("q", Rq(True, clear=True)),
-           ("s", 1000, -1000),
-           ("q", Rq(False, bypass=False), "during"),    # busy: ignored
-           ("s", 3, 4),
-           ("q", Rq(False, bypass=False, fade=1), "late"),
-           ("r",),                                      # the late one counts after this
-           ("s", 5, 6),
-           ("wb", eq.coef_addr(1, 0, 0, 0, 1), -(1 << 40))]
-    n, sat, nch = eq.write_vectors(tmp_path / "v.txt", ops, 1)
-    assert n == 3 and nch == 1 and sat == {eq.NODE_W: 0, eq.SAMPLE_W: 0}
-    lines = (tmp_path / "v.txt").read_text().splitlines()
-    assert lines == [f"0 {eq.coef_addr(1, 0, 0, eq.K_GAIN, 1)} {(1 << 43) >> 32} 0",
-                     "4 1 0 1 0 0 0 1",
-                     "2 1000 -1000 500 -1000 0 1 1",    # bank 1 at once, gain 0.5 on A
-                     "5 0 0 0 0 0 0",
-                     "2 3 4 2 4 1 1 0",                 # 1.5 rounds up; bank 1 now
-                     "3",
-                     "4 0 0 0 0 1 1 1",
-                     "2 5 6 5 6 0 1 1",                 # after the reset: bank 0, bypass
-                     f"1 {eq.coef_addr(1, 0, 0, 0, 1)} {-(1 << 40) >> 32} 0"]

@@ -7,7 +7,7 @@
 </defs>
 <rect x="1" y="1" width="1078" height="547" rx="14" fill="#ffffff" stroke="#d0d7de" stroke-width="1.5"/>
 <text x="24" y="36" font-size="18" text-anchor="start" fill="#1f2328" font-weight="600">FIR and IIR: two banks each, one crossfade</text>
-<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">Planned (steps F2, F8, F9). Blue = audio, grey = control. Both channels run the same way.</text>
+<text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">eq_block. Blue = audio, grey = control. Both channels run the same way.</text>
 <rect x="85" y="145" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <text x="78" y="154.5" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">ASRC</text>
 <rect x="85" y="305" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>

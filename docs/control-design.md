@@ -120,8 +120,8 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 187 bytes every 21.3 ms (about 8.8 kB/s), a full biquad bank for both channels
-  4 KB as data (1026 frames: 72 ms), the planned 8,192-tap stereo FIR 36 KB as data, 64.5 KB
+  record is 235 bytes every 21.3 ms (about 11 kB/s), a full biquad bank for both channels
+  4 KB as data (1026 frames: 72 ms), the 8,192-tap stereo FIR 36 KB as data, 64.5 KB
   of 7-byte commands (9,218 frames: 0.645 s; [eq-fir-design.md](eq-fir-design.md#7-commands)).
   Both FPGA ports run at **one** baud rate: one
   transmitter drives both TX pins. The FPGA's 16 × baud tick must stay at or below half
@@ -132,14 +132,14 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 9),
+  status records only (format 10),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 21.3 ms anyway (every 85 ms until
   2026-12-26; so the XIAO sees
   changes made over USB or with the button), and one right away for a `T` command,
   flagged as requested (byte 1 b4). After a command the XIAO sends `T` and waits for the
-  next flagged record: about 1.9 ms at 1 Mbaud instead of up to 23 ms. If the PC also sends
+  next flagged record: about 2.4 ms at 1 Mbaud instead of up to 24 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
   The flag is what proves that a record is newer than the commands before the `T`; a shorter
   interval alone does not, because a record that arrives after a command may have been taken
@@ -156,7 +156,8 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 4. FPGA side
 
 The second command port (2026-12-04) and the EQ commands (2026-12-05) are **built**.
-The letters in use are `I R U T B C M N G W F L S E K` and `A D X Y` for the EQ (`V`, the
+The letters in use are `I R U T B C M N G W F L S E K` and `A D X Y H J Z` for the EQ (`H J Z`, the
+FIR's, since 2026-12-27; `V`, the
 sensor packet, is gone and now rejected); the test suite uses `Q` as
 its example of a rejected letter, so `Q` stays unused.
 
@@ -194,7 +195,10 @@ no longer occurs). The frame formats are in
 | `A` start | d0 bit 0 = clear, bits 7..4 fade code, bits 31..16 warm-up | opens an upload into the shadow bank (rejected while a change runs) |
 | `D` word | one 32-bit word | the next word of the bank, in address order: 1024 words, two per coefficient |
 | `X` commit | CRC-32 (zlib) of the words | if complete and the CRC matches: after the warm-up the shadow goes live, crossfaded (with clear if `A` asked for it); otherwise rejected, nothing changes |
-| `Y` bypass | bit 0 = on, bits 7..4 fade code | EQ bypass, crossfaded (on after configuration and reset) |
+| `Y` tap | bits 1..0: 0 chain, 1 dry = bypass, 2 FIR only; bits 7..4 fade code | crossfaded; bypass is on after configuration and reset, and stays on until the first commit |
+
+The first commit after a reset must use clear. The FIR's `H`, `J`, `Z` and the path in the image:
+[eq-fir-design.md](eq-fir-design.md#7-commands).
 
 - **Whole banks only** (decided 2026-12-05): the sender always writes the whole bank
   (72 ms at 1 Mbaud), so no copy engine is needed, and the CRC of the live upload
@@ -215,7 +219,7 @@ no longer occurs). The frame formats are in
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format 9): bypass, active bank, "upload open", the active
+- **Status record** (format 10): bypass, active bank, "upload open", the active
   bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 75..84),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
@@ -230,8 +234,8 @@ no longer occurs). The frame formats are in
 
 **Room in the XC7A35T:** the clock-plan-D build with the EQ and its commands uses 4,681
 of 20,800 LUTs (22.5 %), 9.5 of 50 block RAM tiles and 16 of 90 DSP48E1 (2026-12-12,
-[cmoda7/README.md](../cmoda7/README.md#results)). The FIR filters are planned in the
-rest ([eq-fir-design.md](eq-fir-design.md#resources)). With a FIR calibration, up to
+[cmoda7/README.md](../cmoda7/README.md#results)). The FIR filters take part of the
+rest since 2026-12-27 ([eq-fir-design.md](eq-fir-design.md#resources)). With a FIR calibration, up to
 12 of the 32 biquads per channel belong to the calibration (written by the PC tool) and at
 least 20 stay for the page's bands ([fir-plan.md](fir-plan.md#31-what-corrects-what); proposed,
 not decided).
@@ -349,7 +353,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
-| `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off; gain in dB |
+| `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off (after an FPGA reset, off only once an EQ has been uploaded); gain in dB |
 | `PUT /api/mute` | mute on / off (built 2026-12-26) |
 | `GET /api/presets`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply` | stored presets |
 | `GET /ws` | WebSocket: status pushed as it arrives (about 47 per s, or fewer) |
