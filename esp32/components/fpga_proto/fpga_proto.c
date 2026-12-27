@@ -157,8 +157,36 @@ void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t p[FPGA_STA
     s->since_reset_s = get32(&p[144]);
     s->pll_losses = get32(&p[148]);
     s->wd_resets = get32(&p[152]);
-    s->last_out = get32(&p[156]);
-    s->max_out = get32(&p[160]);
+    s->max_out = get32(&p[156]);
+    s->loss.id = get32(&p[160]);
+    s->loss.uptime_s = get32(&p[164]);
+    s->loss.tick = get32(&p[168]);
+    s->loss.cycles = get32(&p[172]);
+    s->loss.wd_resets = get16(&p[176]);
+    s->loss.test = p[178] & 1;
+}
+
+static bool same_loss(const fpga_loss_t *a, const fpga_loss_t *b)
+{
+    return a->id == b->id && a->uptime_s == b->uptime_s && a->tick == b->tick &&
+           a->cycles == b->cycles && a->wd_resets == b->wd_resets && a->test == b->test;
+}
+
+fpga_loss_result_t fpga_loss_log_add(fpga_loss_log_t *log, const fpga_sensors_t *s)
+{
+    const fpga_loss_t *x = &s->loss;
+    if (!s->present || !x->id || x->id > s->pll_losses || s->pll_losses - x->id >= FPGA_LOSSES) {
+        return FPGA_LOSS_NONE;
+    }
+    fpga_loss_t *old = &log->slot[x->id % FPGA_LOSSES];
+    if (same_loss(old, x)) {
+        return FPGA_LOSS_NONE;
+    }
+    if (old->id >= x->id) {
+        return FPGA_LOSS_CONFLICT;
+    }
+    *old = *x;
+    return FPGA_LOSS_NEW;
 }
 
 void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
@@ -224,8 +252,13 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
         put32(&p[144], s->since_reset_s);
         put32(&p[148], s->pll_losses);
         put32(&p[152], s->wd_resets);
-        put32(&p[156], s->last_out);
-        put32(&p[160], s->max_out);
+        put32(&p[156], s->max_out);
+        put32(&p[160], s->loss.id);
+        put32(&p[164], s->loss.uptime_s);
+        put32(&p[168], s->loss.tick);
+        put32(&p[172], s->loss.cycles);
+        put16(&p[176], s->loss.wd_resets);
+        p[178] = s->loss.test;
     }
     const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_STATUS_LEN, 0xFFFF);
     out[5 + FPGA_STATUS_LEN] = (uint8_t)(crc >> 8);

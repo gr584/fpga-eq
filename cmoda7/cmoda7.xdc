@@ -61,9 +61,13 @@ set_max_delay -datapath_only -from [get_cells {u_sens/u_xref/gray_reg[*]}] -to [
 set_max_delay -datapath_only -from [get_cells {u_sens/u_xmon/gray_reg[*]}] -to [get_cells {u_sens/u_xmon/s1_reg[*]}] 10.000
 set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/u_loss/gray_reg[*]}] -to [get_cells {u_clk/u_mon/u_loss/s1_reg[*]}] 10.000
 set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/u_wd/gray_reg[*]}] -to [get_cells {u_clk/u_mon/u_wd/s1_reg[*]}] 10.000
-## Values that hold still while the other clock takes them (lock_monitor): the outage times,
-## and the lock test's length, whose request (req) passes two more flip-flops after it.
-set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/last_m_reg[*] u_clk/u_mon/max_m_reg[*]}] -to [get_cells {u_clk/u_mon/last_c_reg[*] u_clk/u_mon/max_c_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/u_up/gray_reg[*]}] -to [get_cells {u_clk/u_mon/u_up/s1_reg[*]}] 10.000
+## Values that hold still while the other clock takes them (lock_monitor): the longest outage,
+## the stored lock losses (LUT RAM, written only while the core is in reset), and the lock test's
+## length, whose request (req) passes two more flip-flops after it. The LUT RAM is named by its
+## clock pins: its cells are no start points to Vivado (2026-12-26).
+set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/max_m_reg[*]}] -to [get_cells {u_clk/u_mon/max_c_reg[*]}] 10.000
+set_max_delay -datapath_only -from [get_pins {u_clk/u_mon/mem_reg_0_31_*/*/CLK}] -to [get_clocks -of_objects [get_pins u_clk/u_bufg_core/O]] 10.000
 set_max_delay -datapath_only -from [get_cells {u_clk/u_mon/req_len_reg[*]}] -to [get_cells {u_clk/u_mon/hold_reg[*]}] 10.000
 set_max_delay -datapath_only -from [get_cells u_clk/u_mon/req_reg] -to [get_cells {u_clk/u_mon/req_s_reg[0]}] 10.000
 
@@ -76,7 +80,7 @@ set_false_path -to [get_pins {u_clk/u_lk/held_reg[*]/CLR u_clk/u_mon/u_lk/held_r
 set_property ASYNC_REG TRUE [get_cells {u_clk/u_lk/held_reg[*] u_clk/u_lk/sy_reg[*] u_clk/u_mon/u_lk/held_reg[*] u_clk/u_mon/u_lk/sy_reg[*]}]
 set_property ASYNC_REG TRUE [get_cells {u_clk/u_mon/req_s_reg[0] u_clk/u_mon/req_s_reg[1]}]
 set_property ASYNC_REG TRUE [get_cells {u_sens/u_xref/s1_reg[*] u_sens/u_xref/s2_reg[*] u_sens/u_xmon/s1_reg[*] u_sens/u_xmon/s2_reg[*]}]
-set_property ASYNC_REG TRUE [get_cells {u_clk/u_mon/u_loss/s1_reg[*] u_clk/u_mon/u_loss/s2_reg[*] u_clk/u_mon/u_wd/s1_reg[*] u_clk/u_mon/u_wd/s2_reg[*]}]
+set_property ASYNC_REG TRUE [get_cells {u_clk/u_mon/u_loss/s1_reg[*] u_clk/u_mon/u_loss/s2_reg[*] u_clk/u_mon/u_wd/s1_reg[*] u_clk/u_mon/u_wd/s2_reg[*] u_clk/u_mon/u_up/s1_reg[*] u_clk/u_mon/u_up/s2_reg[*]}]
 set_property ASYNC_REG TRUE [get_cells {u_core/in1_sy_reg[*] u_core/in2_sy_reg[*] u_core/btn_sy_reg[*]}]
 set_property ASYNC_REG TRUE [get_cells {u_core/u_p1/sy_reg[0] u_core/u_p1/sy_reg[1] u_core/u_p2/sy_reg[0] u_core/u_p2/sy_reg[1]}]
 

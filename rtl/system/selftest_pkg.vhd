@@ -37,10 +37,10 @@ package selftest_pkg is
   constant PK_SYNC0  : std_logic_vector(7 downto 0) := x"A5";
   constant PK_SYNC1  : std_logic_vector(7 downto 0) := x"5A";
   constant PK_STATUS : std_logic_vector(7 downto 0) := x"54";  -- 'T'
-  constant LEN_STATUS : natural := 164;                        -- packet = 5 + 164 + 2 = 171 bytes
-  constant ST_VERSION : natural := 8;
+  constant LEN_STATUS : natural := 180;                        -- packet = 5 + 180 + 2 = 187 bytes
+  constant ST_VERSION : natural := 9;
   -- The record's last bytes: the board sensors, from the board top (cmoda7_sensors.vhd)
-  constant LEN_SENS  : natural := 78;
+  constant LEN_SENS  : natural := 94;
 
   -- Commands (hosts -> FPGA, either port): 5A cmd d0 d1 d2 d3 chk, chk = not (cmd+d0+d1+d2+d3 mod 256)
   constant CMD_SYNC  : std_logic_vector(7 downto 0) := x"5A";

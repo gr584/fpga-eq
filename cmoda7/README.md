@@ -346,3 +346,14 @@ into the bypass. As a control, one of the EQ's coefficients was made wrong by 2^
 24,000 samples differed, by at most 23 LSB of 24 bits.
 The clean build of commit d626e6c has the same slacks. It was written to the flash and booted from it,
 and the full `host/selftest.py` with audio passed again at every rate, the bit-exact checks included.
+
+2026-12-26, **status format 9: the last 32 lock losses** ([docs/uart-link.md](../docs/uart-link.md#stored-lock-losses)),
+a build with uncommitted changes on commit bbecf60: setup +2.573 ns, hold +0.030 ns, 5,964 LUTs
+(28.7 %), 8,741 registers, 9 block RAM tiles, 17 DSPs. The slots are LUT RAM (98 LUTs). Loaded into
+SRAM, not written to the flash, with the XIAO's firmware of the same day. Lock tests from the PC and the
+XIAO, 1.5 µs to 100 ms: each loss is in the first record after it, with its length and watchdog
+resets. 75 losses within about 10 ms, with no record between them: the last 32 were complete after
+0.73 s, the same on the PC and the XIAO, each 140 µs after the one before. The XIAO, restarted, had the
+same 32 again; an FPGA configured again was logged with its counters from before.
+`esp32/host/check_api.py --lock-test` and the full `host/selftest.py` with audio at every rate pass, the
+bit-exact checks included, THD+N -101.9 to -110.5 dB, no record lost.

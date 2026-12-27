@@ -48,9 +48,9 @@
 -- Board sensors (in every status record, cmoda7_sensors): the XADC's temperature and supplies, DIP
 -- pins 15 and 16 (pin 15 carries the 3.3 V rail on the breadboard), the supplies' lowest,
 -- average and highest value since the last record, the board's 12 MHz and the watchdog's
--- clock counted against the core clock (so against X501), the PLL's lock losses, how long
--- they lasted and the watchdog resets, the git commit the bitstream was built from (set by
--- cmoda7/build.sh), and the seconds since configuration and since the last lock loss.
+-- clock counted against the core clock (so against X501), the PLL's lock losses (how
+-- many, the longest, and the last 32 one by one) and the watchdog resets, the git commit
+-- the bitstream was built from (set by cmoda7/build.sh), and the seconds since configuration and since the last lock loss.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -100,7 +100,8 @@ architecture rtl of cmoda7_top is
   signal clk, clk_ser, rst, pll_locked : std_logic;
   signal clk_mon, snap, tst_go : std_logic;
   signal tst_len : unsigned(23 downto 0);
-  signal n_loss, n_wd, last_out, max_out : unsigned(31 downto 0);
+  signal n_loss, n_wd, max_out, ticks, up_s : unsigned(31 downto 0);
+  signal ev : std_logic_vector(159 downto 0);
   signal n_test : unsigned(15 downto 0);
   signal clk12 : std_logic;
   signal sens  : std_logic_vector(8 * LEN_SENS - 1 downto 0);
@@ -125,9 +126,9 @@ begin
   u_clk : entity work.cmoda7_clock
     port map (
       osc_pin => clk50m, clk => clk, clk_ser => clk_ser, rst => rst,
-      locked => pll_locked, clk_mon => clk_mon, tst_go => tst_go, tst_len => tst_len,
-      n_loss => n_loss, n_wd => n_wd, n_test => n_test,
-      last_out => last_out, max_out => max_out);
+      locked => pll_locked, clk_mon => clk_mon, ticks => ticks,
+      tst_go => tst_go, tst_len => tst_len, up_s => up_s, snap => snap,
+      n_loss => n_loss, n_wd => n_wd, n_test => n_test, max_out => max_out, ev => ev);
 
   u_core : entity work.eq_board_core
     generic map (
@@ -145,9 +146,9 @@ begin
   u_sens : entity work.cmoda7_sensors
     generic map (G_CLK_HZ => CLK_HZ)
     port map (
-      clk => clk, rst => rst, clk_ref => clk12, clk_mon => clk_mon, snap => snap,
-      n_loss => n_loss, n_wd => n_wd, n_test => n_test,
-      last_out => last_out, max_out => max_out,
+      clk => clk, rst => rst, clk_ref => clk12, clk_mon => clk_mon, ticks => ticks,
+      snap => snap, n_loss => n_loss, n_wd => n_wd, n_test => n_test,
+      max_out => max_out, ev => ev, up_s => up_s,
       vauxp4 => vauxp4, vauxn4 => vauxn4, vauxp12 => vauxp12, vauxn12 => vauxn12,
       sens => sens);
 

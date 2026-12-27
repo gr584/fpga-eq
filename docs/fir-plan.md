@@ -69,7 +69,7 @@ Status: research and plan, 2026-12-13. Nothing is built yet. The plan draws on f
 - **Control:**
   - New commands: `H` (FIR upload open), `J` (FIR words, 18-bit taps **packed**, 16 taps in 9 words) and `Z` (seal: CRC-32 plus the Σ|h| check).
   - `A` gains a FIR-source field, so one `X` commits IIR + FIR + preamp + D_c atomically. `Y` gains a tap code (chain / dry / FIR only).
-  - Status format 9: the FIR's and the generator's fields after format 8's (§8.3). Formats 6 (the board sensors in the record, no `V` command), 7 (their minimum, average and maximum, the PLL's lock) and 8 (32-bit error, frame, command and commit counters) were built ahead of the FIR on 2026-12-24.
+  - Status format 9 (now 10: the stored lock losses took 9 on 2026-12-26; [eq-fir-design.md](eq-fir-design.md#9-status-format-10)): the FIR's and the generator's fields after format 8's (§8.3). Formats 6 (the board sensors in the record, no `V` command), 7 (their minimum, average and maximum, the PLL's lock) and 8 (32-bit error, frame, command and commit counters) were built ahead of the FIR on 2026-12-24.
   - A FIR upload is 9,218 frames = **0.645 s** at 1 Mbaud. It goes into the inactive bank while audio plays.
   - Switching costs an IIR re-upload (72 ms), a warm-up from the slowest new pole (0.41–2.1 s, §8.1), and a 21 ms fade.
 - **Measurement:**
@@ -801,6 +801,8 @@ Host sequence for a preset with a new FIR:
 
 ### 8.3 Status format 9
 
+Superseded by [eq-fir-design.md](eq-fir-design.md#9-status-format-10), where it is format 10.
+
 Format 8, built 2026-12-24 (every 21.3 ms and with the mute's two bits in byte 1 since 2026-12-26), is the base ([uart-link.md](uart-link.md#record-format)): 164 payload bytes with the board sensors in them, one packet type, no `V`, no FIFO (the record is a shift register, so its length costs flip-flops, not buffer space, and every record is one snapshot). The FIR adds its fields; `ST_VERSION` 9, `LEN_STATUS` 193 (packet 200 bytes, 2.00 ms at 1 Mbaud, about 2.3 kB/s at one record per 85 ms). Nothing has to stay compatible with format 8 (user decision, 2026-12-24), so F0 may still rearrange the layout, for example to put these fields before the sensors.
 
 | Bytes | Content |
@@ -1083,7 +1085,7 @@ Read on 2026-12-13 by the research tracks and reviews. "Abstract" means only the
   - [rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd) (upload, commit and bypass rules)
   - [rtl/system/eq_rx_asrc.vhd](../rtl/system/eq_rx_asrc.vhd)
   - [rtl/system/eq_board_core.vhd](../rtl/system/eq_board_core.vhd) (`sel` 2 bits, status bytes 3/53, decoder, button)
-  - [rtl/system/selftest_pkg.vhd](../rtl/system/selftest_pkg.vhd) (`LEN_STATUS` 164, `ST_VERSION` 8)
+  - [rtl/system/selftest_pkg.vhd](../rtl/system/selftest_pkg.vhd) (`LEN_STATUS`, `ST_VERSION`; 164 and 8 when this was written)
   - [rtl/system/selftest_uart.vhd](../rtl/system/selftest_uart.vhd) (32·G_BAUD ≤ G_CLK_HZ)
   - [rtl/asrc/asrc_coef_pkg.vhd](../rtl/asrc/asrc_coef_pkg.vhd) (`ASRC_DELAY` 40)
   - [rtl/testgen/testgen.vhd](../rtl/testgen/testgen.vhd)

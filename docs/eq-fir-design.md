@@ -1,4 +1,4 @@
-# FIR filter for the Cmod A7 — engine, path changes, commands, status format 9
+# FIR filter for the Cmod A7 — engine, path changes, commands, status format 10
 
 Status: **specification; built so far: the resampler bypass**
 ([8](#8-test-generator-and-resampler-bypass), on the board 2026-12-26) **and the bit-exact
@@ -22,7 +22,7 @@ Cmod A7: 90.625 MHz, 1888 clocks per 48 kHz output sample.
 6. [Path changes](#6-path-changes)
 7. [Commands](#7-commands)
 8. [Test generator and resampler bypass](#8-test-generator-and-resampler-bypass)
-9. [Status format 9](#9-status-format-9)
+9. [Status format 10](#9-status-format-10)
 10. [Tests](#10-tests)
 11. [Differences from the plan](#11-differences-from-the-plan)
 12. [Open points](#12-open-points)
@@ -175,7 +175,7 @@ between them may move by a few in F8.
   FIR's results of sample n hold until the end of the next lane sum, long after the IIR
   has read them.
 - **A late sample** (ASRC output after T_IN) cannot happen by the bound above. It is
-  still watched: an assertion in simulation and a sticky status bit ([9](#9-status-format-9)).
+  still watched: an assertion in simulation and a sticky status bit ([9](#9-status-format-10)).
 - **Latency as a constant:** the number of output periods is computed at elaboration from
   the generics and `G_OUT_DIV`, and reported in the status record. Small test
   configurations can come out at 1.
@@ -363,20 +363,23 @@ all 24 bits on unchanged.
   one sweep could otherwise last for hours. So a lost connection doesn't leave a loud tone
   playing. A long test sends `L` with the same value now and then, which changes nothing in
   the signal.
-- **Peak meters and saturation counters:** [status format 9](#9-status-format-9).
+- **Peak meters and saturation counters:** [status format 10](#9-status-format-10).
 
-## 9. Status format 9
+## 9. Status format 10
 
-One record, one packet type, every 21.3 ms and after `T`, as today. 212 payload bytes: the
-packet is 219 bytes, 2.19 ms, 10.3 % of the link. Built whole in F2, with the FPGA, the
+(Called format 9 until 2026-12-26, when the stored lock losses took that number. Only the sensors'
+part has changed since: 94 bytes instead of 78.)
+
+One record, one packet type, every 21.3 ms and after `T`, as today. 228 payload bytes: the
+packet is 235 bytes, 2.35 ms, 11.0 % of the link. Built whole in F2, with the FPGA, the
 Python parser and the XIAO in one commit; the FIR's fields read as below until F9.
-Bytes not listed are as in [format 8](uart-link.md#record-format).
+Bytes not listed are as in [format 9](uart-link.md#record-format).
 
 | Byte | Field | Before F9 |
 |---|---|---|
-| 0 | format version, 9 | |
-| 1 | as format 8; **b7 a late ASRC sample was seen** (sticky, cleared by `C`) | |
-| 3 | b1..0 selected input, b2 resampler bypass (already in format 8); b4, b5 activity | |
+| 0 | format version, 10 | |
+| 1 | as format 9; **b7 a late ASRC sample was seen** (sticky, cleared by `C`) | |
+| 3 | b1..0 selected input, b2 resampler bypass (already in format 9); b4, b5 activity | |
 | 53 | **b3..0 waveform**; b4, b5 channels on | |
 | 55 | sweeps started (mod 256), a sequence's included | |
 | 84 | **path:** b1..0 tap; b2 active IIR bank; b3 a change is pending or running; b5..4 source (1 F0, 2 F1, 3 DLY); b6 IIR upload open; b7 FIR upload open | tap 1 = bypass, source 3 |
@@ -393,7 +396,7 @@ Bytes not listed are as in [format 8](uart-link.md#record-format).
 | 130 | sequence: b2..0 segment (in a gap the next one; after the last sweep it stays), b3 running, to the end of the last gap; b4 loud (`O` b16) | |
 | 131 | sequences started (mod 256) | |
 | 132..133 | generator `O` pattern | |
-| 134..211 | the board sensors, as bytes 86..163 of format 8 | |
+| 134..227 | the board sensors, as bytes 86..179 of format 9 | |
 
 - During a change, byte 84 and D show the old path, as today.
 - **Peaks are linear,** 0 to 2^23: the host converts them. The window is the same as the
@@ -401,7 +404,7 @@ Bytes not listed are as in [format 8](uart-link.md#record-format).
   of its records.
 - **The saturation counters** are 32 bits and cleared by `C`, like the error counters.
 - 16- and 32-bit fields lie on multiples of their size, the sensors' too.
-- The parsers' largest accepted length (200 today) becomes 255.
+- The parsers' largest accepted length (240 today) becomes 255.
 
 ## 10. Tests
 
@@ -468,9 +471,9 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
 | raised-cosine fade over 1/3 octave | straight line over 8,192 samples | the tool deconvolves with the exact signal, so the shape hardly matters; no table needed |
 | input 4 feeds the generator in after the resampler | input 3 with a resampler bypass | one test source; the receiver is tested exactly too; no second timing source for the generator, no special cases in the status and the LEDs |
 | selecting the test input leaves the generator as it is | sets it to silence | the default waveform is a −1 dBFS tone |
-| peaks in 0.5 dB steps, 8- and 16-bit counters | linear peaks, 32-bit counters | no logarithm in the FPGA; same style as format 8 |
+| peaks in 0.5 dB steps, 8- and 16-bit counters | linear peaks, 32-bit counters | no logarithm in the FPGA; same style as format 9 |
 | `out_count` latched at the sequence's start | left out | no recording carries that counter |
-| format 9: 193 bytes, new fields after the sensors | 212 bytes, before them | the sensors stay the last part, as the FPGA builds the record; wider counters and peaks |
+| format 9: 193 bytes, new fields after the sensors | format 10: 228 bytes, before them | the sensors stay the last part, as the FPGA builds the record; wider counters and peaks |
 | 36.5 block RAM tiles, 48 DSPs | 36 and 49 | the design has changed since: 9 tiles and 17 DSPs today |
 
 ## 12. Open points

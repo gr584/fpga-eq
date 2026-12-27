@@ -11,11 +11,15 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-The only type is the status record 'T' (0x54), format 8, len 164 (Status, Sensors; the
+The only type is the status record 'T' (0x54), format 9, len 180 (Status, Sensors; the
 layout is RECORD below), sent every 1024 outputs (21.3 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
 share one answer, so count records, not answers.
+
+Each record also carries one of the last 32 losses of the PLL's lock (LockLoss): the latest
+in the first record after a reset, the one before it in the next, and so on, round and round.
+LossLog puts them together again, so a host has them all after 32 records at most (0.7 s).
 
 Payload byte 0 is the format version. A record of another length or version is not
 decoded: the parser counts it (`wrong_format`), so a host can say that the FPGA and the
@@ -79,7 +83,7 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-ST_VERSION = 8
+ST_VERSION = 9
 # The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
 # "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
 # cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
@@ -102,10 +106,11 @@ RECORD = struct.Struct("<"
                        "4I"     # 112 sums, in the same order
                        "2I"     # 128 cycles of the 12 MHz, of CFGMCLK
                        "3I"     # 136 build, uptime, since reset
-                       "4I")    # 148 losses, watchdog, last and longest time unlocked
+                       "3I"     # 148 losses, watchdog, longest time unlocked
+                       "4I2H")  # 160 a lock loss: number, uptime, ticks, time; watchdog, flags
 LEN_STATUS = RECORD.size
-assert LEN_STATUS == 164
-LEN_MAX = 200           # longer 'T' packets are taken for garbage, not for another format
+assert LEN_STATUS == 180
+LEN_MAX = 240           # longer 'T' packets are taken for garbage, not for another format
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
 RATE_HZ = {0: 0, 1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
@@ -253,7 +258,7 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse the payload of a format 8 record."""
+        """Parse the payload of a format 9 record."""
         (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
          ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
          eq_size, eq_crc_, commits, eq, sflags, gate_log2, *sens) = RECORD.unpack(p)
@@ -261,14 +266,14 @@ class Status:
         if sflags & 0x80:
             temp, dip16, tests, n = sens[:4]
             win, sums = sens[4:12], sens[12:16]
-            refc, monc, build, up, since, losses, wd, last, longest = sens[16:]
+            refc, monc, build, up, since, losses, wd, longest, *loss = sens[16:]
             sensors = Sensors(
                 xadc_ok=bool(sflags & 1), count_ok=bool(sflags & 2), gate_log2=gate_log2,
                 temp_raw=temp, dip16_raw=dip16, lock_tests=tests, readings=n,
                 win=tuple((win[2 * i], win[2 * i + 1], sums[i]) for i in range(4)),
                 ref_count=refc, mon_count=monc, build_id=build, uptime_s=up,
-                since_reset_s=since, pll_losses=losses, wd_resets=wd, last_out=last,
-                max_out=longest)
+                since_reset_s=since, pll_losses=losses, wd_resets=wd, max_out=longest,
+                loss=LockLoss(*loss[:5], test=bool(loss[5] & 1)) if loss[0] else None)
         return cls(
             seq=seq, version=version,
             rx_locked=bool(flags & 1), track_locked=bool(flags & 2), muted=bool(flags & 4),
@@ -387,9 +392,56 @@ class Reading:
     full_scale: bool            # it reached the end of the range: hi and avg may be too low
 
 
+@dataclass(frozen=True)
+class LockLoss:
+    """One loss of the PLL's lock, as the FPGA stored it (rtl/common/lock_monitor.vhd)."""
+    id: int                     # counted from 1 since configuration
+    uptime_s: int               # Sensors.uptime_s when the lock went
+    tick: int                   # CFGMCLK cycles since configuration, mod 2^32 (it wraps after
+                                # about a minute): the exact time between losses close together
+    cycles: int                 # how long the PLL was unlocked, in CFGMCLK cycles, 1 to 3 too long
+    wd_resets: int              # watchdog resets during it
+    test: bool                  # made by a 'B' command
+
+
+class LossLog:
+    """The FPGA's last 32 lock losses, put together from the records. (On the XIAO: its twin
+    fpga_loss_log_t in esp32/components/fpga_proto.)"""
+    SLOTS = 32
+
+    def __init__(self):
+        self.clear()
+
+    def clear(self) -> None:
+        """For an FPGA that was configured again: its numbers start at 1 again."""
+        self.slot: list[LockLoss | None] = [None] * self.SLOTS
+
+    def add(self, s: "Sensors") -> LockLoss | None:
+        """Take the loss in a record; returns it if it is new. ValueError if it contradicts what
+        is known: the FPGA was configured again, so clear() and add it again."""
+        x = s.loss
+        if x is None or not 0 <= s.pll_losses - x.id < self.SLOTS:
+            return None
+        old = self.slot[x.id % self.SLOTS]
+        if old == x:
+            return None
+        if old is not None and old.id >= x.id:
+            raise ValueError(f"lock loss {x.id} does not follow {old}")
+        self.slot[x.id % self.SLOTS] = x
+        return x
+
+    def newest_first(self) -> list[LockLoss]:
+        return sorted((x for x in self.slot if x), key=lambda x: -x.id)
+
+    def complete(self, s: "Sensors") -> bool:
+        """Every loss the FPGA still holds is here."""
+        return all((x := self.slot[i % self.SLOTS]) is not None and x.id == i
+                   for i in range(max(1, s.pll_losses - self.SLOTS + 1), s.pll_losses + 1))
+
+
 @dataclass
 class Sensors:
-    """The board sensors in a status record (bytes 86..163; cmoda7/rtl/cmoda7_sensors.vhd).
+    """The board sensors in a status record (bytes 86..179; cmoda7/rtl/cmoda7_sensors.vhd).
 
     Readings are XADC result registers, 65536 = full scale (AMD UG480: temperature = raw /
     65536 * 503.975 - 273.15 degC; volts: RAILS). For the four rails a record carries the
@@ -410,8 +462,9 @@ class Sensors:
                                 # configuration if there was none
     pll_losses: int             # PLL lock losses since configuration
     wd_resets: int              # watchdog resets of the PLL since configuration
-    last_out: int               # how long the PLL was unlocked at the last loss, in CFGMCLK
-    max_out: int                # cycles (outage_s()), and at the longest one
+    max_out: int                # how long the PLL was unlocked at the longest loss, in CFGMCLK
+                                # cycles (outage_s())
+    loss: LockLoss | None       # one of the last 32 losses (LossLog); None: an empty slot
 
     @property
     def build(self) -> str | None:
@@ -451,7 +504,7 @@ class Sensors:
         return self._hz(self.mon_count, clk_hz)
 
     def outage_s(self, cycles: int, clk_hz: float) -> float | None:
-        """last_out or max_out in seconds; None before CFGMCLK was measured (0.74 s after a
+        """max_out or LockLoss.cycles in seconds; None before CFGMCLK was measured (0.74 s after a
         reset)."""
         f = self.mon_hz(clk_hz)
         return cycles / f if f else None
@@ -469,8 +522,8 @@ class Sensors:
         else:
             o = (f"12 MHz {self.ref_hz(clk_hz) / 1e6:.6f} MHz against X501, watchdog clock "
                  f"{self.mon_hz(clk_hz) / 1e6:.2f} MHz")
-        return (f"sensors: {x}; {o}; {self.pll_losses} lock losses (last {self.last_out}, longest "
-                f"{self.max_out} watchdog clock cycles), {self.wd_resets} watchdog resets, "
+        return (f"sensors: {x}; {o}; {self.pll_losses} lock losses (longest {self.max_out} "
+                f"watchdog clock cycles), {self.wd_resets} watchdog resets, "
                 f"{self.lock_tests} lock tests; build {self.build or 'unknown'}; uptime "
                 f"{self.uptime_s} s, {self.since_reset_s} s since the last reset")
 

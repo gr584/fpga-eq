@@ -1,4 +1,4 @@
-// FPGA EQ status page: polls /api/status and sends the input, bypass and mute commands.
+// FPGA EQ status page: polls /api/status (and /api/events on the events page) and sends the input, bypass and mute commands.
 "use strict";
 
 const POLL_MS = 1000;
@@ -121,39 +121,100 @@ function renderMonitor(s) {
     setText("sens-pll", pll, n.pll_lock_losses ? "warn" : "ok");
   }
 
-  const KINDS = { lock_lost: "PLL lost its lock", configured: "FPGA configured again",
-                  records_stopped: "records stopped", records_back: "records back" };
-  const list = $("event-list");
-  list.replaceChildren(...m.events.map((e) => {
+  $("events-link").textContent = `View (${m.events_total + (n ? n.pll_lock_losses : 0)})`;
+}
+
+// The rails' lowest values around an event, by who measured them.
+function lowest(e) {
+  const by = (adc, rails) => {
+    const v = rails.filter((x) => x[1] !== null).map((x) => `${x[0]} rail read ${x[1].toFixed(2)} V`);
+    return v.length ? [`${adc} ${v.join(", ")}`] : [];
+  };
+  const low = [...by("XIAO ADC", [["5 V", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v]]),
+               ...by("FPGA ADC", [["3.3 V", e.dip15_min_v]])];
+  return low.length ? [`lowest: ${low.join("; ")}`] : [];
+}
+
+function wdResets(n) {
+  return n ? [count(n, "watchdog reset", "watchdog resets")] : [];
+}
+
+function lossText(x) {
+  return [`PLL lost its lock (no. ${x.id})`,
+          ...(x.lock_test ? ["test"] : []),
+          ...(x.outage_us !== null ? [`unlocked ${duration(x.outage_us)}`] : []),
+          ...(x.after_previous_us !== null ? [`${duration(x.after_previous_us)} after the one before`] : []),
+          ...wdResets(x.watchdog_resets)];
+}
+
+function eventText(e) {
+  if (e.kind === "records_stopped") return ["records stopped", (STATES[e.state] || [e.state])[0]];
+  if (e.kind === "records_back") return ["records back"];
+  if (e.kind !== "configured") return [e.kind];
+  const b = e.before;       // the counters that started again
+  return ["FPGA configured again",
+          `before: build ${b.build || "unknown"}, up ${uptime(b.uptime_s)}, ` +
+          [`${count(b.pll_lock_losses, "lock loss", "lock losses")} (${count(b.lock_tests, "test", "tests")})`,
+           ...wdResets(b.watchdog_resets),
+           ...(b.longest_outage_us !== null ? [`longest ${duration(b.longest_outage_us)}`] : [])].join(", ")];
+}
+
+// The FPGA's lock losses and the XIAO's own events in one list. a: /api/events, received age
+// seconds ago.
+function renderEvents(a, age) {
+  const list = [...a.events.map((e) => [e, eventText(e), false]),
+                ...a.losses.map((x) => [x, lossText(x), !x.lock_test])];
+  list.sort((p, q) => p[0].ago_s - q[0].ago_s);     // stable: the order within a second stays
+  $("event-list").replaceChildren(...list.map(([e, parts, bad]) => {
     const li = document.createElement("li");
-    const parts = [];
-    if (e.kind === "lock_lost") {
-      const real = e.losses - e.lock_tests;
-      parts.push(real <= 0 ? "test" : count(e.losses, "loss", "losses"));
-      if (e.outage_us !== null) parts.push(`unlocked ${duration(e.outage_us)}`);
-      if (e.watchdog_resets) parts.push(count(e.watchdog_resets, "watchdog reset", "watchdog resets"));
-      li.className = real > 0 ? "bad" : "";
-    }
-    if (e.kind === "records_stopped") parts.push((STATES[e.state] || [e.state])[0]);
     if (e.wire_us !== null) parts.push(`wire low ${duration(e.wire_us)}`);
-    if (e.gap_ms !== undefined) parts.push(`${e.gap_ms} ms without records`);
-    // The rails' lowest values around the event, by who measured them.
-    const lowest = (adc, rails) => {
-      const v = rails.filter((x) => x[1] !== null).map((x) => `${x[0]} rail read ${x[1].toFixed(2)} V`);
-      return v.length ? [`${adc} ${v.join(", ")}`] : [];
-    };
-    const low = [...lowest("XIAO ADC", [["5 V", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v]]),
-                 ...lowest("FPGA ADC", [["3.3 V", e.dip15_min_v]])];
-    if (low.length) parts.push(`lowest: ${low.join("; ")}`);
-    li.textContent = `${uptime(e.ago_s)} ago: ${KINDS[e.kind] || e.kind}; ${parts.join("; ")}`;
+    if ((e.gap_ms ?? null) !== null) parts.push(`${e.gap_ms} ms without records`);
+    li.textContent = `${uptime(e.ago_s + age)} ago: ${[...parts, ...lowest(e)].join("; ")}`;
+    li.className = bad ? "bad" : "";
     return li;
   }));
-  // The XIAO keeps the latest few only.
-  const total = m.events_total, shown = m.events.length;
-  $("events-link").textContent = `View (${total})`;
-  $("events-note").textContent = !total ? "None since the XIAO started."
-    : total > shown ? `The last ${shown} of ${total} since the XIAO started, newest first.`
-    : "Since the XIAO started, newest first.";
+
+  const total = a.losses_total, held = Math.min(total ?? 0, LOSSES_KEPT);
+  const losses = total === null ? "No record from the FPGA yet."
+    : `PLL lock losses since the FPGA was configured: ${total}` +
+      (a.losses.length < held ? ` (${a.losses.length} of the last ${held} received so far).`
+       : total > held ? ` (the last ${held} are listed).` : ".");
+  const own = `Other events since the XIAO started: ${a.events_total}` +
+    (a.events_total > a.events.length ? ` (the last ${a.events.length} are listed).` : ".");
+  $("events-note").textContent = `${losses} ${own} Newest first.`;
+}
+
+// The list is loaded only while its page is open: at once, when its numbers change (and three
+// times after that: the FPGA's stored losses and the rails' readings follow within a second),
+// and now and then.
+const LOSSES_KEPT = 32;
+const EVENTS_MS = 15000;
+let events = null, eventsAt = 0, eventsKey = "", eventsSoon = 0;
+
+async function updateEvents(s) {
+  if ($("events-page").hidden) return;
+  const key = s ? `${s.monitor.events_total} ${s.fpga_sensors && s.fpga_sensors.pll_lock_losses}` : eventsKey;
+  if (key !== eventsKey) {
+    eventsKey = key;
+    eventsSoon = 4;
+  }
+  let error = "";
+  if (!events || eventsSoon > 0 || Date.now() - eventsAt > EVENTS_MS) {
+    try {
+      const r = await fetch("/api/events", {
+        cache: "no-store",
+        signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
+      });
+      if (!r.ok) throw new Error(`HTTP ${r.status}`);
+      events = await r.json();
+      eventsAt = Date.now();
+      if (eventsSoon > 0) eventsSoon--;
+    } catch (err) {         // tried again at the next poll; a list from before stays
+      error = `The list could not be loaded (${err.message}). `;
+    }
+  }
+  if (events) renderEvents(events, Math.floor((Date.now() - eventsAt) / 1000));
+  if (error) $("events-note").textContent = error + (events ? $("events-note").textContent : "");
 }
 
 function renderSensors(s) {
@@ -291,9 +352,11 @@ async function poll() {
       signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
     });
     if (!r.ok) throw new Error(`status: HTTP ${r.status}`);
-    render(await r.json());
+    const s = await r.json();
+    render(s);
     setReachable(true);
     if ($("message").dataset.source === "poll") showMessage("");
+    await updateEvents(s);
   } catch (err) {
     setReachable(false);
     setText("xiao-status", "not reachable", "bad");
@@ -347,6 +410,7 @@ function showPage() {
   $("events-page").hidden = !events;
   document.title = events ? "FPGA EQ: events" : "FPGA EQ";
   window.scrollTo(0, 0);
+  updateEvents(null);
 }
 for (const a of document.querySelectorAll('a[href^="/"]')) {
   a.addEventListener("click", (ev) => {

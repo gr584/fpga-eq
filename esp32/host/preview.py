@@ -9,7 +9,7 @@ go to the real XIAO (--host; while it is away the page says so): the values are 
 on. Only this PC can open it.
 
 --fake changes the status on its way to the page, to see what the board does not show now:
-    events        one of each kind of event
+    events        one of each kind of event, and more lock losses than are kept
     unlocked      the FPGA stopped, its PLL without lock: old values, greyed out
     wire-fault    the FPGA runs, but the lock wire is off: no commands are sent
     not-seen      no record from the FPGA since the XIAO started
@@ -35,33 +35,59 @@ PAGES = set(re.findall(r'\{"(/[^"]*)", "text/html', (ESP32 / "main" / "web.c").r
 T0 = time.monotonic()
 
 
+def loss(id_: int, ago_s: int, us: float, after_us=None, wd=0, test=False, gap_ms=None, wire_us=None,
+         rails=(None, None, None)) -> dict:
+    return dict(id=id_, ago_s=ago_s, uptime_s=9000 - ago_s, tick=id_ * 1000, after_previous_us=after_us,
+                outage_cycles=round(us * 66), outage_us=us, watchdog_resets=wd, lock_test=test,
+                gap_ms=gap_ms, wire_us=wire_us, rail_5v_min_v=rails[0], rail_3v3_min_v=rails[1],
+                dip15_min_v=rails[2])
+
+
 def event(ago_s: int, kind: str, v5: float, v33: float, dip15: float | None, wire_us=None, **kw):
     return dict(kind=kind, ago_s=ago_s, wire_us=wire_us, rail_5v_min_v=v5, rail_3v3_min_v=v33,
                 dip15_min_v=dip15, **kw)
 
 
-# As main/web.c writes them, newest first; ago_s at the start of this script.
-EVENTS = [
-    event(12, "lock_lost", 4.71, 3.25, 3.276, 13.4, gap_ms=171, losses=1, lock_tests=0,
-          watchdog_resets=0, outage_us=13.1),
-    event(95, "records_back", 4.74, 3.26, 3.281, gap_ms=2140),
-    event(97, "records_stopped", 4.74, 3.26, None, state="no_records"),
-    event(1510, "lock_lost", 4.72, 3.24, 3.279, 200050.0, gap_ms=390, losses=1, lock_tests=1,
-          watchdog_resets=11, outage_us=199957.3),
-    event(5230, "lock_lost", 4.66, 3.19, 3.214, 48200.0, gap_ms=260, losses=2, lock_tests=0,
-          watchdog_resets=3, outage_us=48100.0),
-    event(8000, "configured", 4.75, 3.27, 3.282, gap_ms=1890),
-    event(8002, "records_stopped", 4.75, 3.27, None, state="silent"),
-]
+# As main/web.c writes GET /api/events, newest first; ago_s at the start of this script.
+BURST = (4.66, 3.19, 3.214)
+EVENTS = {
+    "losses_total": 34,
+    "losses": [
+        loss(34, 12, 6.85, gap_ms=171, wire_us=6.86, rails=(4.71, 3.25, 3.276)),
+        loss(33, 1510, 199957.3, wd=11, test=True, gap_ms=390, wire_us=200050.0,
+             rails=(4.72, 3.24, 3.279)),
+        loss(32, 5230, 48100.0, after_us=812.4, wd=3, gap_ms=260, wire_us=48200.0, rails=BURST),
+        loss(31, 5230, 7.1, after_us=20.3, rails=BURST),
+        loss(30, 5230, 6.85, rails=BURST),
+    ] + [loss(n, 7000 + 10 * (29 - n), 6.85, after_us=1e7) for n in range(29, 2, -1)],
+    "events_total": 5,
+    "events": [
+        event(95, "records_back", 4.74, 3.26, 3.281, gap_ms=2140),
+        event(97, "records_stopped", 4.74, 3.26, None, state="no_records"),
+        event(8000, "configured", 4.75, 3.27, 3.282, gap_ms=1890, wire_us=1850000.0,
+              before=dict(build="0ec0e0e", uptime_s=93000, pll_lock_losses=5, watchdog_resets=2,
+                          lock_tests=3, longest_outage_us=199957.3)),
+        event(8002, "records_stopped", 4.75, 3.27, None, state="silent"),
+        event(8900, "configured", 4.75, 3.27, 3.282, gap_ms=1890,
+              before=dict(build=None, uptime_s=40, pll_lock_losses=0, watchdog_resets=0,
+                          lock_tests=0, longest_outage_us=None)),
+    ],
+}
+
+
+def fake_events() -> dict:
+    """The answer to GET /api/events with --fake events."""
+    up = int(time.monotonic() - T0)
+    return EVENTS | {k: [dict(e, ago_s=e["ago_s"] + up) for e in EVENTS[k]] for k in ("losses", "events")}
 
 
 def fake(kind: str, status: dict) -> None:
     """Change a status (GET /api/status, or the answer to a PUT) in place."""
     mon, link = status["monitor"], status["link"]
     if kind == "events":
-        up = int(time.monotonic() - T0)
-        mon["events"] = [dict(e, ago_s=e["ago_s"] + up) for e in EVENTS]
-        mon["events_total"] = len(EVENTS)
+        mon["events_total"] = EVENTS["events_total"]
+        if status["fpga_sensors"]:
+            status["fpga_sensors"]["pll_lock_losses"] = EVENTS["losses_total"]
     elif kind == "unlocked":
         mon.update(state="unlocked", uart_output_on=False)
         mon["lock_wire"].update(high=False, driven=True, steady_ms=None)
@@ -110,6 +136,8 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 self.close_connection = True
                 self.connection.close()
                 return
+        if self.fake_kind == "events" and self.path == "/api/events":
+            return self.answer(200, json.dumps(fake_events()).encode())
         n = int(self.headers.get("Content-Length") or 0)
         data = self.rfile.read(n) if n else None
         try:
@@ -129,6 +157,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             if "monitor" in status:
                 fake(self.fake_kind, status)
                 body = json.dumps(status).encode()
+        self.answer(code, body)
+
+    def answer(self, code: int, body: bytes) -> None:
         self.send_response(code)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))

@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 164, format 8;
+ * over type..payload. The only type is the status record (type 'T', len 180, format 9;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -16,9 +16,9 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     164
-#define FPGA_STATUS_VERSION 8
-#define FPGA_STATUS_LEN_MAX 200     /* longer 'T' packets are garbage, not another format */
+#define FPGA_STATUS_LEN     180
+#define FPGA_STATUS_VERSION 9
+#define FPGA_STATUS_LEN_MAX 240     /* longer 'T' packets are garbage, not another format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
 /* Status byte 75 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
@@ -28,6 +28,18 @@ enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
 
 /* The rails with a window of readings, in record order (selftest_proto.RAILS). */
 enum { FPGA_RAIL_DIP15, FPGA_RAIL_VCCINT, FPGA_RAIL_VCCAUX, FPGA_RAIL_VCCBRAM, FPGA_RAILS };
+
+/* One loss of the PLL's lock, as the FPGA stored it (rtl/common/lock_monitor.vhd);
+ * selftest_proto.LockLoss. */
+typedef struct {
+    uint32_t id;                /* counted from 1 since configuration; 0: an empty slot */
+    uint32_t uptime_s;          /* fpga_sensors_t.uptime_s when the lock went */
+    uint32_t tick;              /* CFGMCLK cycles since configuration, mod 2^32: the exact time
+                                   between losses close together */
+    uint32_t cycles;            /* time unlocked, CFGMCLK cycles, 1 to 3 too long */
+    uint16_t wd_resets;         /* watchdog resets during it */
+    bool test;                  /* made by a 'B' command */
+} fpga_loss_t;
 
 /* The board sensors in a status record (cmoda7/rtl/cmoda7_sensors.vhd); the fields of
  * selftest_proto.Sensors. Readings are XADC result registers, 65536 = full scale. */
@@ -51,8 +63,8 @@ typedef struct {
     uint32_t since_reset_s;     /* since the design's last reset (a lock loss) */
     uint32_t pll_losses;        /* PLL lock losses since configuration */
     uint32_t wd_resets;         /* watchdog resets of the PLL since configuration */
-    uint32_t last_out;          /* time unlocked at the last loss, CFGMCLK cycles */
-    uint32_t max_out;           /* at the longest one */
+    uint32_t max_out;           /* time unlocked at the longest loss, CFGMCLK cycles */
+    fpga_loss_t loss;           /* one of the last 32 losses (fpga_loss_log_t) */
 } fpga_sensors_t;
 
 /* One status record; the fields of selftest_proto.Status. */
@@ -90,6 +102,22 @@ typedef struct {
     bool eq_change;             /* a crossfaded change is pending or running */
     fpga_sensors_t sensors;
 } fpga_status_t;
+
+/* The FPGA's last 32 lock losses, put together from the records: each carries one, the latest in
+ * the first record after a reset, then the one before it, round and round. Number n is in slot
+ * n mod 32, as in the FPGA. The twin of selftest_proto.LossLog. All zeros: empty. */
+#define FPGA_LOSSES 32
+typedef struct {
+    fpga_loss_t slot[FPGA_LOSSES];
+} fpga_loss_log_t;
+
+typedef enum {
+    FPGA_LOSS_NONE,             /* nothing new: an empty slot, or known already */
+    FPGA_LOSS_NEW,              /* taken */
+    FPGA_LOSS_CONFLICT,         /* not taken, it contradicts what is known: the FPGA was
+                                   configured again, so clear the log and add it again */
+} fpga_loss_result_t;
+fpga_loss_result_t fpga_loss_log_add(fpga_loss_log_t *log, const fpga_sensors_t *s);
 
 /* The Cmod A7's divider in front of the XADC on DIP pins 15 and 16 (2.32 k over 1 k). */
 #define FPGA_DIP_AIN_DIVIDER 3.32

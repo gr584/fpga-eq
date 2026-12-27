@@ -8,7 +8,7 @@ parser (host/selftest_proto.py) and reads audio.txt (the core's 48 kHz output, o
 per output sample, written by the testbench from inside the core), and checks:
 
   * every byte belongs to a status record with a good CRC (the stream starts at reset),
-    consecutive sequence numbers, at least two records, format version 8, and the board
+    consecutive sequence numbers, at least two records, format version 9, and the board
     sensor bytes of every record = the core's `sens` port (the testbench's pattern, and
     the count of `snap` strobes, one per record);
   * final status: receiver and tracker locked, unmuted, rx rate = source rate,
@@ -689,14 +689,15 @@ def configure(vu, lib, root):
                 G_RUN_US=22000)
     tb.test("mute").add_config(
         name="44100Hz_mute_unmute", generics=g_mt, post_check=_check_mute(root, g_mt))
-    # the second 'T' falls into the idle time between the third record (a periodic one, which
-    # waited for the requested one: out at 7.80 ms) and the next periodic one (8.00 ms)
-    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=7850, G_RUN_US=10500)
+    # the second 'T' falls into the idle time between the fourth record (a periodic one, late
+    # because the requested one delayed the third: out at 10.15 ms) and the next periodic one
+    # (10.67 ms)
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=10300, G_RUN_US=13000)
     tb.test("records").add_config(
         name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
-    # the 'T' at T5 ends in the idle time between two periodic records (13.17 .. 13.33 ms)
+    # the 'T' at T5 ends in the idle time between two periodic records (15.58 .. 16.00 ms)
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
-               G_P_T4_US=9700, G_P_T5_US=13190, G_RUN_US=16500, G_F_INC=194783098)
+               G_P_T4_US=9900, G_P_T5_US=15700, G_RUN_US=18500, G_F_INC=194783098)
     tb.test("ports").add_config(
         name="44100Hz_both_ports", generics=g_p,
         post_check=_check_ports(root, g_p))

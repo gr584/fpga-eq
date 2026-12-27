@@ -6,6 +6,8 @@
  *                              whether the FPGA runs and what happened to it (monitor.h), its
  *                              latest record (every 21 ms) with its sensors. link.stale: the
  *                              record is old, `fpga` and `fpga_sensors` are the last known
+ *   GET  /api/events           what happened: the FPGA's last 32 lock losses and the XIAO's
+ *                              last 64 events, each newest first; the status has their numbers
  *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
  *   PUT  /api/bypass           {"bypass": true|false}
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
@@ -52,7 +54,7 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
                "EQ_PASSWORD in wifi_secrets.h must be 8 to 64 characters");
 #endif
 
-#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.7 to 3.4 ms; periodic records 21 ms */
+#define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 1.9 to 3.8 ms; periodic records 21 ms */
 #define MUTE_FADE      10    /* over 2^n samples: 1024, 21.3 ms (as selftest_proto.MUTE_FADE) */
 #define BODY_MAX       512
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
@@ -244,12 +246,11 @@ static cJSON *sensors_json(const fpga_status_t *st, const fpga_window_t *w)
     cJSON_AddNumberToObject(o, "pll_lock_losses", s->pll_losses);
     cJSON_AddNumberToObject(o, "watchdog_resets", s->wd_resets);
     cJSON_AddNumberToObject(o, "lock_tests", s->lock_tests);
-    cJSON_AddNumberToObject(o, "last_outage_cycles", s->last_out);
     cJSON_AddNumberToObject(o, "longest_outage_cycles", s->max_out);
     return o;
 }
 
-/* Whether the FPGA runs, its lock wire, and what happened to it, the newest event first. */
+/* Whether the FPGA runs, and its lock wire. */
 static cJSON *monitor_json(const monitor_t *m)
 {
     cJSON *o = cJSON_CreateObject();
@@ -266,34 +267,7 @@ static cJSON *monitor_json(const monitor_t *m)
     add_number_or_null(o, "last_outage_us", m->last_out_us > 0, m->last_out_us);
     add_number_or_null(o, "longest_outage_us", m->max_out_us > 0, m->max_out_us);
 
-    static const char *const KIND[] = {
-        [EV_LOCK_LOST] = "lock_lost", [EV_CONFIGURED] = "configured",
-        [EV_SILENT] = "records_stopped", [EV_BACK] = "records_back"};
-    const int64_t now = esp_timer_get_time();
     cJSON_AddNumberToObject(o, "events_total", m->events_total);
-    cJSON *list = cJSON_AddArrayToObject(o, "events");
-    for (int i = 0; i < m->n_events; i++) {
-        const event_t *e = &m->events[i];
-        cJSON *j = cJSON_CreateObject();
-        cJSON_AddItemToArray(list, j);
-        cJSON_AddStringToObject(j, "kind", KIND[e->kind]);
-        cJSON_AddNumberToObject(j, "ago_s", (double)((now - e->at_us) / 1000000));
-        if (e->kind == EV_SILENT) {
-            cJSON_AddStringToObject(j, "state", fpga_state_name(e->state));
-        } else {
-            cJSON_AddNumberToObject(j, "gap_ms", e->gap_ms);
-        }
-        if (e->kind == EV_LOCK_LOST) {
-            cJSON_AddNumberToObject(j, "losses", e->losses);
-            cJSON_AddNumberToObject(j, "watchdog_resets", e->wd);
-            cJSON_AddNumberToObject(j, "lock_tests", e->tests);
-            add_number_or_null(j, "outage_us", e->out_us > 0, e->out_us);
-        }
-        add_number_or_null(j, "wire_us", e->wire_us > 0, e->wire_us);
-        add_number_or_null(j, "rail_5v_min_v", e->vu_min > 0, e->vu_min);
-        add_number_or_null(j, "rail_3v3_min_v", e->v33_min > 0, e->v33_min);
-        add_number_or_null(j, "dip15_min_v", e->dip15_min > 0, e->dip15_min);
-    }
     return o;
 }
 
@@ -380,6 +354,122 @@ static cJSON *status_json(void)
 static esp_err_t get_status(httpd_req_t *req)
 {
     return send_json(req, "200 OK", status_json());
+}
+
+/* ---- events ------------------------------------------------------------------------- */
+
+static void add_rail_mins(cJSON *j, const rail_mins_t *r)
+{
+    add_number_or_null(j, "rail_5v_min_v", r->vu > 0, r->vu);
+    add_number_or_null(j, "rail_3v3_min_v", r->v33 > 0, r->v33);
+    add_number_or_null(j, "dip15_min_v", r->dip15 > 0, r->dip15);
+}
+
+/* A loss of the PLL's lock. The fields from gap_ms on are the XIAO's: null if it did not see
+ * the loss happen, the first two also if another followed before the next record. */
+static cJSON *loss_json(const loss_t *x, int64_t now)
+{
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddNumberToObject(j, "id", x->fpga.id);
+    cJSON_AddNumberToObject(j, "ago_s", (double)((now - x->at_us) / 1000000));
+    cJSON_AddNumberToObject(j, "uptime_s", x->fpga.uptime_s);
+    cJSON_AddNumberToObject(j, "tick", x->fpga.tick);
+    add_number_or_null(j, "after_previous_us", x->after_us > 0, x->after_us);
+    cJSON_AddNumberToObject(j, "outage_cycles", x->fpga.cycles);
+    add_number_or_null(j, "outage_us", x->out_us > 0, x->out_us);
+    cJSON_AddNumberToObject(j, "watchdog_resets", x->fpga.wd_resets);
+    cJSON_AddBoolToObject(j, "lock_test", x->fpga.test);
+    add_number_or_null(j, "gap_ms", x->last, x->gap_ms);
+    add_number_or_null(j, "wire_us", x->wire_us > 0, x->wire_us);
+    add_rail_mins(j, &x->low);
+    return j;
+}
+
+static cJSON *event_json(const event_t *e, int64_t now)
+{
+    static const char *const KIND[] = {
+        [EV_CONFIGURED] = "configured", [EV_SILENT] = "records_stopped", [EV_BACK] = "records_back"};
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "kind", KIND[e->kind]);
+    cJSON_AddNumberToObject(j, "ago_s", (double)((now - e->at_us) / 1000000));
+    if (e->kind == EV_SILENT) {
+        cJSON_AddStringToObject(j, "state", fpga_state_name(e->state));
+    } else {
+        cJSON_AddNumberToObject(j, "gap_ms", e->gap_ms);
+    }
+    add_number_or_null(j, "wire_us", e->wire_us > 0, e->wire_us);
+    add_rail_mins(j, &e->low);
+    if (e->kind == EV_CONFIGURED) {
+        cJSON *b = cJSON_AddObjectToObject(j, "before");
+        char build[FPGA_BUILD_NAME_MAX];
+        if (fpga_build_name(build, e->before.build_id)) {
+            cJSON_AddStringToObject(b, "build", build);
+        } else {
+            cJSON_AddNullToObject(b, "build");
+        }
+        cJSON_AddNumberToObject(b, "uptime_s", e->before.uptime_s);
+        cJSON_AddNumberToObject(b, "pll_lock_losses", e->before.losses);
+        cJSON_AddNumberToObject(b, "watchdog_resets", e->before.wd);
+        cJSON_AddNumberToObject(b, "lock_tests", e->before.tests);
+        add_number_or_null(b, "longest_outage_us", e->before.max_out_us > 0, e->before.max_out_us);
+    }
+    return j;
+}
+
+/* Send a piece of text, then an item (which it frees). */
+static esp_err_t send_item(httpd_req_t *req, const char *before, cJSON *item)
+{
+    char *text = cJSON_PrintUnformatted(item);
+    cJSON_Delete(item);
+    if (!text) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t err = before[0] ? httpd_resp_sendstr_chunk(req, before) : ESP_OK;
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, text);
+    }
+    cJSON_free(text);
+    return err;
+}
+
+/* Up to 96 entries, about 24 KB: sent one by one, so that only one is in memory as JSON. */
+static esp_err_t get_events(httpd_req_t *req)
+{
+    monitor_events_t *m = malloc(sizeof *m);
+    if (!m) {
+        return httpd_resp_send_500(req);
+    }
+    monitor_get_events(m);
+    const int64_t now = esp_timer_get_time();
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    char text[80];
+    if (m->have_losses) {
+        snprintf(text, sizeof text, "{\"losses_total\":%lu,\"losses\":[",
+                 (unsigned long)m->losses_total);
+    } else {
+        strcpy(text, "{\"losses_total\":null,\"losses\":[");
+    }
+    esp_err_t err = httpd_resp_sendstr_chunk(req, text);
+    for (int i = 0; err == ESP_OK && i < m->n_losses; i++) {
+        err = send_item(req, i ? "," : "", loss_json(&m->losses[i], now));
+    }
+    if (err == ESP_OK) {
+        snprintf(text, sizeof text, "],\"events_total\":%lu,\"events\":[",
+                 (unsigned long)m->events_total);
+        err = httpd_resp_sendstr_chunk(req, text);
+    }
+    for (int i = 0; err == ESP_OK && i < m->n_events; i++) {
+        err = send_item(req, i ? "," : "", event_json(&m->events[i], now));
+    }
+    free(m);
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, "]}");
+    }
+    if (err == ESP_OK) {
+        err = httpd_resp_sendstr_chunk(req, NULL);
+    }
+    return err;     /* an error closes the connection, so half an answer is seen as such */
 }
 
 /* The error answer if fpga_link_exec() got no record; false: it got one. */
@@ -508,6 +598,18 @@ static esp_err_t get_debug_record(httpd_req_t *req)
         fpga_window_clear(&w);
         fpga_window_add(&w, &st.sensors);
         cJSON_AddItemToObject(o, "sensors", sensors_json(&st, &w));
+        const fpga_loss_t *x = &st.sensors.loss;
+        if (x->id) {                    /* the stored lock loss that this record carries */
+            cJSON *j = cJSON_AddObjectToObject(o, "lock_loss");
+            cJSON_AddNumberToObject(j, "id", x->id);
+            cJSON_AddNumberToObject(j, "uptime_s", x->uptime_s);
+            cJSON_AddNumberToObject(j, "tick", x->tick);
+            cJSON_AddNumberToObject(j, "cycles", x->cycles);
+            cJSON_AddNumberToObject(j, "wd_resets", x->wd_resets);
+            cJSON_AddBoolToObject(j, "test", x->test);
+        } else {
+            cJSON_AddNullToObject(o, "lock_loss");
+        }
     } else {
         cJSON_AddNullToObject(o, "packet");
         cJSON_AddNullToObject(o, "decoded");
@@ -821,6 +923,7 @@ void web_start(void)
     ESP_ERROR_CHECK(httpd_start(&server, &cfg));
     const httpd_uri_t uris[] = {
         {.uri = "/api/status", .method = HTTP_GET, .handler = get_status},
+        {.uri = "/api/events", .method = HTTP_GET, .handler = get_events},
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
         {.uri = "/api/mute", .method = HTTP_PUT, .handler = put_mute},

@@ -12,7 +12,8 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
   board sensors in units match selftest_proto.Sensors for the same record;
-- the monitor: the FPGA runs, its lock wire, its supplies over the last second.
+- the monitor: the FPGA runs, its lock wire, its supplies over the last second;
+- GET /api/events: the FPGA's stored lock losses, all of them, in order, and the XIAO's events.
 On the real FPGA (UART) the same checks apply, but they change its input, bypass, mute
 and EQ.
 The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
@@ -25,6 +26,7 @@ resets every setting but the mute, which must stay on through it.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import random
 import sys
@@ -97,6 +99,8 @@ def compare_record(api: Api) -> None:
     check(not bad, "the firmware's decoding equals selftest_proto.Status"
           + (f" (differs: {bad})" if bad else ""))
     compare_sensors(s, rec["sensors"])
+    x = s.sensors.loss if s.sensors else None
+    check(rec["lock_loss"] == (x and dataclasses.asdict(x)), f"  and its stored lock loss: {x}")
 
 
 def check_window(w, lo: float, hi: float, what: str) -> None:
@@ -135,14 +139,31 @@ def check_monitor(st: dict) -> None:
               + ("" if w["driven"] else " (not connected)"))
         if w["driven"]:
             check(w["high"], "the lock wire is high")
-    check(len(m["events"]) == min(m["events_total"], 12), f"{m['events_total']} events logged")
-    for e in m["events"]:
-        print(f"      {e}")
     n = st["fpga_sensors"]
     if n:                                               # over the last second
         for key, lo, hi in (("dip15_v", 3.135, 3.465), ("vccint_v", 0.95, 1.05),
                             ("vccaux_v", 1.71, 1.89), ("vccbram_v", 0.95, 1.05)):
             check_window(n[key], lo, hi, f"FPGA {key[:-2]}, last second")
+
+
+def check_events(api: Api) -> dict:
+    """GET /api/events: complete, in order, and in step with the status."""
+    code, ev = api.call("GET", "/api/events")
+    check(code == 200, "GET /api/events")
+    st = api.call("GET", "/api/status")[1]
+    n, total = st["fpga_sensors"], ev["losses_total"]
+    check(total == (n and n["pll_lock_losses"])
+          and ev["events_total"] == st["monitor"]["events_total"], "  its totals are the status's")
+    ids = [x["id"] for x in ev["losses"]]
+    check(ids == list(range(total or 0, max(0, (total or 0) - 32), -1)),
+          f"  {len(ids)} of {total} lock losses, newest first, none missing")
+    check(len(ev["events"]) == min(ev["events_total"], 64), f"  {ev['events_total']} other events")
+    for name in ("losses", "events"):
+        ago = [x["ago_s"] for x in ev[name]]
+        check(ago == sorted(ago) and all(a >= 0 for a in ago), f"  the {name}' times are in order")
+        for e in ev[name][:12]:
+            print(f"      {e}")
+    return ev
 
 
 def check_gate(api: Api, hold_us: float) -> None:
@@ -179,6 +200,7 @@ def lock_test(api: Api, cycles: int) -> None:
     hold_us = cycles / f * 1e6
     uart = a["link"]["transport"] == "uart"
     # the reset takes the answer with it (the mock FPGA has no lock wire and answers)
+    t0 = time.monotonic()
     code, ans = api.call("POST", "/api/debug/commands", {"commands": [["B", cycles]]})
     check(code == (502 if uart else 200), f"lock test of {hold_us:.1f} us sent: HTTP {code} "
           f"{ans.get('error', '')}")
@@ -186,14 +208,22 @@ def lock_test(api: Api, cycles: int) -> None:
         check_gate(api, hold_us)
     time.sleep(1.0)
     b = api.call("GET", "/api/status")[1]
-    m, w0, w1 = b["monitor"], a["monitor"]["lock_wire"], b["monitor"]["lock_wire"]
-    e = next((e for e in m["events"] if e["kind"] == "lock_lost"), None)
-    check(m["events_total"] > a["monitor"]["events_total"] and e is not None and e["ago_s"] <= 2,
-          "  the loss is in the event list")
+    w0, w1 = a["monitor"]["lock_wire"], b["monitor"]["lock_wire"]
+    n = b["fpga_sensors"]["pll_lock_losses"]
+    check(n == a["fpga_sensors"]["pll_lock_losses"] + 1, "  one loss counted")
+    t1 = time.monotonic()
+    e = next((e for e in api.call("GET", "/api/events")[1]["losses"] if e["id"] == n), None)
+    t2 = time.monotonic()
+    check(e is not None, "  the loss is in the event list")
     if e is None:
         return
+    # whole seconds, rounded down; a request may take seconds when the Wi-Fi is bad
+    check(t1 - t0 - 1.5 <= e["ago_s"] <= t2 - t0, f"  {e['ago_s']} s ago; the command was sent "
+          f"{t1 - t0:.1f} to {t2 - t0:.1f} s before the answer")
     print(f"      {e}")
-    check(e["losses"] == 1 and e["lock_tests"] == 1, "  as one loss, by a test")
+    check(e["lock_test"] and e["watchdog_resets"] == b["fpga_sensors"]["watchdog_resets"]
+          - a["fpga_sensors"]["watchdog_resets"], "  as a test, with its watchdog resets")
+    check(e["rail_5v_min_v"] is not None and e["gap_ms"] is not None, "  seen by the XIAO as it happened")
     check(e["outage_us"] is not None and hold_us - 1 <= e["outage_us"],
           f"  unlocked for {e['outage_us']} us by the FPGA's count")
     if b["link"]["transport"] == "uart" and w0["driven"]:
@@ -219,8 +249,7 @@ def compare_sensors(s: sp.Status, d: dict | None) -> None:
           "ref_12mhz_hz": n.ref_hz(clk), "ref_12mhz_ppm": n.ref_ppm(clk),
           "watchdog_clock_hz": n.mon_hz(clk),
           "pll_lock_losses": n.pll_losses, "watchdog_resets": n.wd_resets,
-          "lock_tests": n.lock_tests, "last_outage_cycles": n.last_out,
-          "longest_outage_cycles": n.max_out}
+          "lock_tests": n.lock_tests, "longest_outage_cycles": n.max_out}
     for name in sp.RAILS:
         r = n.rail(name)
         py[f"{name}_v"] = None if r is None else {"min": r.lo, "avg": r.avg, "max": r.hi}
@@ -395,6 +424,7 @@ def main() -> int:
     compare_record(api)
     check_xiao(st)
     check_monitor(st)
+    check_events(api)
     try:
         check_input(api)
         check_bypass(api)
@@ -405,6 +435,7 @@ def main() -> int:
             for cycles in (100, 100_000, 7_000_000):
                 lock_test(api, cycles)
                 time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
+            check_events(api)
     finally:
         restore(api, st["fpga"])
     print(f"\n{'all checks passed' if not failures else f'{failures} check(s) FAILED'}")

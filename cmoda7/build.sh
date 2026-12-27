@@ -6,7 +6,8 @@
 #
 # Prints the user pins as placed, the resource summary, the PLL settings, the clocks
 # and the timing summary. Exits non-zero if the build fails, DRC reports an error,
-# a pin is not where cmoda7.xdc puts it, cmoda7.xdc names a cell the design does not have,
+# a pin is not where cmoda7.xdc puts it, cmoda7.xdc names a cell the design does not have
+# or Vivado does not take one of its constraints,
 # an output register is not in its IOB, or any setup or hold slack is negative.
 # The git commit goes into the bitstream (USR_ACCESS; in every status record, shown on the
 # XIAO's page): "-dirty" if a tracked file differs from it, as in git describe, or if
@@ -81,6 +82,10 @@ if grep -E "^CHECK: register" "$log" | grep -vqE "OLOGIC|OSERDES"; then
 fi
 if ! grep -qE "^CHECK: [1-9][0-9]* cell and pin names" "$log" || grep -qE "^CHECK: .* matches nothing" "$log"; then
   echo "  ERROR: a constraint in cmoda7.xdc names something the design does not have"; bad=1
+fi
+# e.g. a cell that exists but is no start point: Vivado then leaves the constraint out
+if grep -qE "^CRITICAL WARNING: \[(Constraints|Vivado 12)" "$log"; then
+  echo "  ERROR: Vivado did not take a constraint in cmoda7.xdc (critical warning above)"; bad=1
 fi
 drc_err=$(grep -cE "^\| [A-Z0-9-]+ +\| (Error|Critical Warning) " drc.txt || true)
 [ "$drc_err" = 0 ] || { echo "  ERROR: DRC reports $drc_err errors / critical warnings (cmoda7/build/drc.txt)"; bad=1; }

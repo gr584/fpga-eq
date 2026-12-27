@@ -354,8 +354,8 @@ MMCM for the same frequencies.
     STARTUPE2, 65 MHz ± 50 %): it resets the PLL whenever it has stayed unlocked for
     2^20 of its cycles (10.7–32 ms), so the design starts by itself when X501 starts
     late or comes back.
-  - **The status record** reports the PLL's lock losses, how long they lasted and the
-    watchdog's resets since configuration, and the frequency of the 12 MHz measured
+  - **The status record** reports the PLL's lock losses (how many, the longest, and the last 32
+    one by one) and the watchdog's resets since configuration, and the frequency of the 12 MHz measured
     against X501 (X501 clocks the design, so it can't be measured itself). Without the
     12 MHz the count is 0 and nothing else changes.
   - While X501 is missing the UART is silent. The XIAO still sees why, on the lock wire
@@ -386,8 +386,11 @@ Three things watch the lock (since 2026-12-24), and none of them needs X501's cl
   where a wire goes to the XIAO's D8 ([control-board.md](control-board.md#the-lock-wire)).
 - **The lock monitor** ([`lock_monitor.vhd`](../rtl/common/lock_monitor.vhd)) on CFGMCLK, the
   configuration logic's own oscillator: it counts the losses, times each one (in its own
-  cycles, 1 to 3 too long; the last and the longest), and holds the watchdog. The time before the first lock
-  after configuration does not count. Until 2026-12-24 the losses were counted on the PLL's
+  cycles, 1 to 3 too long), and holds the watchdog. It stores the last 32 losses, each with its number,
+  uptime, exact tick, length and watchdog resets, and the status records carry them one by one, the
+  latest first ([uart-link.md](uart-link.md#stored-lock-losses), since 2026-12-26). The slots are
+  LUT RAM on purpose: a block RAM's contents can be damaged by a read clock that misbehaves. The time
+  before the first lock after configuration does not count. Until 2026-12-24 the losses were counted on the PLL's
   own clock, which stops or runs wild in a loss: a dip too short to stop it could be missed.
 - **The core's reset** ([`lock_sync.vhd`](../rtl/common/lock_sync.vhd)): a dip of LOCKED
   clears two flip-flops asynchronously, so one of any length resets the design, also while the
@@ -395,7 +398,7 @@ Three things watch the lock (since 2026-12-24), and none of them needs X501's cl
 
 The counts and times get into the status record's clock domain without a mixture of old and
 new bits: the counters cross Gray coded ([`gray_cross.vhd`](../rtl/common/gray_cross.vhd)), the
-times while the design is held in reset after the relock.
+times and the stored losses while the design is held in reset after the relock.
 
 **What still goes unseen from the FPGA's side:** nothing is reported *during* a loss, only
 afterwards; and CFGMCLK is only known to ±50 % by its data sheet, so its real frequency

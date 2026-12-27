@@ -37,14 +37,17 @@ entity cmoda7_clock is
     rst     : out std_logic;              -- synchronous to clk
     locked  : out std_logic;              -- the PLL's LOCKED, unregistered
     clk_mon : out std_logic;              -- CFGMCLK, 65 MHz +/-50 %
+    ticks   : out unsigned(31 downto 0);  -- its cycles since configuration (clk_mon domain)
     -- lock_monitor's, all in the clk domain
     tst_go  : in  std_logic;              -- test: hold the PLL in reset ...
     tst_len : in  unsigned(23 downto 0);  -- ... for this many clk_mon cycles
+    up_s    : in  unsigned(31 downto 0);  -- seconds since configuration (cmoda7_sensors)
+    snap    : in  std_logic;              -- ev is copied into a record on this clock edge
     n_loss  : out unsigned(31 downto 0);  -- lock losses since configuration
     n_wd    : out unsigned(31 downto 0);  -- watchdog resets
     n_test  : out unsigned(15 downto 0);  -- resets by the test
-    last_out : out unsigned(31 downto 0); -- time unlocked at the last loss, clk_mon cycles
-    max_out  : out unsigned(31 downto 0)  -- the longest one
+    max_out : out unsigned(31 downto 0);  -- time unlocked at the longest loss, clk_mon cycles
+    ev      : out std_logic_vector(159 downto 0)  -- one of the last 32 losses
   );
 end entity;
 
@@ -114,8 +117,10 @@ begin
   u_mon : entity work.lock_monitor
     port map (
       clk_mon => cfgmclk, lock_a => pll_lock, pll_rst => pll_rst,
+      ticks => ticks,
       clk => clk_i, rst => rst_i, tst_go => tst_go, tst_len => tst_len,
+      up_s => up_s, snap => snap,
       n_loss => n_loss, n_wd => n_wd, n_test => n_test,
-      last_out => last_out, max_out => max_out);
+      max_out => max_out, ev => ev);
 
 end architecture;

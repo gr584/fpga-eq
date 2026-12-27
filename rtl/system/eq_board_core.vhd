@@ -59,19 +59,19 @@
 -- reset of this core leaves alone.
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 164 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 180 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). The whole payload is
 -- copied in one clock into a shift register that feeds the transmitter, so all its
 -- fields are from the same instant. A trigger or 'T' that comes while a record is being
--- sent (1.71 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
+-- sent (1.87 ms at 1 Mbaud) is answered by one more record, taken when that one is out:
 -- no record is ever dropped, and several such requests share the one record. (The audio
 -- is checked on a recording of the S/PDIF output.)
 --
 -- Board sensors: the last LEN_SENS bytes of the record are the `sens` port (byte i =
 -- sens(8i+7 downto 8i)), which the board top fills (supply voltages, temperature,
--- clock counts, build identifier, uptime, lock losses: cmoda7/rtl/cmoda7_sensors.vhd). Left
--- open it is all zeros, which means "no sensors". snap is high in the cycle that ends with
+-- clock counts, build identifier, uptime, lock losses and one of the last 32 of them:
+-- cmoda7/rtl/cmoda7_sensors.vhd). Left open it is all zeros, which means "no sensors". snap is high in the cycle that ends with
 -- the clock edge that copies the payload: what is gathered per record starts again there.
 library ieee;
 use ieee.std_logic_1164.all;
@@ -639,8 +639,8 @@ begin
     end if;
   end process;
 
-  -- Status record, format 8 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (8)
+  -- Status record, format 9 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (9)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
   --          automatic mute: no valid input)
@@ -668,7 +668,7 @@ begin
   --   84     EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade)
   --          is pending or running
   --   85     0 (free)
-  --   86..163 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
+  --   86..179 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);

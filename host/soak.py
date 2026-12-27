@@ -104,7 +104,8 @@ MAX_DUMPS = 300             # audio_*.npz files of a run (under 4 MB each)
 RAIL3 = ("dip15", "vccint", "vccaux", "vccbram")
 COLUMNS = {
     "records": ["t", "load", "seq", "uptime_s", "since_reset_s", "pll_losses", "wd_resets",
-                "lock_tests", "last_out", "max_out", "input_sel", "rx_locked", "track_locked",
+                "lock_tests", "max_out", "loss_id", "loss_uptime_s", "loss_tick", "loss_cycles",
+                "loss_wd_resets", "loss_test", "input_sel", "rx_locked", "track_locked",
                 "muted", "parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad",
                 "eq_commits", "period", "temp_c", "ref_count", "mon_count"]
                + [f"{r}_{x}" for r in RAIL3 for x in ("lo", "avg", "hi")],
@@ -200,7 +201,10 @@ class Data:
         v |= {k: int(getattr(s, k)) for k in ("rx_locked", "track_locked", "muted")}
         if n is not None:
             v |= {k: getattr(n, k) for k in ("uptime_s", "since_reset_s", "pll_losses",
-                                             "wd_resets", "lock_tests", "last_out", "max_out")}
+                                             "wd_resets", "lock_tests", "max_out")}
+            if n.loss is not None:
+                v |= {f"loss_{k}": int(getattr(n.loss, k)) for k in
+                      ("id", "uptime_s", "tick", "cycles", "wd_resets", "test")}
             if n.count_ok:
                 v |= {"ref_count": n.ref_count, "mon_count": n.mon_count}
             if n.xadc_ok:
@@ -268,6 +272,7 @@ class Xiao(threading.Thread):
         self.host, self.lock, self.stop = host, threading.Lock(), False
         self.new: list = []
         self.recent: collections.deque = collections.deque(maxlen=8)
+        self.totals, self.fetch = None, 0   # the numbers of events, and polls left to fetch them
 
     def get(self, path: str, body=None, timeout: float = 8.0) -> bytes:
         data = None if body is None else json.dumps(body).encode()
@@ -284,6 +289,13 @@ class Xiao(threading.Thread):
                 x = item["xiao"]
                 self.recent.append((t, *((x[k] or {}).get("min")
                                          for k in ("rail_5v_v", "rail_3v3_v"))))
+                now = (item["monitor"]["events_total"],
+                       (item["fpga_sensors"] or {}).get("pll_lock_losses"))
+                if now != self.totals:      # the FPGA's losses arrive one by one, within 0.7 s
+                    self.totals, self.fetch = now, 4
+                if self.fetch:
+                    item["events"] = json.loads(self.get("/api/events"))
+                    self.fetch -= 1
             except Exception as e:  # noqa: BLE001  (reported as a problem by on_api)
                 item = e
             if self.data:
@@ -338,6 +350,10 @@ class Soak:
         self.reset_t = float("-inf")        # when a reset was last reported
         self.n_rec = 0
         self.rails: collections.deque = collections.deque(maxlen=RAILS_N)   # DIP 15
+        self.losses = pr.LossLog()          # from the status records
+        self.api_losses: set = set()        # the numbers of those the XIAO has shown, and how
+        self.api_events: int | None = None  # many events of its own; None: no list yet
+        self.api_up: int | None = None      # the FPGA's uptime as the XIAO gave it
         self.api_last: dict | None = None
         self.api_t = time.monotonic()
         self.outside: set = set()
@@ -377,6 +393,7 @@ class Soak:
             self.value("ref", n.ref_ppm(s.clk_hz))
         rails = list(self.rails)
         self.rails.append(dip)
+        self.on_loss(s, p)
         if p is None or p.sensors is None:
             return
         q = p.sensors
@@ -385,7 +402,9 @@ class Soak:
             self.reset_seen, self.expect_ok = True, False
             self.reset_t = now
             f = q.mon_hz(p.clk_hz) or n.mon_hz(s.clk_hz)
-            out = f"{n.last_out / f * 1e3:.4g} ms" if f else f"{n.last_out} clock cycles"
+            x = n.loss if n.loss and n.loss.id == n.pll_losses else None
+            out = ("an unknown time" if x is None else f"{x.cycles / f * 1e3:.4g} ms" if f
+                   else f"{x.cycles} clock cycles")
             what = "FPGA configured again" if n.uptime_s < q.uptime_s else "PLL lock lost"
             v = [x for x in rails if x is not None]
             api = ", ".join(f"-{now - t:.1f} s: {vu or 0:.3f}/{v3 or 0:.3f}"
@@ -410,6 +429,25 @@ class Soak:
                 if getattr(s, f) != getattr(p, f):
                     self.log.problem("receiver or commands",
                                      f"{f} {getattr(p, f)} -> {getattr(s, f)}")
+
+    def on_loss(self, s: pr.Status, p: pr.Status | None) -> None:
+        """The stored lock loss in a record: each is written once, also those from before the start
+        and those that came too fast for a record of their own."""
+        n = s.sensors
+        if p is not None and p.sensors is not None and (
+                n.uptime_s < p.sensors.uptime_s or n.pll_losses < p.sensors.pll_losses):
+            self.losses.clear()
+        try:
+            x = self.losses.add(n)
+        except ValueError:                  # configured again, unnoticed
+            self.losses.clear()
+            x = self.losses.add(n)
+        if x is not None:
+            f = n.mon_hz(s.clk_hz)
+            self.log.line(f"  stored lock loss {x.id} of {n.pll_losses}: at {x.uptime_s} s, tick "
+                          f"{x.tick}, unlocked for {x.cycles} cycles"
+                          + (f" ({x.cycles / f * 1e6:.4g} us)" if f else "")
+                          + f", {x.wd_resets} watchdog resets{', a lock test' if x.test else ''}")
 
     def fetch(self, seconds: float) -> None:
         """--wifi: one record after `seconds`, so that the steady half stays quiet."""
@@ -491,14 +529,32 @@ class Soak:
         self.r["rssi"].add(a["wifi"]["rssi_dbm"])
         if self.link is None and a["fpga_sensors"] and not k["stale"]:
             self.on_api_sensors(a["fpga_sensors"])
+        ev = a.get("events")
+        up = (a["fpga_sensors"] or {}).get("uptime_s")
+        if up is not None:
+            if self.api_up is not None and up < self.api_up:
+                self.api_losses = set()                 # configured again: numbered from 1 again
+            self.api_up = up
+        if self.api_events is None and ev:              # from before the start
+            self.api_events = ev["events_total"]
+            self.api_losses = set(range(1, (ev["losses_total"] or 0) + 1))
         if p is None:
             return
         if x["uptime_s"] < p["xiao"]["uptime_s"]:
             self.log.problem("xiao restarted", f"uptime {p['xiao']['uptime_s']} -> "
                              f"{x['uptime_s']} s, reason: {x['last_reset']}")
+            self.api_events = 0
             return
-        new = m["events_total"] - p["monitor"]["events_total"]
-        for e in reversed(m["events"][:new]):
+        new = []
+        if ev:
+            new = ev["events"][:ev["events_total"] - self.api_events][::-1]
+            self.api_events = ev["events_total"]
+            if any(e["kind"] == "configured" for e in new):
+                self.api_losses, self.api_up = set(), None
+            lost = [e for e in ev["losses"] if e["id"] not in self.api_losses]
+            self.api_losses |= {e["id"] for e in lost}
+            new += [{"kind": "lock_lost"} | e for e in lost[::-1]]
+        for e in new:
             text = ", ".join(f"{a_} {b_}" for a_, b_ in e.items() if b_ is not None)
             if e["kind"] in ("lock_lost", "configured"):
                 self.reset_t = time.monotonic()

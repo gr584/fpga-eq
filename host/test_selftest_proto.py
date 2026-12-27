@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the board core's UART ports (status format 8, helpers).
+"""Tests of the host protocol of the board core's UART ports (status format 9, helpers).
 
     uv run pytest host/test_selftest_proto.py
 
@@ -6,10 +6,12 @@ The generator's sine table and arithmetic are tested in model/tests/test_testgen
 """
 
 import sys
+import types
 import zlib
 from pathlib import Path
 
 import numpy as np
+import pytest
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -28,7 +30,7 @@ def _packet(kind: int, seq: int, payload: bytes) -> bytes:
 
 
 def _record(**kw) -> bytearray:
-    """A format 8 payload of zeros, with bytes set by offset: b12=b".."."""
+    """A format 9 payload of zeros, with bytes set by offset: b12=b".."."""
     p = bytearray(pr.LEN_STATUS)
     p[0] = pr.ST_VERSION
     for k, v in kw.items():
@@ -52,12 +54,12 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN_STATUS == 164 and pr.ST_VERSION == 8
+    assert pr.LEN_STATUS == 180 and pr.ST_VERSION == 9
     st = _packet(pr.T_STATUS, 3, bytes(_record()))
     bad = bytearray(_packet(pr.T_STATUS, 4, bytes(_record())))
     bad[20] ^= 1
-    old = _packet(pr.T_STATUS, 5, bytes(140))               # format 7: another length
-    new = _packet(pr.T_STATUS, 6, bytes([9]) + bytes(163))  # a later one of the same length
+    old = _packet(pr.T_STATUS, 5, bytes(164))               # format 8: another length
+    new = _packet(pr.T_STATUS, 6, bytes([10]) + bytes(179)) # a later one of the same length
     sens = _packet(0x56, 7, bytes(28))                      # the old sensor packet: skipped
     stream = b"\x00\xA5\x13" + st + bytes(bad) + sens + old + new + st
     p = pr.Parser()
@@ -68,7 +70,7 @@ def test_parser_resync_and_crc():
     assert p.crc_errors == 1 and p.wrong_format == 2
     assert p.skipped == 3 + len(bad) + len(sens)
     assert p.n_packets == 4 and not p.buf
-    assert out[0].version == 8 and out[0].sensors is None    # flag clear: no sensors
+    assert out[0].version == 9 and out[0].sensors is None    # flag clear: no sensors
 
 
 def test_resampler_bypass():
@@ -101,7 +103,7 @@ def test_status_fields():
         b68=le(40491, 2), b70=le(60901, 2), b72=le(0xFEDCBA, 3), b75=bytes([0b1101]),
         b76=le(0xCBF43926, 4), b80=le(0x95000005, 4), b84=bytes([0b1000]))
     s = pr.Status.parse(9, bytes(p))
-    assert s.seq == 9 and s.version == 8 and s.sensors is None
+    assert s.seq == 9 and s.version == 9 and s.sensors is None
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert not s.mute and s.mute_fade and "(fading)" in s.line() and "MUTE ON" not in s.line()
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
@@ -152,14 +154,15 @@ def test_sensors():
                 b112=b"".join(le(v, 4) for v in sums), b128=le(ref, 4), b132=le(mon, 4),
                 b136=le(0xD0EC0E0E, 4), b140=le(100_000, 4), b144=le(70, 4),
                 b148=le(0x01020301, 4), b152=le(0x0A0B0C02, 4), b156=le(66_000, 4),
-                b160=le(0xFFFFFFFF, 4))
+                b160=b"".join(le(v, 4) for v in (0x01020300, 99_000, 0xF1F2F3F4, 453)),
+                b176=le(0x1234, 2), b178=le(1, 2))
     sn = pr.Status.parse(0, bytes(p)).sensors
     assert sn.xadc_ok and sn.count_ok and sn.gate_log2 == 26
     assert (sn.ref_count, sn.mon_count) == (ref, mon)
     assert abs(sn.ref_ppm(clk_hz) - 10) < 0.2               # count quantisation: 0.11 ppm
     assert abs(sn.ref_hz(clk_hz) / 12e6 - 1 - 10e-6) < 0.2e-6
     assert abs(sn.mon_hz(clk_hz) / 66e6 - 1) < 1e-6
-    assert abs(sn.outage_s(sn.last_out, clk_hz) - 1e-3) < 1e-8
+    assert abs(sn.outage_s(sn.max_out, clk_hz) - 1e-3) < 1e-8
     assert abs(sn.temp_c - 41.0) < 0.1 and abs(sn.dip16_v - 1.0002) < 1e-3
     assert (sn.lock_tests, sn.readings) == (3, 600)
     d = sn.rail("dip15")
@@ -172,11 +175,16 @@ def test_sensors():
     assert (sn.build_id, sn.build) == (0xD0EC0E0E, "0ec0e0e-dirty")
     assert (sn.uptime_s, sn.since_reset_s) == (100_000, 70)
     assert (sn.pll_losses, sn.wd_resets) == (0x01020301, 0x0A0B0C02)     # 32 bits each
-    assert (sn.last_out, sn.max_out) == (66_000, 0xFFFFFFFF)
+    assert sn.max_out == 66_000
+    assert sn.loss == pr.LockLoss(0x01020300, 99_000, 0xF1F2F3F4, 453, 0x1234, True)
     line = sn.line(clk_hz)
     assert "build 0ec0e0e-dirty" in line and "70 s since the last reset" in line
     assert f"{0x01020301} lock losses" in line
 
+    p[178] = 0xFE                                     # only bit 0 says that it was a test
+    assert not pr.Status.parse(0, bytes(p)).sensors.loss.test
+    p[160:164] = bytes(4)                             # number 0: an empty slot
+    assert pr.Status.parse(0, bytes(p)).sensors.loss is None
     p[98:100] = le(4095 << 4, 2)                      # the highest reading at the range's end
     assert pr.Status.parse(0, bytes(p)).sensors.rail("dip15").full_scale
     p[128:132] = bytes(4)                            # the 12 MHz stands still
@@ -195,6 +203,58 @@ def test_sensors():
     assert x.outage_s(5, clk_hz) is None and "not counted yet" in x.line(clk_hz)
     p[86] = 0b0000_0011                              # b7 clear: the board has no sensors
     assert pr.Status.parse(0, bytes(p)).sensors is None
+
+
+def _loss(n: int, cycles: int = 450) -> pr.LockLoss:
+    return pr.LockLoss(n, 10 * n, 1000 * n, cycles + n, 0, False)
+
+
+def _sens(total: int, loss: pr.LockLoss | None):
+    return types.SimpleNamespace(pll_losses=total, loss=loss)
+
+
+def _ring(total: int):
+    """What the FPGA's pointer goes through after a reset: the latest slot, the one before, ..."""
+    slot = {n % 32: _loss(n) for n in range(max(1, total - 31), total + 1)}
+    return [_sens(total, slot.get((total - k) % 32)) for k in range(32)]
+
+
+@pytest.mark.parametrize("total", [0, 1, 3, 31, 32, 33, 70])
+def test_loss_log(total):
+    """Every loss that is still stored is there after 32 records, whichever comes first."""
+    for start in (0, 5):
+        log, ring = pr.LossLog(), _ring(total)
+        new = [log.add(s) for s in ring[start:] + ring[:start]]
+        want = list(range(total, max(0, total - 32), -1))
+        assert [x.id for x in log.newest_first()] == want and log.complete(ring[0])
+        assert sorted((x.id for x in new if x), reverse=True) == want
+        assert [log.add(s) for s in ring] == [None] * 32        # round again: nothing new
+
+
+def test_loss_log_goes_on():
+    """A burst whose records were cut off: the missing ones come later, in any order."""
+    log = pr.LossLog()
+    assert log.add(_sens(1, _loss(1))).id == 1
+    assert log.add(_sens(4, _loss(4))).id == 4 and not log.complete(_sens(4, None))
+    assert log.add(_sens(5, _loss(5))).id == 5                  # the next loss, before 3 and 2 came
+    for n in (4, 3, 2, 1):
+        log.add(_sens(5, _loss(n)))
+    assert [x.id for x in log.newest_first()] == [5, 4, 3, 2, 1] and log.complete(_sens(5, None))
+    assert log.add(_sens(33, _loss(33))).id == 33               # takes the slot of number 1
+    assert 1 not in [x.id for x in log.newest_first()]
+    # numbers that can't be right are not taken
+    assert log.add(_sens(33, _loss(34))) is None and log.add(_sens(33, _loss(1))) is None
+
+
+def test_loss_log_configured_again():
+    log = pr.LossLog()
+    for s in _ring(40):
+        log.add(s)
+    for other in (_loss(40, cycles=9), _loss(8)):               # the same number, or a lower one
+        with pytest.raises(ValueError):
+            log.add(_sens(other.id, other))
+    log.clear()
+    assert log.add(_sens(8, _loss(8))).id == 8
 
 
 def test_build_name():

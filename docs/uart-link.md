@@ -9,7 +9,7 @@ top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LE
 button, results on the board). The byte layouts below were checked against the RTL
 (`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
-([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-26 (format 8); where they
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-26 (format 9); where they
 disagree with this page, the RTL wins.
 
 Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
@@ -264,7 +264,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   stay at or below half the clock (an assertion), so at most about 2.8 Mbaud.
 - **One transmitter drives both TX pins**, each through its own output register in the
   IOB: both hosts receive the same packets, at the same baud rate. That is all the FPGA
-  sends: a 171-byte status record every 21.3 ms (1.71 ms, 8.0 % of the link), plus one
+  sends: a 187-byte status record every 21.3 ms (1.87 ms, 8.8 % of the link), plus one
   when a `T` asks for it.
 - Each port has its own receiver and frame assembler. A frame with a good checksum waits
   in its port until the decoder is free (no frame being decoded, no command waiting for
@@ -276,7 +276,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   feeds the transmitter, so all its fields are from the same instant. A trigger or `T`
   that comes while a record is being sent is answered by one more record, taken as soon
   as that one is out; several such requests share it. So no record is ever dropped in
-  the FPGA, and a `T` is answered within 3.5 ms at most, from its frame's end to the
+  the FPGA, and a `T` is answered within 3.9 ms at most, from its frame's end to the
   record's (our arithmetic).
 
 ## Commands
@@ -311,7 +311,7 @@ record. Generator settings apply from the next source frame.
 **Planned, not built:** the FIR's `H`, `J` and `Z`, the generator's `O` and `P`, waveforms 6
 and 7, and more in `X`'s image and in `Y`
 ([eq-fir-design.md](eq-fir-design.md#7-commands)), with
-[status format 9](eq-fir-design.md#9-status-format-9).
+[status format 10](eq-fir-design.md#9-status-format-10).
 
 Any other letter is rejected. (`M` was the stream mode of status format 2; the mute has it since
 2026-12-26.) Letters the
@@ -335,14 +335,14 @@ without the change flag (byte 84 b3) before the next change. Formats and the rea
 FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selftest_proto.py)
 (`Parser`) and, on the XIAO, by its twin in `esp32/components/fpga_proto`:
 
-    A5 5A 54 seq 164 payload[164] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
+    A5 5A 54 seq 180 payload[180] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
 
-The status record (type `T` 0x54, 171 bytes) is the only packet: one every 1024 outputs
+The status record (type `T` 0x54, 187 bytes) is the only packet: one every 1024 outputs
 (21.3 ms; `G_STATUS_LOG2` = 10, every 85 ms until 2026-12-26) and one for a `T` command. `seq` counts the records sent, so a gap means records
 lost on the way to the host.
 
-**Format 8** (since 2026-12-24; new in it: the error, unlock, frame, command
-and EQ commit counters have 32 bits). Byte 0 is the format version, in every later format too.
+**Format 9** (since 2026-12-26; new in it: [the stored lock losses](#stored-lock-losses), one per
+record, in place of the length of the last loss). Byte 0 is the format version, in every later format too.
 The hosts decode only their own format; a record with a good CRC but another length or
 version is counted (`Parser.wrong_format`, the API's `link.wrong_format`, a message on the
 page), so a half-done update shows. There is no compatibility with older formats (user
@@ -351,7 +351,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 
 | Byte | Field |
 |---|---|
-| 0 | format version (8) |
+| 0 | format version (9) |
 | 1 | b0 rx locked, b1 tracker locked, b2 muted automatically (no valid input), b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 the user's mute is on (`M`), b6 its fade runs (b5 and b6: since 2026-12-26, 0 before) |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
 | 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b2 the resampler is bypassed (`I` 0x13; since 2026-12-26, 0 before); b4 activity on JA-1; b5 activity on DIP pin 21 |
@@ -376,12 +376,12 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 80..83 | EQ commits accepted |
 | 84 | EQ: b0 bypass, b1 active bank, b2 an upload is open, b3 a change (crossfade) is pending or running |
 | 85 | 0 (free) |
-| 86..163 | the board sensors, below |
+| 86..179 | the board sensors, below |
 
 During a change byte 84 b1..0 still show the old side (bank, bypass) until the change is
 over.
 
-**Board sensors,** the last 78 bytes, filled by
+**Board sensors,** the last 94 bytes, filled by
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) (byte 86 + i = its byte i); all
 zeros in a core without sensors:
 
@@ -401,7 +401,14 @@ zeros in a core without sensors:
 | 144..147 | seconds since the design's last reset, to within 1 s: since the last PLL lock loss, or equal to the uptime if there was none |
 | 148..151 | PLL lock losses since configuration |
 | 152..155 | watchdog resets of the PLL since configuration |
-| 156..159 / 160..163 | how long the PLL was unlocked at the last loss / at the longest one, in CFGMCLK cycles (0: no loss yet). 1 to 3 cycles too long, by the synchroniser |
+| 156..159 | how long the PLL was unlocked at the longest loss, in CFGMCLK cycles (0: no loss yet). 1 to 3 cycles too long, by the synchroniser |
+| 160..179 | one of the last 32 lock losses ([below](#stored-lock-losses)): |
+| 160..163 | its number, counted from 1 since configuration (the latest one's = bytes 148..151); 0: an empty slot, and the rest is 0 |
+| 164..167 | the uptime (bytes 140..143) when the lock went |
+| 168..171 | CFGMCLK cycles since configuration when the lock went, mod 2^32 (it wraps after about 65 s): the exact time between losses close together |
+| 172..175 | how long the PLL was unlocked, in CFGMCLK cycles, 1 to 3 too long; it stops at 2^32 − 1, about 65 s |
+| 176..177 | watchdog resets during it (65535: that many or more) |
+| 178..179 | b0: a lock test (`B`) made it; the rest 0 |
 
 - **Readings** are XADC result registers (the 12-bit result in bits 15..4, full scale
   65536), each the XADC's average of 16 samples. The **window** runs from one record to the
@@ -409,13 +416,35 @@ zeros in a core without sensors:
   wants the lowest value of a second takes the lowest of its records
   ([`stat_window.vhd`](../rtl/common/stat_window.vhd)). A reset does not clear it, so the first
   record after a lock loss still holds the readings from just before the loss. The exception:
-  a record cut off by the loss itself (it is being sent 1.7 of every 21.3 ms) takes its
+  a record cut off by the loss itself (it is being sent 1.9 of every 21.3 ms) takes its
   readings with it.
 - **The clock counts** take X501 as the reference, because it clocks the design through the
   PLL: frequency = count × clock / gate. So the 12 MHz is what is measured, not X501, and its
   deviation holds both crystals' errors.
 - **There is no "locked" bit:** a record only comes when the PLL is locked. How the lock is
   watched while the design stands still: [cmoda7-board.md](cmoda7-board.md#watching-the-plls-lock).
+
+### Stored lock losses
+
+The FPGA keeps the last 32 losses of its PLL's lock, each with its time and length
+([`lock_monitor.vhd`](../rtl/common/lock_monitor.vhd)), because no record can be sent during a
+loss, and several can come between two records. Number n is in slot n mod 32. The first record
+after a reset carries the latest loss, the next one the loss before it, and so on, round and
+round through all 32 slots. So:
+
+- A new loss is always in the first record after it, and no command is needed to get the others:
+  a host that misses some, or that has just started, has them all after 32 records (0.7 s).
+- A host takes a loss if `1 ≤ number ≤ last` and `last − number < 32` (last = bytes 148..151), and
+  keeps it in slot number mod 32, unless it is there already. If the same number comes with other
+  contents, or a lower one than the slot holds, the FPGA was configured again: its numbers start
+  at 1 again, and the host clears its copy. Usually the uptime or the count of losses shows that
+  first.
+- They are lost when the FPGA is configured or loses its power. After more than 32 losses the
+  oldest are overwritten; the counter still has the total.
+
+`selftest_proto.LossLog` does this, and `fpga_loss_log_add()` on the XIAO.
+
+### Reading the sensors
 
 `selftest_proto.Sensors` converts them (temperature = reading × 503.975 / 65536 − 273.15 °C,
 supplies = reading / 65536 × 3 V, DIP pins = reading / 65536 × 3.32 V through the board's

@@ -182,6 +182,23 @@ class Link:
                 print("  " + st.line())
                 self._last_print = now
 
+    def loss(self, n: int, timeout: float = 1.5) -> pr.LockLoss | None:
+        """The FPGA's lock loss number n: from the last records, or one of the next."""
+        def has(s):
+            return s.sensors is not None and s.sensors.loss is not None and s.sensors.loss.id == n
+        st = next((s for s in reversed(self.recent) if has(s)), None) or self.wait_status(has, timeout)
+        return st.sensors.loss if st else None
+
+    def losses(self) -> list[pr.LockLoss]:
+        """All the lock losses the FPGA still holds, newest first (0.7 s of records)."""
+        log = pr.LossLog()
+
+        def complete(s):
+            log.add(s.sensors)
+            return log.complete(s.sensors)
+        self.wait_status(complete, 1.5)
+        return log.newest_first()
+
     def lost(self, stats: list) -> int:
         """Records lost on the way among these consecutive ones: gaps in their numbers."""
         seqs = [s.seq for s in stats]
@@ -273,6 +290,20 @@ class WifiLink(Link):
             if time.monotonic() >= end:
                 return None
         return self.status
+
+    def losses(self) -> list[pr.LockLoss]:
+        # The records seen here are too few to put the list together: the XIAO has it.
+        return [pr.LockLoss(x["id"], x["uptime_s"], x["tick"], x["outage_cycles"],
+                            x["watchdog_resets"], x["lock_test"])
+                for x in self.api("GET", "/api/events")[1]["losses"]]
+
+    def loss(self, n: int, timeout: float = 1.5) -> pr.LockLoss | None:
+        end = time.monotonic() + timeout
+        while True:
+            x = next((x for x in self.losses() if x.id == n), None)
+            if x or time.monotonic() >= end:
+                return x
+            time.sleep(0.1)
 
     def lost(self, stats: list) -> int:
         before, self.uart = self.uart, self.uart_errors()
@@ -1157,8 +1188,11 @@ def sensors_check(link: Link, args) -> int:
     # The core runs only while the PLL is locked: a record at all means it is.
     print(f"       PLL: {sn.pll_losses} lock losses, {sn.wd_resets} watchdog resets and "
           f"{sn.lock_tests} lock tests since configuration"
-          + (f"; last loss {sn.since_reset_s} s ago for {ms(sn.last_out)}, longest "
-             f"{ms(sn.max_out)}" if sn.pll_losses else ""))
+          + (f"; last loss {sn.since_reset_s} s ago, longest {ms(sn.max_out)}"
+             if sn.pll_losses else ""))
+    for x in link.losses() if sn.pll_losses else []:
+        print(f"         loss {x.id}: {sn.uptime_s - x.uptime_s} s ago, unlocked for {ms(x.cycles)}, "
+              f"{x.wd_resets} watchdog resets" + (", a lock test" if x.test else ""))
     if sn.pll_losses > sn.lock_tests:
         print("       note: the PLL lost its lock by itself: the oscillator stopped, glitched or "
               "started late, or a supply dipped")
@@ -1172,7 +1206,7 @@ RELOCK_MAX_S = 1e-3                     # by itself the PLL locks again within t
 
 def lock_test(link: Link, args) -> int:
     """--lock-test: hold the PLL in reset for each given time and check what the design makes
-    of it: one loss each, its length, the watchdog's resets, the settings back at their
+    of it: one loss each, stored with its length and the watchdog's resets, the settings back at their
     defaults except the mute, the uptime going on. The settings are lost; the input is
     selected again."""
     st = link.wait_status(lambda s: s.sensors is not None and s.sensors.count_ok, 4.0)
@@ -1203,14 +1237,22 @@ def lock_test(link: Link, args) -> int:
         gap = time.monotonic() - t0
         x, y = a.sensors, b.sensors
         n_wd = y.wd_resets - x.wd_resets
-        extra = (y.last_out - cycles) / mon
+        loss = link.loss(y.pll_losses)
+        if loss is None:
+            print(f"  FAIL {us:g} us: loss {y.pll_losses} was not among the stored ones")
+            good = False
+            continue
+        extra = (loss.cycles - cycles) / mon
         checks = {
             "one loss": y.pll_losses == x.pll_losses + 1,
             "one test": y.lock_tests == (x.lock_tests + 1) % 65536,
-            f"unlocked {y.last_out / mon * 1e3:.4f} ms = the reset + {extra * 1e6:.1f} us":
+            f"unlocked {loss.cycles / mon * 1e3:.4f} ms = the reset + {extra * 1e6:.1f} us":
                 -0.1e-6 <= extra <= RELOCK_MAX_S or n_wd > 0 and 0 <= extra <= 2 * WD_PERIOD / mon,
-            f"{n_wd} watchdog resets": abs(n_wd - y.last_out // WD_PERIOD) <= (cycles > WD_PERIOD),
-            "the longest is at least the last": y.max_out >= y.last_out,
+            f"{n_wd} watchdog resets": abs(n_wd - loss.cycles // WD_PERIOD) <= (cycles > WD_PERIOD),
+            "stored as a test, with its watchdog resets": loss.test and loss.wd_resets == n_wd,
+            "stored with its time": 0 <= loss.uptime_s - x.uptime_s <= 2,
+            "in the first record after it": isinstance(link, WifiLink) or y.loss == loss,
+            "the longest is at least this one": y.max_out >= loss.cycles,
             "uptime goes on": 0 <= y.uptime_s - x.uptime_s <= 3 and y.since_reset_s <= 1,
             "settings at their defaults": b.input_sel == 1 and b.eq_bypass and b.eq_crc == 0,
             "still muted": b.mute,

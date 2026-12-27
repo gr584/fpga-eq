@@ -2,6 +2,7 @@
 #include "monitor.h"
 
 #include <assert.h>
+#include <string.h>
 
 #include "board.h"
 #include "esp_log.h"
@@ -17,18 +18,34 @@
 #define SETTLE_US     250000 /* an event's lowest rail readings are looked up again so long:
                                 * its record comes about 23 ms after the PLL locked again, a
                                 * rail's reading (20 ms, taken over in 10 ms steps) later */
+#define RECORD_US     23000 /* from the PLL's lock to the end of the first record (seq 0) */
+#define PERIOD_US     21333 /* from one record to the next */
+#define TICKS_MAX_S   30    /* the FPGA's ticks wrap after 43 s at CFGMCLK's fastest */
 
 static const char *TAG = "monitor";
 
 static SemaphoreHandle_t s_lock;
 static monitor_t s_mon;             /* what monitor_get() returns, except wire */
 static event_t s_ring[MONITOR_EVENTS];
+static fpga_loss_log_t s_log;       /* the FPGA's lock losses, as it stores them */
+static int64_t s_loss_us[FPGA_LOSSES];  /* when they were (esp_timer), by the same slots */
+/* What the XIAO saw of a loss, noted when a record first counts it. The loss itself can arrive
+ * later, even after the next losses. By the same slots. */
+typedef struct {
+    uint32_t id;                    /* 0: none */
+    int64_t record_us, lock_us;     /* that record, and when the PLL had locked again before it */
+    rail_mins_t low;
+    bool last;                      /* of the losses in that record: the rest is about it */
+    uint32_t gap_ms;
+    double wire_us;
+} seen_t;
+static seen_t s_seen[FPGA_LOSSES];
 static fpga_window_t s_window;      /* the running second */
 static fpga_status_t s_last;        /* the latest record */
 static int64_t s_last_us;           /* 0: none yet */
 static int64_t s_wrong_us;          /* the latest record of another format; 0: none yet */
 static bool s_silent;               /* EV_SILENT was logged for this pause */
-static uint32_t s_wire_dips;        /* lock_wire's count at the last event */
+static uint32_t s_wire_dips;        /* lock_wire's count at the last record */
 
 const char *fpga_state_name(fpga_state_t s)
 {
@@ -42,6 +59,21 @@ const char *fpga_state_name(fpga_state_t s)
     return NAMES[s];
 }
 
+static void lower(float *min, float v)
+{
+    if (!*min || v < *min) {
+        *min = v;
+    }
+}
+
+/* The XIAO's lowest rail readings lately, into *low. */
+static void take_rails(rail_mins_t *low)
+{
+    float v;
+    if (board_rail_recent_min(BOARD_RAIL_5V, &v)) lower(&low->vu, v);
+    if (board_rail_recent_min(BOARD_RAIL_3V3, &v)) lower(&low->v33, v);
+}
+
 /* with s_lock held: the rail readings that came in since the latest events */
 static void settle_events(void)
 {
@@ -51,9 +83,12 @@ static void settle_events(void)
         if (now - e->at_us > SETTLE_US) {
             break;
         }
-        float v;
-        if (board_rail_recent_min(BOARD_RAIL_5V, &v) && v < e->vu_min) e->vu_min = v;
-        if (board_rail_recent_min(BOARD_RAIL_3V3, &v) && v < e->v33_min) e->v33_min = v;
+        take_rails(&e->low);
+    }
+    for (int i = 0; i < FPGA_LOSSES; i++) {
+        if (s_seen[i].id && now - s_seen[i].record_us <= SETTLE_US) {
+            take_rails(&s_seen[i].low);
+        }
     }
 }
 
@@ -73,18 +108,74 @@ static float dip15_recent_min(void)
 /* with s_lock held */
 static void add_event(event_t *e)
 {
-    float v;
     e->at_us = esp_timer_get_time();
-    e->vu_min = board_rail_recent_min(BOARD_RAIL_5V, &v) ? v : 0;
-    e->v33_min = board_rail_recent_min(BOARD_RAIL_3V3, &v) ? v : 0;
+    take_rails(&e->low);
     s_ring[s_mon.events_total++ % MONITOR_EVENTS] = *e;
-    static const char *const NAMES[] = {"lock lost", "FPGA configured", "records stopped",
-                                        "records back"};
-    ESP_LOGW(TAG, "%s: state %s, %lu losses, %lu watchdog, %lu tests, unlocked %.1f us (wire "
-                  "%.1f us), gap %lu ms; lowest VU %.3f V, 3.3 V %.3f V (FPGA %.3f V)",
-             NAMES[e->kind], fpga_state_name(e->state), (unsigned long)e->losses,
-             (unsigned long)e->wd, (unsigned long)e->tests, e->out_us, e->wire_us,
-             (unsigned long)e->gap_ms, e->vu_min, e->v33_min, e->dip15_min);
+    static const char *const NAMES[] = {"FPGA configured again", "records stopped", "records back"};
+    ESP_LOGW(TAG, "%s: state %s, wire low %.1f us, gap %lu ms; lowest VU %.3f V, 3.3 V %.3f V "
+                  "(FPGA %.3f V)",
+             NAMES[e->kind], fpga_state_name(e->state), e->wire_us, (unsigned long)e->gap_ms,
+             e->low.vu, e->low.v33, e->low.dip15);
+}
+
+/* A cycle of the FPGA's CFGMCLK, us; 0: not measured yet. With s_lock held. */
+static double tick_us(void)
+{
+    return s_mon.wd_clock_hz > 0 ? 1e6 / s_mon.wd_clock_hz : 0;
+}
+
+/* From the start of loss a to that of the next, b, by the ticks, us; 0: unknown, or so long
+ * that the ticks may have wrapped (the uptime stands still while the PLL is unlocked). With
+ * s_lock held. */
+static double between_us(const fpga_loss_t *a, const fpga_loss_t *b)
+{
+    if (!a->id || b->id != a->id + 1 ||
+        b->uptime_s - a->uptime_s + a->cycles * tick_us() * 1e-6 > TICKS_MAX_S) {
+        return 0;
+    }
+    return (uint32_t)(b->tick - a->tick) * tick_us();
+}
+
+/* The record counts more losses than the last one: note what there is to see of them now. With
+ * s_lock held. */
+static void see_losses(const fpga_status_t *st, int64_t now, uint32_t gap_ms, double wire_us)
+{
+    const uint32_t before = s_last.sensors.pll_losses, total = st->sensors.pll_losses;
+    ESP_LOGW(TAG, "%lu lock losses, wire low %.1f us, gap %lu ms",
+             (unsigned long)(total - before), wire_us, (unsigned long)gap_ms);
+    if (st->sensors.since_reset_s > 1) {
+        return;         /* they happened long ago, while no records came: nothing was seen */
+    }
+    seen_t e = {.record_us = now, .lock_us = now - RECORD_US - st->seq * PERIOD_US,
+                .low.dip15 = dip15_recent_min(), .gap_ms = gap_ms, .wire_us = wire_us};
+    take_rails(&e.low);
+    for (uint32_t i = 0; i < FPGA_LOSSES && total - i > before; i++) {
+        e.id = total - i;
+        e.last = i == 0;
+        s_seen[e.id % FPGA_LOSSES] = e;
+    }
+}
+
+/* The log took a loss from this record: when was it? To about 1 s by the uptime, better for one
+ * that was seen or whose next one is known. With s_lock held. */
+static void date_loss(const fpga_sensors_t *n, int64_t now)
+{
+    const fpga_loss_t *f = &n->loss;
+    const uint32_t i = f->id % FPGA_LOSSES, next = (f->id + 1) % FPGA_LOSSES;
+    const double after = between_us(f, &s_log.slot[next]);
+    if (after > 0) {
+        s_loss_us[i] = s_loss_us[next] - (int64_t)after;
+    } else if (s_seen[i].id == f->id && s_seen[i].last && f->cycles == UINT32_MAX) {
+        s_loss_us[i] = s_seen[i].record_us - s_seen[i].gap_ms * 1000LL;     /* over 65 s: the
+                                        count stopped, but the records before it did too */
+    } else if (s_seen[i].id == f->id && s_seen[i].last) {
+        s_loss_us[i] = s_seen[i].lock_us - (int64_t)(f->cycles * tick_us());
+    } else {
+        s_loss_us[i] = now - (int64_t)(n->uptime_s - f->uptime_s) * 1000000;
+    }
+    ESP_LOGW(TAG, "lock loss %lu of %lu: unlocked %lu cycles (%.1f us), %u watchdog resets%s",
+             (unsigned long)f->id, (unsigned long)n->pll_losses, (unsigned long)f->cycles,
+             f->cycles * tick_us(), f->wd_resets, f->test ? ", a lock test" : "");
 }
 
 void monitor_record(const fpga_status_t *st)
@@ -94,40 +185,54 @@ void monitor_record(const fpga_status_t *st)
     lock_wire_t wire;
     lock_wire_get(&wire);
     xSemaphoreTake(s_lock, portMAX_DELAY);
+    /* the count needs 0.74 s after a reset: until then the frequency from before it */
     const double hz = fpga_sens_mon_hz(n, st->clk_hz);
     if (hz > 0) {
         s_mon.wd_clock_hz = hz;
     }
-    /* the count needs 0.74 s after a reset: until then the frequency from before it */
-    const double tick_us = s_mon.wd_clock_hz > 0 ? 1e6 / s_mon.wd_clock_hz : 0;
-    s_mon.last_out_us = n->last_out * tick_us;
-    s_mon.max_out_us = n->max_out * tick_us;
     fpga_window_add(&s_window, n);
 
-    if (s_last_us && n->present && p->present) {
-        event_t e = {.gap_ms = (uint32_t)((now - s_last_us) / 1000), .state = FPGA_RUNNING};
-        const bool conf = n->uptime_s < p->uptime_s || n->build_id != p->build_id;
-        const bool lost = n->pll_losses != p->pll_losses;
-        e.dip15_min = dip15_recent_min();
-        if (wire.dips != s_wire_dips) {
-            e.wire_us = wire.last_us;
+    if (n->present) {
+        const bool first = !s_last_us;
+        const uint32_t gap_ms = first ? 0 : (uint32_t)((now - s_last_us) / 1000);
+        const double wire_us = wire.dips != s_wire_dips ? wire.last_us : 0;
+        bool conf = !first && (n->uptime_s < p->uptime_s || n->build_id != p->build_id ||
+                               n->pll_losses < p->pll_losses || n->wd_resets < p->wd_resets);
+        fpga_loss_result_t loss = FPGA_LOSS_NONE;
+        if (!conf) {
+            loss = fpga_loss_log_add(&s_log, n);
+            conf = loss == FPGA_LOSS_CONFLICT;
         }
         if (conf) {
-            e.kind = EV_CONFIGURED;
+            event_t e = {
+                .kind = EV_CONFIGURED,
+                .state = FPGA_RUNNING,
+                .gap_ms = gap_ms,
+                .wire_us = wire_us,
+                .low.dip15 = dip15_recent_min(),
+                .before = {.losses = p->pll_losses, .wd = p->wd_resets, .tests = p->lock_tests,
+                           .uptime_s = p->uptime_s, .build_id = p->build_id,
+                           .max_out_us = p->max_out * tick_us()},
+            };
             add_event(&e);
-        } else if (lost) {
-            e.kind = EV_LOCK_LOST;
-            e.losses = n->pll_losses - p->pll_losses;
-            e.wd = n->wd_resets - p->wd_resets;
-            e.tests = (uint16_t)(n->lock_tests - p->lock_tests);
-            e.out_us = s_mon.last_out_us;
-            add_event(&e);
-        } else {
+            memset(&s_log, 0, sizeof s_log);
+            memset(s_seen, 0, sizeof s_seen);
+            loss = fpga_loss_log_add(&s_log, n);
+        }
+        if (!first && !conf) {          /* else the losses until now happened unseen */
             if (s_silent) {
-                e.kind = EV_BACK;
+                event_t e = {.kind = EV_BACK, .state = FPGA_RUNNING, .gap_ms = gap_ms,
+                             .wire_us = wire_us, .low.dip15 = dip15_recent_min()};
                 add_event(&e);
             }
-            s_mon.lost += (uint8_t)(st->seq - s_last.seq - 1);
+            if (n->pll_losses != p->pll_losses) {
+                see_losses(st, now, gap_ms, wire_us);
+            } else {
+                s_mon.lost += (uint8_t)(st->seq - s_last.seq - 1);
+            }
+        }
+        if (loss == FPGA_LOSS_NEW) {
+            date_loss(n, now);
         }
     }
     s_wire_dips = wire.dips;
@@ -266,10 +371,49 @@ void monitor_get(monitor_t *m)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     *m = s_mon;
+    const fpga_sensors_t *n = &s_last.sensors;
+    const fpga_loss_t *last = &s_log.slot[n->pll_losses % FPGA_LOSSES];
+    m->last_out_us = last->id && last->id == n->pll_losses ? last->cycles * tick_us() : 0;
+    m->max_out_us = n->max_out * tick_us();
+    xSemaphoreGive(s_lock);
+    lock_wire_get(&m->wire);
+}
+
+void monitor_get_events(monitor_events_t *m)
+{
+    memset(m, 0, sizeof *m);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    m->have_losses = s_last_us && s_last.sensors.present;
+    m->losses_total = s_last.sensors.pll_losses;
+    int64_t newer_us = INT64_MAX;
+    for (uint32_t i = 0; i < FPGA_LOSSES && i < m->losses_total; i++) {
+        const uint32_t id = m->losses_total - i;
+        const fpga_loss_t *f = &s_log.slot[id % FPGA_LOSSES];
+        const seen_t *e = &s_seen[id % FPGA_LOSSES];
+        if (f->id != id) {
+            continue;                   /* not received yet */
+        }
+        loss_t *x = &m->losses[m->n_losses++];
+        x->fpga = *f;
+        x->at_us = s_loss_us[id % FPGA_LOSSES];
+        if (x->at_us > newer_us) {      /* the times are rough, the order is not */
+            x->at_us = newer_us;
+        }
+        newer_us = x->at_us;
+        x->out_us = f->cycles * tick_us();
+        x->after_us = between_us(&s_log.slot[(id - 1) % FPGA_LOSSES], f);
+        if (e->id == id) {
+            x->seen = true;
+            x->low = e->low;
+            x->last = e->last;
+            x->gap_ms = e->gap_ms;
+            x->wire_us = e->last ? e->wire_us : 0;
+        }
+    }
+    m->events_total = s_mon.events_total;
     m->n_events = s_mon.events_total < MONITOR_EVENTS ? (int)s_mon.events_total : MONITOR_EVENTS;
     for (int i = 0; i < m->n_events; i++) {
         m->events[i] = s_ring[(s_mon.events_total - 1 - (uint32_t)i) % MONITOR_EVENTS];
     }
     xSemaphoreGive(s_lock);
-    lock_wire_get(&m->wire);
 }

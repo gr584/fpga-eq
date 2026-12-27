@@ -87,6 +87,8 @@ class _Quiet(soak.Soak):
         self.last, self.last_t, self.n_rec, self.n_api = None, 0.0, 0, 0
         self.rails, self.outside = soak.collections.deque(maxlen=soak.RAILS_N), set()
         self.expect_ok, self.reset_seen, self.api_last = True, False, None
+        self.losses, self.api_losses, self.api_events = pr.LossLog(), set(), None
+        self.api_up = None
         self.reset_t, self.link, self.ref_runs = float("-inf"), object(), None
         self.r = {k: soak.Range() for k in ("dip15", "ref", "temp", "vu", "v33", "rssi")}
 
@@ -104,7 +106,7 @@ def _status(seq: int, **kw) -> pr.Status:
                          (112 + 4 * i, 600 * (c << 4), 4)):
             p[at:at + n] = v.to_bytes(n, "little")
     for at, v in ((128, 8_886_120), (132, 48_000_000), (140, f["up"]), (144, f["since"]),
-                  (148, f["loss"])):
+                  (148, f["loss"]), (160, f["loss"]), (164, f["up"]), (172, 453)):
         p[at:at + 4] = v.to_bytes(4, "little")
     return pr.Status.parse(seq, bytes(p))
 
@@ -125,19 +127,21 @@ def test_records_judged():
     assert s.log.problems == {"usb records lost": 1, "reading": 1, "fpga reset": 1}
 
 
-def _answer(events=(), total=0, state="running", ref=(12e6, 0.5), **kw):
+def _answer(events=(), losses=(), state="running", ref=(12e6, 0.5), up=100, xiao_up=9, **kw):
     k = {"crc_errors": 0, "bytes_skipped": 0, "wrong_format": 0, "records_lost": 0, "age_ms": 50,
          "stale": False} | kw
     v = lambda x: {"min": x - 0.01, "avg": x, "max": x + 0.01}       # noqa: E731
-    return {"xiao": {"uptime_s": 9, "last_reset": "power-on", "rail_5v_v": v(4.76),
+    return {"xiao": {"uptime_s": xiao_up, "last_reset": "power-on", "rail_5v_v": v(4.76),
                      "rail_3v3_v": v(3.28)},
             "link": k, "wifi": {"rssi_dbm": -60},
-            "monitor": {"state": state, "events_total": total, "events": list(events)},
-            "fpga_sensors": {"dip15_v": v(3.28), "temperature_c": 43.0, "ref_12mhz_hz": ref[0],
+            "monitor": {"state": state, "events_total": len(events)},
+            "events": {"events_total": len(events), "events": list(events),
+                       "losses_total": len(losses), "losses": list(losses)},
+            "fpga_sensors": {"uptime_s": up, "dip15_v": v(3.28), "temperature_c": 43.0, "ref_12mhz_hz": ref[0],
                              "ref_12mhz_ppm": ref[1]}}
 
 
-LOST = {"kind": "lock_lost", "ago_s": 0, "losses": 1, "wire_us": None}
+LOST = {"id": 1, "ago_s": 0, "outage_us": 6.85, "wire_us": None}
 
 
 def test_wifi_records():
@@ -176,7 +180,7 @@ def test_a_loss_is_one_problem():
     """With USB the records report the loss; what the XIAO saw of it is only a line."""
     s = _Quiet()
     s.on_api(_answer())
-    s.on_api(_answer([LOST], 1, crc_errors=1, bytes_skipped=80))
+    s.on_api(_answer((), [LOST], crc_errors=1, bytes_skipped=80))
     assert not s.log.problems
 
 
@@ -184,12 +188,55 @@ def test_xiao_only():
     s = _Quiet()
     s.link = None
     s.on_api(_answer())
-    s.on_api(_answer([LOST], 1, crc_errors=1))
-    s.on_api(_answer([LOST], 1, crc_errors=1, ref=(0, None)))        # the 12 MHz stops: no problem
+    s.on_api(_answer((), [LOST], crc_errors=1))
+    s.on_api(_answer((), [LOST], crc_errors=1, ref=(0, None)))       # the 12 MHz stops: no problem
     assert s.log.problems == {"fpga event": 1} and s.ref_runs is False
-    s.on_api(_answer([{"kind": "records_stopped", "ago_s": 0, "state": "no_power"}, LOST], 2,
-                     state="no_power", crc_errors=1, age_ms=2000, stale=True))
+    stopped = {"kind": "records_stopped", "ago_s": 0, "state": "no_power"}
+    s.on_api(_answer([stopped], [LOST], state="no_power", crc_errors=1, age_ms=2000, stale=True))
     assert s.log.problems == {"fpga event": 2, "xiao uart": 1}
+    # configured again: the losses are numbered from 1 again, so this one is another
+    s.on_api(_answer([{"kind": "configured", "ago_s": 0}, stopped], [LOST], crc_errors=1))
+    assert s.log.problems == {"fpga event": 4, "xiao uart": 1}
+
+
+def test_losses_before_the_start():
+    """The XIAO's list from before the soak is no problem; the rest of a burst that arrives with a
+    later poll is one each."""
+    s = _Quiet()
+    s.link = None
+    old, x, y = ({"id": n, "ago_s": 0} for n in (1, 2, 3))
+    s.on_api(_answer([{"kind": "configured", "ago_s": 9}], [old]))
+    s.on_api(_answer([{"kind": "configured", "ago_s": 9}], [y, old]))
+    s.on_api(_answer([{"kind": "configured", "ago_s": 9}], [y, x, old]))
+    assert s.log.problems == {"fpga event": 2}
+
+
+def test_both_boards_restarted():
+    """The XIAO, restarted too, has no 'configured' event; the FPGA's loss 1 is still a new one."""
+    s = _Quiet()
+    s.link = None
+    s.on_api(_answer())
+    s.on_api(_answer((), [LOST], up=101))
+    s.on_api(_answer(up=2, xiao_up=1))
+    s.on_api(_answer(up=3, xiao_up=2))
+    s.on_api(_answer((), [LOST], up=4, xiao_up=3))
+    assert s.log.problems == {"fpga event": 2, "xiao restarted": 1}
+
+
+def test_burst_in_the_records():
+    """Three losses between two records: one problem, and each loss written once."""
+    s, lines = _Quiet(), []
+    s.log.line = lines.append
+    s.on_record(_status(1))
+    s.on_record(_status(0, up=101, since=0, loss=3))
+    later = _status(1, up=101, since=0, loss=3)
+    for n in (2, 1, 3):
+        later.sensors.loss = pr.LockLoss(n, 101, 0, 453, 0, False)
+        s.on_record(later)
+        later = _status(later.seq + 1, up=101, since=0, loss=3)
+    assert s.log.problems == {"fpga reset": 1}
+    assert [x.split(":")[0].strip() for x in lines if "stored" in x] == \
+        [f"stored lock loss {n} of 3" for n in (3, 2, 1)]
 
 
 def test_usb_lost_and_back(monkeypatch):

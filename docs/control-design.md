@@ -120,7 +120,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 171 bytes every 21.3 ms (about 8.0 kB/s), a full biquad bank for both channels
+  record is 187 bytes every 21.3 ms (about 8.8 kB/s), a full biquad bank for both channels
   4 KB as data (1026 frames: 72 ms), the planned 8,192-tap stereo FIR 36 KB as data, 64.5 KB
   of 7-byte commands (9,218 frames: 0.645 s; [eq-fir-design.md](eq-fir-design.md#7-commands)).
   Both FPGA ports run at **one** baud rate: one
@@ -132,14 +132,14 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 8),
+  status records only (format 9),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 21.3 ms anyway (every 85 ms until
   2026-12-26; so the XIAO sees
   changes made over USB or with the button), and one right away for a `T` command,
   flagged as requested (byte 1 b4). After a command the XIAO sends `T` and waits for the
-  next flagged record: about 1.7 ms at 1 Mbaud instead of up to 23 ms. If the PC also sends
+  next flagged record: about 1.9 ms at 1 Mbaud instead of up to 23 ms. If the PC also sends
   `T`, both hosts get the flag; a record is only ever newer than the request it answers.
   The flag is what proves that a record is newer than the commands before the `T`; a shorter
   interval alone does not, because a record that arrives after a command may have been taken
@@ -215,7 +215,7 @@ no longer occurs). The frame formats are in
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format 8): bypass, active bank, "upload open", the active
+- **Status record** (format 9): bypass, active bank, "upload open", the active
   bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 75..84),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
@@ -262,9 +262,12 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
 - **Watching the FPGA** (built 2026-12-24, `main/monitor.c`, `lock_wire.c`): the FPGA's
   records stop whenever its PLL loses the lock, so the XIAO also reads the PLL's lock on a
   wire of its own (D8) and the two supply rails, and tells the cases apart: running, no
-  records although locked (the UART), not locked, no power. It keeps the last 12 events
-  (lock losses with their length and the rails' lowest values around them, new
-  configuration, records stopped and back). It talks to the FPGA only while the
+  records although locked (the UART), not locked, no power. It keeps two lists
+  (since 2026-12-26, `GET /api/events`; user decision): the last 32 lock losses, which the FPGA itself
+  stores and sends one per record ([uart-link.md](uart-link.md#stored-lock-losses)), with the
+  rails' lowest values around those it saw happen; and the last 64 events that only the XIAO can
+  see: the FPGA configured again (with its counters from before, because the FPGA's losses start at 1
+  again), records stopped and back. Both are in RAM and gone with its power. It talks to the FPGA only while the
   lock has been steady for 100 ms, and lets its UART output float otherwise
   ([control-board.md](control-board.md#when-the-xiao-talks-to-the-fpga), 2026-12-25). Restoring the settings and the
   EQ after a loss belongs to the presets (Start-up, above) and is not built.

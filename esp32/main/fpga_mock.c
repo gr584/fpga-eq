@@ -10,7 +10,8 @@
  * FPGA checks them: whole bank, then the CRC-32 in 'X'. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
- * settings except the mute; the records do not pause.
+ * settings except the mute; the records do not pause. Each record carries one of the last 32
+ * losses, as the FPGA's do.
  */
 #include "fpga_transport.h"
 
@@ -43,6 +44,8 @@ static struct {
 } s_up;
 static int64_t s_change_until;
 static int64_t s_reset_us;           /* the last reset */
+static fpga_loss_log_t s_losses;     /* the FPGA's slots, and the one in the next record */
+static uint32_t s_loss_ptr;
 static uint8_t s_frame[FPGA_CMD_LEN];
 static size_t s_frame_n;
 
@@ -88,6 +91,8 @@ static void emit(bool requested)
 {
     update_signal();
     s_st.requested = requested;
+    s_st.sensors.loss = s_losses.slot[s_loss_ptr];
+    s_loss_ptr = (s_loss_ptr - 1) % FPGA_LOSSES;
     uint8_t pkt[FPGA_PACKET_LEN];
     fpga_status_packet(pkt, &s_st);
     s_st.seq++;
@@ -157,8 +162,17 @@ static bool exec(char c, uint32_t d)
         s->lock_tests++;
         s->pll_losses++;
         s->wd_resets += d >> 20;
-        s->last_out = d + 4000;     /* about 60 us to lock again */
-        if (s->last_out > s->max_out) s->max_out = s->last_out;
+        const fpga_loss_t x = {
+            .id = s->pll_losses,
+            .uptime_s = (uint32_t)(esp_timer_get_time() / 1000000),
+            .tick = (uint32_t)(esp_timer_get_time() * 66),      /* CFGMCLK at 66 MHz */
+            .cycles = d + 4000,     /* about 60 us to lock again */
+            .wd_resets = (uint16_t)(d >> 20),
+            .test = true,
+        };
+        s_loss_ptr = x.id % FPGA_LOSSES;
+        s_losses.slot[s_loss_ptr] = x;
+        if (x.cycles > s->max_out) s->max_out = x.cycles;
         reset_core();
         return true;
     }
