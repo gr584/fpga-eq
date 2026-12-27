@@ -84,6 +84,7 @@ FS = juli.FS
 BLOCK_S = 5
 UPLOAD_S = 20
 REPORT_S = 300
+KEEP_S = 60                 # a generator command this often: it stops after 5.8 min without one
 POLL_S = 0.5
 RATE = 2                    # generator at 44.1 kHz
 # Limits per block and channel (our choice). The board on 2026-12-24: error up to -98.8,
@@ -706,6 +707,19 @@ class Soak:
         self.save("stop", a, b, wall - len(a) / FS)
 
     # --- load ----------------------------------------------------------------------------
+    def keep_alive(self) -> bool:
+        """The level again, which changes nothing: without a command the generator goes to
+        silence after 5.8 minutes. Without USB through the XIAO. False: not sent, to be tried
+        again."""
+        try:
+            if self.usb_down:
+                self.xiao.get("/api/debug/commands", {"commands": [["L", 0]]})
+            else:
+                self.link.send("L", 0)
+        except (*NET_ERRORS, ValueError, RuntimeError):
+            return False
+        return True
+
     def upload(self) -> None:
         """The same EQ again, with a crossfade: over USB and through the XIAO in turn."""
         before = stt.eq_wait(self.link)
@@ -797,7 +811,7 @@ class Soak:
                       f"input {first.input_sel}; {self.args.hours:g} h")
         total = self.args.hours * 3600
         loads: list[Load] = []
-        ready, t_rep, t_up = False, 0.0, 0.0
+        ready, t_rep, t_up, t_keep = False, 0.0, 0.0, 0.0
         try:
             while (t := time.monotonic() - self.log.t0) < total:
                 want = (int(t / 3600 / self.args.alternate) % 2 == 1 if self.args.alternate
@@ -828,6 +842,8 @@ class Soak:
                     if self.load and not self.usb_down and t - t_up >= UPLOAD_S:
                         t_up = t
                         self.upload()
+                    if t - t_keep >= KEEP_S and self.keep_alive():
+                        t_keep = t
                     self.pump(0.2)
                     if self.reset_seen:
                         self.pump(0.5)

@@ -119,7 +119,7 @@ typedef struct {
     uint32_t out_peak[2];       /* the FIR; after the EQ, before the mute */
     uint32_t out_sat;           /* samples with a saturated output */
     uint32_t node_sat;          /* samples with a saturated node in a bank in use */
-    uint16_t gen_gap;           /* the generator's gap and sequence: 0 until step F2 */
+    uint16_t gen_gap;           /* the generator's gap ('P') and measurement sequence ('O') */
     uint8_t seq_seg;
     bool seq_run, seq_loud;
     uint8_t seq_count;

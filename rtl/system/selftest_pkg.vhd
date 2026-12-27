@@ -66,7 +66,7 @@ package selftest_pkg is
   constant CMD_FIR_WORD  : std_logic_vector(7 downto 0) := x"4A";  -- 'J' d = 32 bits of the tap stream
   constant CMD_FIR_SEAL  : std_logic_vector(7 downto 0) := x"5A";  -- 'Z' d = CRC-32 of the H word and the J words
   constant CMD_MUTE   : std_logic_vector(7 downto 0) := x"4D";     -- 'M' d0 bit 0 = mute, d7..4 fade (kept through a reset)
-  -- Any other letter goes to the test-signal generator (testgen_pkg: W F L S E K).
+  -- Any other letter goes to the test-signal generator (testgen_pkg: W F L S E K P O).
 
 end package;
 

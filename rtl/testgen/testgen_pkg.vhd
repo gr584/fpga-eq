@@ -13,6 +13,8 @@ package testgen_pkg is
   constant TG_WAVE_WHITE   : natural := 3;
   constant TG_WAVE_PINK    : natural := 4;
   constant TG_WAVE_SILENCE : natural := 5;
+  constant TG_WAVE_IMP     : natural := 6;   -- impulses, one every 64 * 'P' samples
+  constant TG_WAVE_SEQ     : natural := 7;   -- the measurement sequence ('P', 'O')
 
   -- Command letters (ASCII)
   constant TG_CMD_RATE  : std_logic_vector(7 downto 0) := x"52";  -- 'R' load rate defaults
@@ -22,6 +24,14 @@ package testgen_pkg is
   constant TG_CMD_STEP  : std_logic_vector(7 downto 0) := x"53";  -- 'S'
   constant TG_CMD_EDGES : std_logic_vector(7 downto 0) := x"45";  -- 'E'
   constant TG_CMD_ROUTE : std_logic_vector(7 downto 0) := x"4B";  -- 'K'
+  constant TG_CMD_GAP   : std_logic_vector(7 downto 0) := x"50";  -- 'P'
+  constant TG_CMD_OPT   : std_logic_vector(7 downto 0) := x"4F";  -- 'O'
+
+  constant TG_GAP_DEF   : natural := 1500;       -- 'P' after a reset: 2 s at 48 kHz
+  constant TG_PAT_DEF   : std_logic_vector(15 downto 0) := x"0079";   -- 'O': A, B, both, A
+  constant TG_SEQ_ATTEN : natural := 6;          -- least 'L' of a sequence without 'O' b16, dB
+  constant TG_FADE_LOG2 : natural := 13;         -- the envelope reaches 1 in 2^13 samples ...
+  constant TG_FADE_OUT  : natural := 32;         -- ... and falls by 32 / 2^13 a sample
 
   constant TG_LAT_MAX   : natural := 400;   -- clocks from req to the output update (max)
   constant TG_LFSR_MASK : std_logic_vector(31 downto 0) := x"80200003";

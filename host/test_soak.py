@@ -288,6 +288,24 @@ def test_usb_lost_and_back(monkeypatch):
     assert s.log.problems == {"usb": 1, "fpga reset": 1}
 
 
+def test_keep_alive():
+    """The generator's settings are sent again now and then, without USB through the XIAO."""
+    s, sent = _Quiet(), []
+    s.link = types.SimpleNamespace(send=lambda *a: sent.append(a))
+    s.xiao.get = lambda path, body: sent.append((path, body))
+    s.usb_down = False
+    assert s.keep_alive()
+    s.usb_down = True
+    assert s.keep_alive()
+    assert sent == [("L", 0), ("/api/debug/commands", {"commands": [["L", 0]]})]
+
+    def gone(*_):
+        raise OSError("gone")
+    s.xiao.get = gone
+    assert not s.keep_alive()
+    assert soak.KEEP_S * soak.FS < pr.GEN_LIMIT / 4
+
+
 def test_data_files(tmp_path, signal):
     """Every column that is written has a place in its file, and the saved audio starts with
     the block before."""

@@ -360,3 +360,19 @@ def test_helpers_match_model():
                 tm.sweep_step(d["sw_lo"], d["sw_hi"], sec, fs)
         assert abs(pr.sweep_step(d["sw_lo"], d["sw_hi"], 5, fs) - d["sw_step"]) <= 1
     assert pr.SINE_AMP == tt.SINE_AMP
+
+
+def test_generator_constants():
+    """The host's names and helpers are the model's (model/testgen_model.py)."""
+    assert (pr.WAVE_SILENCE, pr.WAVE_IMPULSES, pr.WAVE_SEQUENCE) == \
+        (tm.SILENCE, tm.IMPULSES, tm.SEQUENCE) and len(pr.WAVE_NAME) == len(tm.WAVE_NAMES)
+    assert (pr.GAP_UNIT, pr.GAP_DEFAULT, pr.SEQ_DEFAULT, pr.SEQ_MIN_ATTEN) == \
+        (tm.GAP_UNIT, tm.GAP_DEFAULT, tm.PATTERN_DEFAULT, tm.SEQ_MIN_ATTEN)
+    assert pr.GEN_LIMIT == tm.TestGen().limit
+    assert pr.seq_options([1, 2, 3, 1]) == pr.SEQ_DEFAULT
+    assert pr.seq_options([3] * 8, loud=True) == tm.seq_options([3] * 8, True) == 0x1FFFF
+    assert (pr.gap_units(2.0, 48000), pr.gap_units(0, 48000), pr.gap_units(99, 96000)) == \
+        (1500, 1, 65535)
+    for bad in ([], [0], [4], [1] * 9):
+        with pytest.raises(ValueError):
+            pr.seq_options(bad)

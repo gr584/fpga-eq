@@ -90,7 +90,10 @@ period and per-channel tone figures (information only). --rates, --ppm, --robust
 needed (for recordings and for the bring-up checklist). With --wave / --level / --route the
 generator is set too, with --rates RATE (one rate) and --ppm the internal source; then it
 exits, or prints status lines for --monitor seconds first. The generator and the source run
-whatever input is selected; they reach the output only with input 3. No recording.
+whatever input is selected; they reach the output only with input 3. Selecting input 3
+silences the generator, so without --wave there is no sound, and every waveform goes to
+silence 2^24 samples after the last generator command: 5.8 minutes at 48 kHz, 2.9 at 96 kHz.
+No recording.
 Exit status 0 only if every check passes.
 """
 
@@ -125,6 +128,7 @@ FTDI_SERIAL = "210328BF9F3DB"
 BITSTREAM = "cmoda7/build/cmoda7_top.bit (cmoda7/build.sh, cmoda7/program.sh)"
 FS_OUT = 48000.0
 RATE_CODE = {"off": 0, "32k": 1, "44.1k": 2, "48k": 3, "88.2k": 4, "96k": 5}
+KEEP_S = 60.0           # longest time without a generator command in a capture
 CMD_SETTLE = 0.3        # s between the last command and the start of a capture
 MAX_ZERO_RUN = 2        # longest run of A = B = 0 allowed in a tone (a mute is >= 16)
 FADE_RESID_DBFS = -90.0 # a sample of a mute's fade against the straight line, at most
@@ -345,9 +349,15 @@ def capture(link: Link, rec: juli.JuliRec | None, seconds: float, clear: bool = 
         link.send("C")
         link.pump(0.1)
     stats: list = []
+    whole = seconds
     crc0 = link.parser.crc_errors
     link.status_sink = stats.append
     f0 = rec.frames() if rec else 0
+    while seconds > KEEP_S:         # the generator stops if it gets no command for minutes
+        link.pump(KEEP_S)
+        seconds -= KEEP_S
+        if link.status.input_sel == pr.INPUT_GEN:
+            link.send("L", link.status.atten)
     link.pump(seconds)
     f1 = rec.frames() if rec else 0
     # keep collecting until the requested record: one that arrives before it is not lost
@@ -358,7 +368,7 @@ def capture(link: Link, rec: juli.JuliRec | None, seconds: float, clear: bool = 
         a, b = rec.get(f0, f1)
     else:
         a = b = np.zeros(0, dtype=np.int32)
-    return Capture(a, b, seconds, st, link.parser.crc_errors - crc0, link.lost(stats + [st]), stats)
+    return Capture(a, b, whole, st, link.parser.crc_errors - crc0, link.lost(stats + [st]), stats)
 
 
 def link_ok(check, cap: Capture, rec: juli.JuliRec | None) -> None:
@@ -810,6 +820,14 @@ def _exact_eq(m, sl: int):
     return ea, eb
 
 
+def short_sequence() -> tuple[tuple, float]:
+    """Settings for a measurement sequence of 4 sweeps of 0.5 s (15 Hz to 22 kHz) and 5 gaps of
+    0.1 s, and a time in seconds that holds it."""
+    lo, hi = pr.sweep_q11(15.0, FS_OUT), pr.sweep_q11(22000.0, FS_OUT)
+    return (("L", 6), ("P", pr.gap_units(0.1, FS_OUT)), ("O", pr.SEQ_DEFAULT),
+            ("E", pr.edges(lo, hi)), ("S", pr.sweep_step(lo, hi, 0.5, FS_OUT))), 2.6
+
+
 def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
     """With the resampler bypassed ('I' 0x13) every recorded sample must equal the models:
     the generator's (model/testgen_model.py) with the EQ bypassed, and the same through an EQ
@@ -826,7 +844,7 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
     st0 = eq_wait(link) or link.status
     eq = EqBoard(st0)
     ok &= eq_reset(link, eq)
-    for c, v in (("W", pr.WAVE_SILENCE), ("L", 0), ("K", 3), ("I", pr.INPUT_GEN_BYPASS)):
+    for c, v in (("W", pr.WAVE_DUAL), ("L", 0), ("K", 3), ("I", pr.INPUT_GEN_BYPASS)):
         link.send(c, v)
     st = link.wait_status(lambda s: s.asrc_byp and s.rx_locked and s.track_locked
                           and not s.muted, args.lock_timeout)
@@ -838,13 +856,15 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
     check(st.rx_rate == 3 and abs(st.period / 65536 - st.out_div) < 1e-3,
           f"the source runs at the output's rate: {pr.RATE_NAME[st.rx_rate]}, "
           f"{st.period / 65536:.4f} clocks per sample (output {st.out_div})")
+    check(st.wave == pr.WAVE_SILENCE, "selecting it silenced the generator")
     link.send("C")
-    n = int(args.exact_seconds * FS_OUT)
 
-    def run(wave: int, what: str, e=None) -> None:
+    def run(wave: int, what: str, e=None, setup=(), seconds: float = args.exact_seconds) -> None:
+        n = int(seconds * FS_OUT)
         g = tm.TestGen(3)
         g.sw_lo, g.sw_hi, g.sw_step = st.sw_lo, st.sw_hi, st.sw_step
-        g.command("W", wave)
+        for c, v in (*setup, ("W", wave)):
+            assert g.command(c, v), (c, v)
         want = np.array([g.frame()[:2] for _ in range(n)], dtype=np.int64)
         if e is not None:
             want = np.stack([eq.m.run_mono(c.stages, want[:, i], c.gain)
@@ -855,10 +875,12 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
             crc, _ = eq_upload(link, eq, *e, clear=True)
             s = eq_bypass(link, False)
             check(s is not None and s.eq_crc == crc and not s.eq_bypass, f"{what}: EQ uploaded")
+        for c, v in setup:
+            link.send(c, v)
         link.pump(CMD_SETTLE)
         f0 = rec.frames()
         link.send("W", wave)
-        link.pump(args.exact_seconds + CMD_SETTLE)
+        link.pump(seconds + CMD_SETTLE)
         a, b = rec.get(f0, rec.frames())
         k, bad, i = exact_match(a, b, want)
         peak = int(np.abs(want).max())
@@ -868,6 +890,17 @@ def exact_checks(link: Link, rec: juli.JuliRec, args) -> bool:
 
     for wave in (pr.WAVE_WHITE, pr.WAVE_PINK, pr.WAVE_SWEEP):
         run(wave, f"{pr.WAVE_NAME[wave]}, EQ bypassed")
+    run(pr.WAVE_IMPULSES, "impulses every 640 samples", setup=(("P", 10),))
+    s0 = link.request() or link.status
+    setup, seconds = short_sequence()
+    run(pr.WAVE_SEQUENCE, "measurement sequence: A, B, both, A", setup=setup, seconds=seconds)
+    s = link.request() or link.status
+    check(s.wave == pr.WAVE_SILENCE and not s.seq_run and s.seq_seg == 3
+          and (s.seq_count - s0.seq_count) % 256 == 1 and (s.sw_count - s0.sw_count) % 256 == 4,
+          "  then silence; one sequence and 4 sweeps counted")
+    for c, v in (("L", 0), ("P", pr.GAP_DEFAULT), ("E", pr.edges(st.sw_lo, st.sw_hi)),
+                 ("S", st.sw_step)):
+        link.send(c, v)
     run(pr.WAVE_WHITE, f"white through the EQ, {1 << eq.sl} biquads per channel",
         _exact_eq(eq.m, eq.sl))
     s = link.request() or link.status
@@ -1139,10 +1172,10 @@ def select_only(link: Link, args) -> int:
         return 2
     if rates and not set_source(link, rates[0], args.ppm):
         return 1
-    for c, v in (("W", args.wave), ("L", args.level), ("K", args.route)):
+    link.send("I", pr.INPUT_GEN_BYPASS if args.asrc_bypass else n)      # (3: silences it)
+    for c, v in (("L", args.level), ("K", args.route), ("W", args.wave)):
         if v is not None:
             link.send(c, v)
-    link.send("I", pr.INPUT_GEN_BYPASS if args.asrc_bypass else n)
     link.pump(0.05)
     st = link.request()
     if st is None or st.input_sel != n or st.asrc_byp != args.asrc_bypass:
@@ -1324,9 +1357,11 @@ def main() -> int:
                           "input), 3 = internal generator (default)")
     sel.add_argument("--select", type=int, choices=(1, 2, 3), default=None,
                      help="only select this input and leave it selected (no checks)")
-    ap.add_argument("--wave", type=int, choices=range(6), default=None,
+    ap.add_argument("--wave", type=int, choices=range(8), default=None,
                     help="with --select: generator waveform (0 dual sine, 1 sine, 2 sweep, "
-                         "3 white, 4 pink, 5 silence)")
+                         "3 white, 4 pink, 5 silence, 6 impulses, 7 measurement sequence: "
+                         "needs --level 6 or more). It stops after 2^24 samples: 5.8 minutes "
+                         "at 48 kHz, 2.9 at 96 kHz")
     ap.add_argument("--level", type=int, choices=range(128), default=None, metavar="0..127",
                     help="with --select: generator attenuation, dB")
     ap.add_argument("--route", type=int, choices=range(4), default=None,

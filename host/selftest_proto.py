@@ -33,9 +33,11 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
         2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires.
         0x13 (INPUT_GEN_BYPASS): input 3 with the resampler bypassed. The source then runs at
         exactly 48 kHz, whatever 'R' and 'U' say, and the EQ gets the generator's samples bit
-        for bit. Any other 'I', the button and a reset end it
+        for bit. Any other 'I', the button and a reset end it.
+        Selecting input 3 (3 or 0x13, also when it is selected already) silences the
+        generator: send 'L' and 'W' after it
     'R' d0 = internal source rate code (0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz);
-        also loads that rate's generator defaults (k_a, k_b, F, sweep)
+        also loads that rate's generator defaults (k_a, k_b, F, sweep); ends a sequence
     'U' d = internal source NCO increment (UI rate = inc / 2^32 * clk)
     'T' send a status record now (flagged `requested`; to both ports)
     'B' 1 <= d < 2^24: lock test, hold the board's PLL in reset for d cycles of CFGMCLK
@@ -48,9 +50,17 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'M' mute: d bit 0 = on, bits 7..4 = fade code (the output fades in 2^code samples;
         mute_data(): MUTE_FADE); taken at any time, and the only setting that a reset (a lock
         loss, 'B') leaves alone; off after configuration
-  generator (rtl/testgen; settings apply from the next frame):
+  generator (rtl/testgen; settings apply from the next frame). Every waveform goes to silence
+  after 2^24 frames (5.8 min at 48 kHz) without an accepted one of these commands:
     'W' d = waveform 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise,
-        5 silence; restarts the waveform (also when unchanged)
+        5 silence, 6 impulses (one sample of 2^22, then every 64 * 'P' samples); restarts the
+        waveform (also when unchanged). 7: the measurement sequence, once: a gap, then the
+        segments of 'O', each a sweep ('E', 'S') faded in over 8192 samples and out over 256,
+        with a gap after it, then silence. It needs 'L' >= 6 or the loud bit of 'O'; while it
+        runs 'E', 'S', 'K', 'P', 'O' and an 'L' below 6 (unless loud) are rejected
+    'P' 1 <= d <= 65535: gap and impulse period, in units of 64 samples (gap_units())
+    'O' d = the sequence: 2 bits per segment, the first in b1..0, 1 = A, 2 = B, 3 = both, 0 =
+        the end; b16 = loud (seq_options())
     'F' d < 2^31: sine phase increment (f = d / 2^32 * fs; sine_inc())
     'L' d <= 127: attenuation in dB (0 = native level)
     'S' 1 <= d < 2^24: sweep step (2^-35 octave of phase increment per frame; sweep_step())
@@ -144,8 +154,15 @@ PHASE_POINTS = 4096
 INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax input, generator
 INPUT_GEN_BYPASS = 0x13     # 'I': the generator, resampler bypassed (input_sel 3, asrc_byp)
 INPUT_NAME = {1: "JA-1", 2: "DIP 21", 3: "gen"}
-WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE = range(6)
-WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence"}
+(WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE, WAVE_IMPULSES,
+ WAVE_SEQUENCE) = range(8)
+WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence",
+             6: "impulses", 7: "sequence"}
+GAP_UNIT = 64                           # samples per step of 'P'
+GAP_DEFAULT = 1500                      # 'P' and 'O' after a reset: 2 s at 48 kHz;
+SEQ_DEFAULT = 0x79                      # A, B, both, A
+SEQ_MIN_ATTEN = 6                       # least 'L' of a sequence that is not loud, dB
+GEN_LIMIT = 1 << 24                     # frames without a generator command until silence
 TAP_CHAIN, TAP_DRY, TAP_FIR = 0, 1, 2    # 'Y': FIR and IIR; the bypass; the FIR alone
 TAP_NAME = {0: "chain", 1: "dry", 2: "FIR only"}
 SRC_F0, SRC_F1, SRC_DLY = 1, 2, 3        # what feeds the IIR: a FIR bank, or the delayed input
@@ -180,6 +197,18 @@ def sweep_step(lo: int, hi: int, seconds: float, fs: float) -> int:
 def edges(lo: int, hi: int) -> int:
     """'E' value."""
     return lo | hi << 16
+
+
+def gap_units(seconds: float, fs: float) -> int:
+    """'P' value for a gap or an impulse period at frame rate fs."""
+    return min(65535, max(1, int(round(seconds * fs / GAP_UNIT))))
+
+
+def seq_options(segments, loud: bool = False) -> int:
+    """'O' value: up to 8 segments, each 1 = A, 2 = B, 3 = both channels; loud: allow 'L' < 6."""
+    if not 1 <= len(segments) <= 8 or any(x not in (1, 2, 3) for x in segments):
+        raise ValueError(f"1 to 8 segments of 1, 2 or 3, not {segments}")
+    return sum(x << 2 * i for i, x in enumerate(segments)) | loud << 16
 
 
 def crc16(data: bytes, crc: int = 0xFFFF) -> int:
@@ -309,7 +338,7 @@ class Status:
     out_sat: int           # samples with a saturated output
     node_sat: int          # samples with a saturated node in a bank in use
     gen_gap: int           # generator: gap ('P'), the sequence's segment, running, loud,
-    seq_seg: int           # sequences started, pattern ('O'); all 0 until step F2
+    seq_seg: int           # sequences started, pattern ('O')
     seq_run: bool
     seq_loud: bool
     seq_count: int
@@ -416,6 +445,7 @@ class Status:
         act = ("1" if self.act1 else "-") + ("2" if self.act2 else "-")
         return (f"#{self.seq:3d} in {self.input_sel} ({INPUT_NAME.get(self.input_sel, '?')}, "
                 f"activity {act}{', resampler bypassed' if self.asrc_byp else ''}) gen {WAVE_NAME.get(self.wave, '?')} "
+                f"{f'segment {self.seq_seg} ' if self.seq_run else ''}"
                 f"src {RATE_NAME.get(self.src_rate, '?'):>5} "
                 f"rx {'L' if self.rx_locked else '-'} {RATE_NAME.get(self.rx_rate, '?'):>5} "
                 f"trk {'L' if self.track_locked else '-'} {'MUTED' if self.muted else 'live '} "

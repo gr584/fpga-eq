@@ -10,8 +10,10 @@
 --                                          and that sync pulsed <sync> times
 --   2                                      reset: rst for 3 clocks
 --   3 <wave> <route> <atten> <k_a> <k_b> <finc_hi16> <finc_lo16> <step> <lo> <hi> <count>
---                                          check the st_* ports
+--     <gap> <opt> <seg> <sequences>        check the st_* ports
 --   4 <v> <c>                              tg_pink_clamp(v) = c (the function alone)
+--   5                                      a one-clock strobe on `sil`: silence from the next
+--                                          frame on (G_JITTER: also while one is computed)
 -- A monitor (sampling at the falling edge) also checks every frame: cmd_ready = '0' on
 -- the req clock and until the computation ends (at most TG_LAT_MAX clocks); smp_a,
 -- smp_b and sync change only on the clock that ends it (the first cmd_ready = '1' clock
@@ -43,6 +45,7 @@ entity tb_testgen is
     output_path : string;
     G_FS_CODE   : natural := 2;
     G_PINK      : boolean := true;
+    G_LIMIT_LOG2 : positive := 24;
     G_FRAME     : natural := 512;        -- clocks between reqs (G_JITTER = false)
     G_JITTER    : boolean := false;      -- random command / req timing (see above)
     G_FILE      : string  := "testgen_vectors.txt"
@@ -72,6 +75,11 @@ architecture tb of tb_testgen is
   signal st_sw_lo    : unsigned(15 downto 0);
   signal st_sw_hi    : unsigned(15 downto 0);
   signal st_sw_count : unsigned(7 downto 0);
+  signal st_gap      : unsigned(15 downto 0);
+  signal st_opt      : std_logic_vector(16 downto 0);
+  signal st_seg      : unsigned(2 downto 0);
+  signal st_seq_count : unsigned(7 downto 0);
+  signal sil         : std_logic := '0';
 
   signal done      : boolean := false;
   signal n_sync    : natural := 0;       -- sync pulses seen (monitor)
@@ -81,18 +89,20 @@ architecture tb of tb_testgen is
   -- timing cases seen (monitor): cmd_valid on a req clock, cmd_valid while computing, req
   -- on the clock right after a transfer
   signal n_cv_req, n_cv_busy, n_req_xfer : natural := 0;
+  signal n_sil_busy, n_sil_req : natural := 0;    -- sil while computing, on a req clock
 begin
   clk <= not clk after 5 ns when not done;
 
   dut : entity work.testgen
-    generic map (G_FS_CODE => G_FS_CODE, G_PINK => G_PINK)
+    generic map (G_FS_CODE => G_FS_CODE, G_PINK => G_PINK, G_LIMIT_LOG2 => G_LIMIT_LOG2)
     port map (clk => clk, rst => rst, req => req, smp_a => smp_a, smp_b => smp_b,
               sync => sync, cmd_valid => cmd_valid, cmd_ready => cmd_ready,
               cmd_code => cmd_code, cmd_data => cmd_data, cmd_ok => cmd_ok,
-              cmd_bad => cmd_bad, st_wave => st_wave, st_route => st_route,
+              cmd_bad => cmd_bad, sil => sil, st_wave => st_wave, st_route => st_route,
               st_atten => st_atten, st_k_a => st_k_a, st_k_b => st_k_b,
               st_f_inc => st_f_inc, st_sw_step => st_sw_step, st_sw_lo => st_sw_lo,
-              st_sw_hi => st_sw_hi, st_sw_count => st_sw_count);
+              st_sw_hi => st_sw_hi, st_sw_count => st_sw_count, st_gap => st_gap,
+              st_opt => st_opt, st_seg => st_seg, st_seq_count => st_seq_count);
 
   -- Protocol monitor: samples each clock cycle in its middle (falling edge).
   monitor : process
@@ -133,6 +143,11 @@ begin
         n_cv_req <= n_cv_req + 1;
       elsif busy and cmd_valid = '1' and cmd_ready = '0' then
         n_cv_busy <= n_cv_busy + 1;
+      end if;
+      if sil = '1' and req = '1' then
+        n_sil_req <= n_sil_req + 1;
+      elsif sil = '1' and busy and cmd_ready = '0' then
+        n_sil_busy <= n_sil_busy + 1;
       end if;
       if req = '1' and xfer_prev then
         n_req_xfer <= n_req_xfer + 1;
@@ -190,7 +205,8 @@ begin
     file f         : text;
     variable l     : line;
     variable op    : integer;
-    variable vals  : integer_vector(0 to 10);
+    variable vals  : integer_vector(0 to 14);
+    variable nsil  : natural := 0;
     variable nline : natural := 0;
     variable nfr   : natural := 0;
     variable ncmd  : natural := 0;
@@ -232,6 +248,7 @@ begin
     begin
       wait until rising_edge(clk);
       req <= '0';
+      sil <= '0';
       req_pend := false;
     end procedure;
 
@@ -333,7 +350,7 @@ begin
           tick;
 
         when 3 =>                                   -- status
-          for i in 0 to 10 loop
+          for i in 0 to 14 loop
             read(l, vals(i));
           end loop;
           finish_frame;
@@ -359,6 +376,13 @@ begin
                      & img(to_integer(st_sw_step)) & " E " & img(to_integer(st_sw_lo)) & ".."
                      & img(to_integer(st_sw_hi)) & " count " & img(to_integer(st_sw_count)));
           end if;
+          if to_integer(st_gap) /= vals(11) or to_integer(unsigned(st_opt)) /= vals(12)
+             or to_integer(st_seg) /= vals(13) or to_integer(st_seq_count) /= vals(14) then
+            mismatch(nline, "status: expected P " & img(vals(11)) & " O " & img(vals(12))
+                     & " segment " & img(vals(13)) & " sequences " & img(vals(14)) & "; got "
+                     & img(to_integer(st_gap)) & " " & img(to_integer(unsigned(st_opt))) & " "
+                     & img(to_integer(st_seg)) & " " & img(to_integer(st_seq_count)));
+          end if;
           nst := nst + 1;
           tick;
 
@@ -371,6 +395,11 @@ begin
                      & ", got " & img(to_integer(tg_pink_clamp(to_signed(vals(0), 28)))));
           end if;
           ncl := ncl + 1;
+
+        when 5 =>                                   -- silence
+          sil <= '1';
+          tick;
+          nsil := nsil + 1;
 
         when others =>
           mismatch(nline, "unknown operation " & img(op));
@@ -385,10 +414,16 @@ begin
          & " status checks, " & img(ncl) & " clamp checks, " & img(nerr) & " mismatches, "
          & img(mon_err) & " monitor errors; longest computation " & img(lat_max)
          & " clocks; cmd_valid on a req clock " & img(n_cv_req) & ", while computing "
-         & img(n_cv_busy) & " clocks, req right after a transfer " & img(n_req_xfer));
+         & img(n_cv_busy) & " clocks, req right after a transfer " & img(n_req_xfer)
+         & "; sil " & img(nsil) & ", while computing " & img(n_sil_busy) & ", on a req clock "
+         & img(n_sil_req));
     check(nfr > 0, "no frames in " & G_FILE);
     check_equal(nerr, 0, "mismatches");
     check_equal(mon_err, 0, "monitor errors");
+    if G_JITTER then
+      check(n_sil_busy > 0 and n_sil_req > 0 and n_req_xfer > 0 and n_cv_busy > 0,
+            "a kind of timing that this test is for did not occur");
+    end if;
     done <= true;
     test_runner_cleanup(runner);
   end process;

@@ -183,8 +183,11 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
   receiver is not locked ([cmoda7/README.md](../cmoda7/README.md#leds-and-button)).
 - Test signals ([uart-link.md](uart-link.md#test-signals)): the dual sine near 997 and
   1503 Hz at −1 dBFS (the default), a sine at a commanded frequency, a repeating log
-  sweep (20 Hz–20 kHz by default), white noise, pink noise and digital silence, with
-  1 dB level steps and per-channel routing. All are sent through the internal S/PDIF
+  sweep (20 Hz–20 kHz by default), white noise, pink noise, digital silence, impulses and a
+  measurement sequence of single sweeps, with
+  1 dB level steps and per-channel routing. Selecting input 3 silences the generator, so
+  `--select 3` needs `--wave` for a sound, which stops after 5.8 minutes (at
+  48 kHz). All are sent through the internal S/PDIF
   source at a selectable rate (32, 44.1, 48, 88.2 or 96 kHz, or off, with a commanded
   offset), so they pass through the real receiver and ASRC.
 - Both outputs (JA-3 and DIP pin 43) always carry the system's 48 kHz output, whatever

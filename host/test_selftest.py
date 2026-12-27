@@ -16,6 +16,7 @@ sys.path.insert(0, str(HERE.parent))
 
 import selftest as stt  # noqa: E402
 import selftest_proto as pr  # noqa: E402
+from model import testgen_model as tm  # noqa: E402
 from model.eq_fir import DRY, Chain  # noqa: E402
 
 
@@ -77,6 +78,28 @@ def test_exact_match():
     assert stt.exact_match(a, b, want) == (5, 1, 6)
     assert stt.exact_match(a[:9], b[:9], want) == (3, 1, 6)         # recording too short
     assert stt.exact_match(np.zeros(9), np.zeros(9), want) == (0, 0, -1)
+
+
+def test_short_sequence():
+    """The generator takes its settings, and the whole sequence fits into the recorded time."""
+    setup, seconds = stt.short_sequence()
+    g = tm.TestGen(3)
+    assert all(g.command(c, v) for c, v in (*setup, ("W", tm.SEQUENCE)))
+    n, d = 0, (setup[4][1], setup[3][1])
+    sweep = -(-((d[1] >> 16) - (d[1] & 0xFFFF)) * (1 << 24) // d[0]) + 256
+    n = 5 * g.gap * tm.GAP_UNIT + 4 * sweep
+    assert seconds - 0.2 < n / 48000 < seconds
+
+
+def test_capture_keeps_the_generator_running():
+    b, sent = Board(), []
+    b.pump(0.1)
+    b.pump = lambda s: (sent.append(s), stt.Link.take(b, b""))
+    b.send = lambda c, v=0: sent.append((c, v))
+    b.request = lambda: b.status
+    assert stt.capture(b, None, 150.0, clear=False).seconds == 150.0
+    assert sent == [60.0, ("L", 0), 60.0, ("L", 0), 30.0]
+    assert stt.KEEP_S * 96000 < pr.GEN_LIMIT / 2
 
 
 class Board(stt.Link):

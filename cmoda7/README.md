@@ -376,3 +376,13 @@ taps per channel loaded into each bank over USB (0.69 s), white noise past the r
 F1, and through F0 and all 32 biquads: 48,000 samples each, equal to the model in every bit. Then
 written to the flash and booted from it; `--sensors` and `check_api.py --lock-test` pass again. Not done:
 changes between FIRs recorded and compared, a soak (step F10).
+
+2026-12-27, **the generator's impulses and measurement sequence** (step F2,
+[docs/uart-link.md](../docs/uart-link.md#test-signals)), a build with uncommitted changes on commit 5517d82:
+setup +0.445 ns (the enable of the status record's shift register, a net with 1,824 loads and one level
+of logic: routing), hold +0.015 ns, 7,989 LUTs (38.4 %), 10,981 registers, 36 block RAM tiles, 49 DSPs.
+Loaded into SRAM, not written to the flash. The full `host/selftest.py` with audio passes at every rate,
+the bit-exact checks with impulses and a short sequence included. With a throw-away script: the default
+measurement sequence (42 s, 15 Hz to 22 kHz), all 2,017,028 samples equal to the model on both channels;
+the time limit: a sine goes silent 2^24 samples (349.6 s) after the last command, to within one record.
+`esp32/host/check_api.py` passes with the XIAO's firmware unchanged.

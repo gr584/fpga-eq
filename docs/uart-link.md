@@ -70,7 +70,7 @@ counters tell whether any was lost. `--juli-host` and `--juli-user` override the
 input N, and leaves the input selected: no lock needed, no checks, no recording. It is
 the "select input N" action of the
 [bring-up checklist](cmoda7-wiring.md#7-bring-up-and-test-checklist) and of recordings. With `--wave`,
-`--level` and `--route` it also sets the generator, with `--rates` (one rate) and
+`--level` and `--route` it also sets the generator (which is silent otherwise), with `--rates` (one rate) and
 `--ppm` the internal source; then it exits, or prints status lines for `--monitor`
 seconds first. The board's button does the same without the host
 ([cmoda7/README.md](../cmoda7/README.md#leds-and-button)).
@@ -119,9 +119,10 @@ block of zeros).
 
 Bit-exact checks (`--exact`, on by default, once after the rates): with the
 [resampler bypassed](#resampler-bypass) every recorded sample must equal the models. White
-noise, pink noise and a sweep with the EQ bypassed against `model/testgen_model.py`, then white
+noise, pink noise, a sweep, impulses and a whole measurement sequence (its four sweeps shortened)
+with the EQ bypassed against `model/testgen_model.py`, then white
 noise through an EQ that uses all 32 biquads of both channels, each a different one, against
-`model/eq_iir.py`; `--exact-seconds` (2) long each. Every run starts from silence, the one
+`model/eq_iir.py`; `--exact-seconds` (2) long each, the sequence 2.6 s. Every run starts from silence, the one
 through the EQ with cleared filters, so that model and hardware start in the same state.
 `--select 3 --asrc-bypass` only selects this path.
 
@@ -202,8 +203,9 @@ receiver, which pass all 24 bits on unchanged, and then past the resampler into 
 
 - **The source runs in step with the output:** its UI tick is the output's own, not the
   NCO's, so its rate is exactly 48 kHz whatever `R` and `U` are set to (`R` 0 still switches
-  it off). Its channel status says 48 kHz. The generator's settings are not touched: `R` 3
-  loads the defaults that belong to 48 kHz.
+  it off). Its channel status says 48 kHz.
+- **It starts silent,** like every selection of input 3; the generator's other settings (level,
+  routing, frequencies, sweep) stay. `R` 3 loads the defaults that belong to 48 kHz.
 - **Its phase is fixed:** the transmitter is held in reset during the input switch's gap and
   starts on an output tick, so each frame always reaches the EQ's input the same number of
   clocks before it is taken there, at T_IN (399 in simulation, both clock settings).
@@ -231,6 +233,17 @@ of the source rate. Levels and properties below are our estimates from the model
 | 3 | **White noise** | RMS −10.79 dBFS, peak −6.02 dBFS | uniform; 32-bit LFSR (x^32 + x^22 + x^2 + x + 1), period ≈ 23 min at 48 kHz; A and B take consecutive draws (correlation ≈ 0.001) |
 | 4 | **Pink noise** | RMS ≈ −19.3 dBFS | Paul Kellet's refined filter on the white noise; −3 dB/octave within ± 0.035 dB over 20 Hz–20 kHz at every rate; own filter and noise per channel |
 | 5 | **Silence** | 0 | a valid stream of zero samples (not a mute: the receiver stays locked) |
+| 6 | **Impulses** | −6.02 dBFS | one sample of 2^22 on both channels at the start and after every 64 × `P` samples, zeros between. Through a FIR alone with unity gain each tap m comes out as exactly 32 · m |
+| 7 | **Measurement sequence** | −1 dBFS (needs `L` ≥ 6) | [below](#measurement-sequence) |
+
+**Selecting input 3 silences the generator** (it goes to `W` 5), with and without the resampler
+bypass, also when it is selected already: its waveform after a reset is a loud tone. So select
+the input first, then set `L` and `W`.
+
+**Every waveform stops after 2^24 samples** (5.8 minutes at 48 kHz, 2.9 at 96 kHz) without an
+accepted generator command (`W`, `F`, `L`, `S`, `E`, `K`, `P`, `O`, `R`): it goes to silence, so that a lost
+connection leaves nothing loud playing. A longer test sends `L` with the same value now and then
+(`host/soak.py` does, once a minute), which changes nothing in the signal.
 
 `L` attenuates every waveform in 1 dB steps (0–127 dB, gain error ≤ 0.0002 dB, exact at
 0 dB); `K` switches channels A and B on or off (an off channel sends exact zeros). `W`
@@ -251,6 +264,24 @@ Default sweep per source rate (`R` loads these, with k_a, k_b and `F` = 1 kHz; `
 
 Frames per sweep = ceil((hi − lo) × 2^24 / S); the shortest 20 Hz–20 kHz sweep
 (`S` = 2^24 − 1) lasts 0.46 s at 44.1 kHz.
+
+### Measurement sequence
+
+`W` 7 plays single sweeps with silence around them, for measurements with a microphone: a gap,
+then for each segment of `O` a sweep and another gap, then it goes to silence (`W` 5). It never
+repeats. The reasons: [eq-fir-design.md](eq-fir-design.md#8-test-generator-and-resampler-bypass).
+
+- **Segments:** 2 bits each in `O`, the first in b1..0: 1 = A, 2 = B, 3 = both channels, 0 = the
+  end; up to 8 (`seq_options()`). After a reset 0x79: A, B, both, A. `K` applies on top.
+- **Gaps:** 64 × `P` samples (`gap_units()`), after a reset 1500: 2 s at 48 kHz.
+- **Sweeps:** from the lower to the upper `E` edge with step `S`, each from phase 0, so all are
+  alike. A straight line fades each in over its first 8,192 samples; past the upper edge the tone
+  goes on for 256 samples and fades out. Each counts in byte 55.
+- **While it runs,** `E`, `S`, `K`, `P` and `O` are rejected, and so is `L` below 6 dB. An accepted
+  `W` ends it, and so do `R` and selecting input 3, which leave silence.
+- **Level:** it starts only with `L` ≥ 6, unless bit 16 of `O` ("loud") allows less.
+- It runs at the source's rate; with the resampler bypass that is exactly 48 kHz. For 15 Hz to
+  22 kHz in 8 s: `E` 41689 / 63231, `S` 941184; with the default `P` and `O` 42.0 s in all.
 
 ## Link
 
@@ -294,20 +325,22 @@ record. Generator settings apply from the next source frame.
 
 | Letter | Data | Accepted when | Effect |
 |---|---|---|---|
-| `I` 0x49 | input | d ∈ {1, 2, 3, 0x13} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax input) or 3 (generator); switch gap as above. 0x13 = input 3 with the [resampler bypassed](#resampler-bypass); every other `I` ends that |
-| `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`) |
+| `I` 0x49 | input | d ∈ {1, 2, 3, 0x13} | select input 1 (JA-1, the optical board), 2 (DIP pin 21, the coax input) or 3 (generator, which it [silences](#test-signals)); switch gap as above. 0x13 = input 3 with the [resampler bypassed](#resampler-bypass); every other `I` ends that |
+| `R` 0x52 | rate code | d ≤ 5 | internal source rate: 0 off (line low), 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz with the bitstream's ppm offset; also loads that rate's generator defaults (k_a, k_b, `F`, `E`, `S`); ends a measurement sequence |
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 1 b4); to both ports |
 | `C` 0x43 | – | always | clear the error and unlock counters, the saturation counters and the late-sample flag |
 | `M` 0x4D | bit 0 = mute, bits 7..4 = fade code (over 2^code samples; the XIAO and the tests send 10: 1024, 21.3 ms) | always | mutes the output, or lets it sound again: the gain moves in a straight line to 0 or 1, also from the middle of a fade. The S/PDIF output keeps running. **A reset (a lock loss, `B`) does not clear it**, so a muted box stays silent; it is off after configuration. [`soft_mute.vhd`](../rtl/common/soft_mute.vhd), after the EQ; at full gain it passes the samples bit for bit, and it adds no delay to the output |
 | `N` 0x4E | d0 bit 0 | always | the internal source sends channel-status bit 1 (non-audio) |
 | `G` 0x47 | – | always | one glitch: the internal source line is inverted for 2 clocks (22 ns) in the middle of a UI (always one coding violation) |
-| `W` 0x57 | waveform | d ≤ 5 | 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise, 5 silence; restarts the waveform |
+| `W` 0x57 | waveform | d ≤ 7; 7 only with `L` ≥ 6 or `O` b16 | 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise, 5 silence, 6 impulses, 7 [measurement sequence](#measurement-sequence); restarts the waveform |
 | `F` 0x46 | sine increment | d < 2^31 | sine frequency f = d / 2^32 × fs (`sine_inc()`) |
-| `L` 0x4C | dB | d ≤ 127 | attenuation (0 = native level) |
-| `S` 0x53 | sweep step | 1 ≤ d < 2^24 | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
-| `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487 | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
-| `K` 0x4B | routing | d ≤ 3 | bit 0 channel A on, bit 1 channel B on |
+| `L` 0x4C | dB | d ≤ 127; ≥ 6 while a sequence runs without `O` b16 | attenuation (0 = native level) |
+| `S` 0x53 | sweep step | 1 ≤ d < 2^24, no sequence runs | sweep speed, in 2^−35 octave of phase increment per frame (`sweep_step()`) |
+| `E` 0x45 | lo + hi × 2^16 | 28672 ≤ lo < hi ≤ 63487, no sequence runs | sweep edges, Q5.11 log2 of the phase increment (`sweep_q11()`, `edges()`); no restart |
+| `K` 0x4B | routing | d ≤ 3, no sequence runs | bit 0 channel A on, bit 1 channel B on |
+| `P` 0x50 | gap | 1 ≤ d ≤ 65535, no sequence runs | the sequence's gaps and the impulses' period, in units of 64 samples (`gap_units()`); a new period starts with the next impulse |
+| `O` 0x4F | b15..0 segments, b16 loud | b1..0 ≠ 0, b31..17 = 0, no sequence runs | the measurement sequence (`seq_options()`) |
 | `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults, except the mute**: the dry tap at unity gain, D = 1,024, both FIR banks invalid. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
 | `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 84 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
@@ -318,8 +351,7 @@ record. Generator settings apply from the next source frame.
 | `Z` 0x5A | CRC-32 | the FIR upload is complete, d = the CRC of the `H` word and the `J` words, and Σ\|m\| < 2^21 in each channel | the bank is valid; a later `X` can name it as its source. The upload is closed either way |
 
 The FIR's commands and the path words in full:
-[eq-fir-design.md](eq-fir-design.md#7-commands). **Planned, not built** (step F2): the
-generator's `O` and `P`, waveforms 6 and 7.
+[eq-fir-design.md](eq-fir-design.md#7-commands).
 
 Any other letter is rejected. (`M` was the stream mode of status format 2; the mute has it since
 2026-12-26.) Letters the
@@ -374,7 +406,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 48..52 | received channel status bits 0..39 (0 while unlocked) |
 | 53 | generator: b3..0 waveform; b4 channel A on; b5 channel B on |
 | 54 | generator attenuation, dB |
-| 55 | sweeps started (mod 256) |
+| 55 | sweeps started (mod 256), a sequence's included |
 | 56..59 | internal source NCO increment |
 | 60..63 | generator sine increment `F` |
 | 64..65 / 66..67 | generator k_a / k_b (dual-sine steps; tone = k × fs / 4096) |
@@ -392,7 +424,10 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 104..107 / 108..111 | peak \|sample\| of channel A / B at the EQ's input since the last record, 0 .. 2^23 |
 | 112..115 / 116..119 | the same after the EQ, before the mute |
 | 120..123 / 124..127 | output samples that saturated / that had a saturated node in an IIR bank in use, since the last `C` |
-| 128..133 | 0; for the generator's measurement sequence (step F2) |
+| 128..129 | generator `P` |
+| 130 | measurement sequence: b2..0 segment, from 0 (in a gap the next one; after the last sweep it stays); b3 running, to the end of the last gap; b4 loud (`O` b16) |
+| 131 | sequences started (mod 256) |
+| 132..133 | generator `O`, b15..0 |
 | 134..227 | the board sensors, below |
 
 During a change byte 84 (tap, bank, source) and D still show the old path until the change is
@@ -486,14 +521,15 @@ listed in `vunit_cfg.py`'s docstring; in short:
 
 | Test | What |
 |---|---|
-| `default` | `I` 3, the dual sine at 44.1 kHz +150 ppm: lock, rate, channel status, period, exact tones, level, residual; a second configuration as on the board: clock plan D's output (1888 clocks per output sample, 4 bits per clock) and the full FIR (the others have 2 × 32 taps, D = 16) |
-| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 6, `I` 0, `I` 4, `R` 6, `V` 0, a command of older formats; `B` 0 and `B` 2^24), and `B` 12345678, which must reach the lock test's outputs once |
+| `default` | `I` 3, which silences the generator, `W` 0, the dual sine at 44.1 kHz +150 ppm: lock, rate, channel status, period, exact tones, level, residual; a second configuration as on the board: clock plan D's output (1888 clocks per output sample, 4 bits per clock) and the full FIR (the others have 2 × 32 taps, D = 16) |
+| `commands` | a bad checksum, `R` 5 (96 kHz with its generator defaults), commands that must be rejected and change nothing (`Q` 0, `L` 128, `W` 8, `I` 0, `I` 4, `R` 6, `V` 0, a command of older formats; `B` 0 and `B` 2^24), and `B` 12345678, which must reach the lock test's outputs once |
 | `robust` | 3 glitches concealed, non-audio mutes and unmutes |
 | `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
 | `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |
 | `mute` | `M` on at 12 ms and off at 17 ms, both with a fade over 128 samples: each sample of both fades against the tone times a straight line, exact zeros between, the two status bits, never the automatic mute (the block alone: `tb_soft_mute`) |
 | `bypass` | `I` 0x13 (0x10, 0x11, 0x12 and 0x33 rejected): white noise, bypassing the EQ and through 2 biquads per channel, equal to the models bit for bit; when the source's frames arrive; then `I` 3: the resampler's tones again. Also with clock plan D's output |
 | `fir` | over the UART a FIR, an EQ behind it and `Y` 0; white noise past the resampler through both, bit for bit; then, during an upload into the other FIR bank, a long press of the button (the dry tap), in one configuration in the middle of a fade to the FIR alone, in the other while an upload word is in work: still bit for bit, the upload is valid, the press counts as no command; the peaks before and after the EQ |
+| `measure` | `I` 0x13 silences the dual sine; a measurement sequence of four short sweeps and impulses, equal to the model bit for bit; the commands refused during a sequence; its fields in the records; a loud one, ended by `I` 0x13 |
 | `saturate` | an EQ whose output saturates, then one with a saturated node: both counters equal the model's; a late sample, forced into the core, sets its flag; `C` clears all three |
 | `records` | two `T` commands while a periodic record is being sent: one flagged record right after it answers both; a `T` on an idle line: answered at once |
 | `ports` | both command ports: `L` 6 (port 1) and `K` 1 (port 2) with identical timing (both frames complete on the same clock, both go to the generator), `W` 1 and `F` half a byte apart, `N` 0 against a bad checksum on port 2, `T` on each port: all applied, the two requested records flagged and sent at once, or right after the record in progress, no other flagged |

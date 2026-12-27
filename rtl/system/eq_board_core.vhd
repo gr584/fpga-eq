@@ -30,11 +30,15 @@
 -- button and a reset end the bypass. Inputs 1 and 2 cannot have it: their sources have
 -- clocks of their own.
 --
+-- Selecting input 3, with or without the bypass, silences the generator (its waveform becomes 5):
+-- its first waveform after a reset is a loud tone. So a host selects the input, then sets the
+-- level and the waveform.
+--
 -- Internal source: spdif_tx whose ui_tick is the carry of a 32-bit NCO (rate 128 * fs *
 -- (1 + ppm) from the system clock; single UIs jitter by one clock, as a real source's
 -- would by its own jitter). Its samples come from the test-signal generator
 -- (rtl/testgen/testgen.vhd; dual sine after reset, sine, log sweep, white / pink noise,
--- silence; level and per-channel routing). It runs all the time, whatever input is
+-- silence, impulses, the measurement sequence; level and per-channel routing). It runs all the time, whatever input is
 -- selected. With the dual sine both the source and the output run from the same clock,
 -- so the output tone is known exactly: cycles per output sample = k * ui_inc * out_div /
 -- 2^51 (k * ui_inc / 2^40 at out_div 2048; host: f = 48000 * that, in nominal-48 kHz
@@ -82,6 +86,7 @@ use ieee.numeric_std.all;
 use work.eq_pkg.all;
 use work.eq_fir_pkg.all;
 use work.selftest_pkg.all;
+use work.testgen_pkg.all;
 
 entity eq_board_core is
   generic (
@@ -192,6 +197,11 @@ architecture rtl of eq_board_core is
   signal g_lo     : unsigned(15 downto 0);
   signal g_hi     : unsigned(15 downto 0);
   signal g_count  : unsigned(7 downto 0);
+  signal g_sil    : std_logic := '0';     -- strobe: input 3 was selected
+  signal g_gap    : unsigned(15 downto 0);
+  signal g_opt    : std_logic_vector(16 downto 0);
+  signal g_seg    : unsigned(2 downto 0);
+  signal g_nseq   : unsigned(7 downto 0);
 
   -- system under test
   signal out_valid    : std_logic;
@@ -348,6 +358,7 @@ begin
       gl_req <= '0';
       st_req <= '0';
       tst_go_r <= '0';
+      g_sil  <= '0';
       -- the verdicts of the generator (forwarded commands) and the EQ control, and
       -- checksum errors
       n_ok   := b2u(tg_ok) + b2u(e_ok and not b_go_q);
@@ -415,6 +426,7 @@ begin
           if (d >= 1 and d <= 3) or d = 16#13# then
             sel    <= d(1 downto 0);
             byp    <= d(4);
+            g_sil  <= d(1) and d(0);
             hold   := d(4) = '1';
             switch := true;
             n_ok   := n_ok + 1;
@@ -457,6 +469,7 @@ begin
           btn_held <= 0;
           if btn_q = '0' and btn_held < G_BTN_LONG then
             if sel >= 3 then sel <= "01"; else sel <= sel + 1; end if;
+            g_sil  <= b2sl(sel = 2);
             byp    <= '0';
             switch := true;
           end if;
@@ -489,6 +502,7 @@ begin
         btn_dry  <= '0';
         b_go_q   <= '0';
         tg_valid <= '0';
+        g_sil    <= '0';
         sel      <= to_unsigned(G_INPUT, 2);
         byp      <= '0';
         src_hold <= '0';
@@ -607,10 +621,11 @@ begin
       clk => clk, rst => rst,
       req => src_req, smp_a => src_sa, smp_b => src_sb, sync => tg_sync,
       cmd_valid => tg_valid, cmd_ready => tg_ready, cmd_code => c_cmd,
-      cmd_data => c_dat, cmd_ok => tg_ok, cmd_bad => tg_bad,
+      cmd_data => c_dat, cmd_ok => tg_ok, cmd_bad => tg_bad, sil => g_sil,
       st_wave => g_wave, st_route => g_route, st_atten => g_atten,
       st_k_a => g_k_a, st_k_b => g_k_b, st_f_inc => g_f_inc, st_sw_step => g_step,
-      st_sw_lo => g_lo, st_sw_hi => g_hi, st_sw_count => g_count);
+      st_sw_lo => g_lo, st_sw_hi => g_hi, st_sw_count => g_count,
+      st_gap => g_gap, st_opt => g_opt, st_seg => g_seg, st_seq_count => g_nseq);
 
   ---------------------------------------------------------------------------
   -- System under test
@@ -730,7 +745,10 @@ begin
   --   112..115, 116..119 the same at its output, before the mute
   --   120..123 samples with a saturated output   124..127 with a saturated node in use (both
   --          cleared by 'C', like the counters at 16..31)
-  --   128..133 0 (for the generator's measurement sequence, step F2 of docs/fir-plan.md)
+  --   128..129 generator gap 'P'
+  --   130    measurement sequence: b2..0 segment (in a gap the next one; after the last sweep it
+  --          stays), b3 running, to the end of the last gap, b4 loud ('O' b16)
+  --   131    sequences started (mod 256)   132..133 pattern ('O' b15..0)
   --   134..227 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
@@ -770,6 +788,8 @@ begin
       a(86 + i) := std_logic_vector(TAPS_U(8 * i + 7 downto 8 * i));
       a(88 + i) := std_logic_vector(eq_st.d_a(8 * i + 7 downto 8 * i));
       a(90 + i) := std_logic_vector(eq_st.d_b(8 * i + 7 downto 8 * i));
+      a(128 + i) := std_logic_vector(g_gap(8 * i + 7 downto 8 * i));
+      a(132 + i) := g_opt(8 * i + 7 downto 8 * i);
     end loop;
     for i in 0 to 4 loop
       a(48 + i) := cs_q(8 * i + 7 downto 8 * i);
@@ -792,9 +812,8 @@ begin
              & std_logic_vector(to_unsigned(EQ_SL, 3));
     a(84) := eq_st.fopen & eq_st.opn & eq_st.src & eq_st.change & eq_st.bank & eq_st.tap;
     a(85) := std_logic_vector(to_unsigned(LAT_PERIODS, 4)) & '0' & eq_st.fbank & eq_st.fvalid;
-    for i in 128 to 133 loop
-      a(i) := (others => '0');
-    end loop;
+    a(130) := "000" & g_opt(16) & b2sl(g_wave = TG_WAVE_SEQ) & std_logic_vector(g_seg);
+    a(131) := std_logic_vector(g_nseq);
     for i in 0 to LEN_SENS - 1 loop
       a(LEN_STATUS - LEN_SENS + i) := sens(8 * i + 7 downto 8 * i);
     end loop;

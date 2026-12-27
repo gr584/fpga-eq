@@ -2,8 +2,19 @@
 -- source. Waveforms (command 'W'): 0 dual sine (the old self-test signal: 997/1503 Hz at
 -- 44.1 kHz, -1 dBFS, integer table steps), 1 sine at any frequency ('F'), 2 exponential
 -- sweep ('E' edges, 'S' step; default 20 Hz - 20 kHz in 5 s), 3 white noise, 4 pink
--- noise, 5 silence. 'L' attenuates in 1 dB steps (0..127 dB), 'K' switches channels A/B
--- on or off, 'R' loads a rate code's defaults (k_a, k_b, F, E, S).
+-- noise, 5 silence, 6 impulses of 2^22 every 64 * 'P' samples, 7 the measurement sequence.
+-- 'L' attenuates in 1 dB steps (0..127 dB), 'K' switches channels A/B on or off, 'R' loads a
+-- rate code's defaults (k_a, k_b, F, E, S).
+--
+-- The measurement sequence (docs/eq-fir-design.md section 8): a gap of 64 * 'P' samples before,
+-- between and after up to 8 single sweeps, each on the channels its two bits of 'O' name (and
+-- 'K' allows), then silence. Each sweep starts at phase 0 and is multiplied by an envelope: a
+-- straight line up over 2^13 samples and, past the upper edge, down over 256. While it runs
+-- (wave = 7), 'E', 'S', 'K', 'P' and 'O' are rejected, and so is an 'L' below 6 dB unless 'O'
+-- b16 allows it. An accepted 'W' ends it, 'R' and `sil` do with silence.
+--
+-- Silence without a command: a strobe on `sil` (input 3 selected), and 2^G_LIMIT_LOG2 frames
+-- without an accepted command, so that a lost connection leaves nothing loud playing.
 --
 -- BIT-EXACT CONTRACT: model/testgen_model.py (rtl-spec-v2 section 5.5); tables and
 -- defaults in the generated testgen_tables_pkg (model/testgen_tables.py).
@@ -16,8 +27,8 @@
 --
 -- Clocks from req to the output update, e = TG_LEVEL_E(attenuation) = 0..21 (0 for
 -- 0..6 dB), n = sweep octave 14..30: dual and sine 35 + 2e (max 77), sweep
--- 31 + (30 - n) + 2e + 19 (max 108), white 79 + 2e (max 121), pink 231 + 2e (max 273),
--- silence 15 + 2e (max 57).
+-- 31 + (30 - n) + 2e + 19 (max 108; in a sequence 12 more), white 79 + 2e (max 121), pink
+-- 231 + 2e (max 273), silence, gaps and impulses 15 + 2e (max 57).
 --
 -- Datapath: one sequential engine around a shared, pipelined 26 x 18 signed multiplier
 -- and a 45-bit accumulator. The sequencer issues an op (operand selects and op type,
@@ -32,6 +43,7 @@
 --   sine:  s0 + ((s1 - s0)*dl + 2^16) >> 17   = ((-s0)*(dl - 2^17) + s1*dl + 2^16) >> 17
 --   exp2:  e0 + ((e1 - e0)*u + 2^16) >> 17    = ((-e0)*(u - 2^17) + e1*u + 2^16) >> 17
 --          (m << n) >> 17 = (m * 2^16) >> (30 - n), then >> 3
+--   envelope: (x*g + 2^12) >> 13              = ((4x)*(4g) + 2^16) >> 17
 --   level: (x*M + 2^(15+e)) >> (16+e)         = v >> 16 plus bit 15 of v, v = x*M >> e
 --   pink:  each section (A*ps + B*x + 2^16) >> 17 (written to the state RAM); the sum
 --          = ((C7*x + 2^16) + 2^17 * (pq + ps_0 + .. + ps_5)) >> 17, accumulated in acc
@@ -56,7 +68,8 @@ use work.testgen_tables_pkg.all;
 entity testgen is
   generic (
     G_FS_CODE : natural := 2;      -- rate code whose defaults are loaded at reset (0..7)
-    G_PINK    : boolean := true    -- false: no pink noise ('W' 4 is rejected), saves logic
+    G_PINK    : boolean := true;   -- false: no pink noise ('W' 4 is rejected), saves logic
+    G_LIMIT_LOG2 : positive := 24  -- silence after 2^n frames without a command (5.8 min)
   );
   port (
     clk, rst    : in  std_logic;
@@ -72,6 +85,7 @@ entity testgen is
     cmd_data    : in  std_logic_vector(31 downto 0);  -- d3 & d2 & d1 & d0
     cmd_ok      : out std_logic;                      -- strobe, the clock after the transfer
     cmd_bad     : out std_logic;                      -- strobe, the clock after the transfer
+    sil         : in  std_logic := '0';               -- strobe: silence, from the next frame on
     -- settings and state for the status record (registered, valid at all times)
     st_wave     : out unsigned(2 downto 0);
     st_route    : out std_logic_vector(1 downto 0);   -- bit 0 = channel A on, bit 1 = B on
@@ -82,7 +96,11 @@ entity testgen is
     st_sw_step  : out unsigned(23 downto 0);
     st_sw_lo    : out unsigned(15 downto 0);
     st_sw_hi    : out unsigned(15 downto 0);
-    st_sw_count : out unsigned(7 downto 0)
+    st_sw_count : out unsigned(7 downto 0);
+    st_gap      : out unsigned(15 downto 0);          -- 'P'
+    st_opt      : out std_logic_vector(16 downto 0);  -- 'O'
+    st_seg      : out unsigned(2 downto 0);           -- the sequence's segment (in a gap the next)
+    st_seq_count : out unsigned(7 downto 0)
   );
 end entity;
 
@@ -159,6 +177,8 @@ architecture rtl of testgen is
   signal sw_lo   : unsigned(15 downto 0) := to_unsigned(TG_DEF_SWLO(G_FS_CODE), 16);
   signal sw_hi   : unsigned(15 downto 0) := to_unsigned(TG_DEF_SWHI(G_FS_CODE), 16);
   signal count   : unsigned(7 downto 0) := (others => '0');
+  signal gap     : unsigned(15 downto 0) := to_unsigned(TG_GAP_DEF, 16);
+  signal opt     : std_logic_vector(16 downto 0) := '0' & TG_PAT_DEF;
 
   -- ---- per-frame state ---------------------------------------------------------------
   signal p_a   : unsigned(31 downto 0) := (others => '0');
@@ -168,10 +188,26 @@ architecture rtl of testgen is
   signal fresh : std_logic := '1';     -- the next sweep frame starts a sweep
   signal pz    : std_logic := '1';     -- pink states are zero (the RAM is not read)
 
+  -- impulses and the measurement sequence; all of it moves on at the end of a frame
+  signal gcnt    : unsigned(21 downto 0) := (others => '0');  -- frames left in the gap, or
+                                                              -- until the next impulse
+  signal seg     : unsigned(2 downto 0) := (others => '0');
+  signal nseq    : unsigned(7 downto 0) := (others => '0');
+  signal swp     : std_logic := '0';     -- in a segment's sweep, not in a gap
+  signal rel     : std_logic := '0';     -- its sweep position has reached the edge: fading out
+  signal last    : std_logic := '0';     -- no segment follows
+  signal genv    : unsigned(TG_FADE_LOG2 downto 0) := (others => '0');   -- the envelope
+
+  -- silence without a 'W'
+  signal sil_p   : std_logic := '0';     -- `sil` came during a frame
+  signal idle    : unsigned(G_LIMIT_LOG2 downto 0) := (others => '0');   -- frames since the last
+                                         -- accepted command; the top bit: too many
+
   -- ---- sequencer ---------------------------------------------------------------------
   type st_t is (S_IDLE,
                 S_EXP, S_EXSH, S_WRAP,     -- sweep: phase increment, lam update
                 S_SIN,                     -- interpolated sine of the channel's phase
+                S_ENV,                     -- sequence: times the envelope
                 S_LFSR,                    -- 32 LFSR steps (white / pink)
                 S_PK, S_PKT,               -- pink: six sections, then direct terms + sum
                 S_LV, S_LVSH);             -- level, then store the channel's sample
@@ -184,8 +220,8 @@ architecture rtl of testgen is
 
   -- ---- multiplier and accumulator ----------------------------------------------------
   type op_t is (OP_NONE, OP_LOAD, OP_LOADR, OP_ACC);
-  type asel_t is (A_ZERO, A_ROMS, A_X, A_W, A_PX, A_PS, A_XC);
-  type bsel_t is (B_ZERO, B_PF, B_UF, B_M, B_P16);   -- B_M: level or pink coefficient
+  type asel_t is (A_ZERO, A_ROMS, A_X, A_X4, A_IMP, A_W, A_PX, A_PS, A_XC);
+  type bsel_t is (B_ZERO, B_PF, B_UF, B_M, B_P16, B_G);   -- B_M: level or pink coefficient
   signal a_sel_r : asel_t := A_ZERO;     -- operand selects, registered (issued one clock
   signal b_sel_r : bsel_t := B_ZERO;     -- before the operands are muxed)
   signal iss_r   : op_t := OP_NONE;
@@ -272,6 +308,10 @@ begin
   st_sw_lo    <= sw_lo;
   st_sw_hi    <= sw_hi;
   st_sw_count <= count;
+  st_gap      <= gap;
+  st_opt      <= opt;
+  st_seg      <= seg;
+  st_seq_count <= nseq;
 
   -- ---- sequencer and datapath --------------------------------------------------------
   process (clk)
@@ -291,6 +331,12 @@ begin
     variable y     : sample_t;
     variable zg    : std_logic;
     variable addend : signed(ACC_W - 1 downto 0);
+    variable seq    : boolean;                  -- the sequence is the waveform
+    variable quiet  : boolean;                  -- go to silence now
+    variable at_top : boolean;                  -- the sweep position has reached the upper edge
+    variable gap0   : boolean;                  -- the gap or the impulse period is over
+    variable gapn   : unsigned(21 downto 0);    -- a whole one
+    variable on_now, on_next : std_logic_vector(1 downto 0);   -- this and the next segment's bits
 
     procedure restart is
     begin
@@ -300,6 +346,9 @@ begin
       lfsr  <= TG_LFSR_SEED;
       fresh <= '1';
       pz    <= '1';
+      gcnt  <= (others => '0');
+      swp   <= '0';
+      last  <= '0';
     end procedure;
 
     procedure issue(a : asel_t; b : bsel_t; o : op_t) is
@@ -321,6 +370,21 @@ begin
       sync_r <= '0';
       we     <= '0';
 
+      seq    := wave = TG_WAVE_SEQ;
+      quiet  := false;
+      at_top := lam(39 downto 24) >= sw_hi;
+      gap0   := gcnt = 0;
+      gapn   := (gap & "000000") - 1;
+      on_now := opt(2 * to_integer(seg) + 1 downto 2 * to_integer(seg));
+      if seg = 7 then
+        on_next := "00";
+      else
+        on_next := opt(2 * to_integer(seg) + 3 downto 2 * to_integer(seg) + 2);
+      end if;
+      if sil = '1' then
+        sil_p <= '1';
+      end if;
+
       if (wave = TG_WAVE_DUAL) and chb = '1' then
         p := p_b & x"00000";
       else
@@ -338,6 +402,17 @@ begin
         sw_lo   <= to_unsigned(TG_DEF_SWLO(G_FS_CODE), 16);
         sw_hi   <= to_unsigned(TG_DEF_SWHI(G_FS_CODE), 16);
         count   <= (others => '0');
+        gap     <= to_unsigned(TG_GAP_DEF, 16);
+        opt     <= '0' & TG_PAT_DEF;
+        gcnt    <= (others => '0');
+        seg     <= (others => '0');
+        nseq    <= (others => '0');
+        swp     <= '0';
+        rel     <= '0';
+        last    <= '0';
+        genv    <= (others => '0');
+        sil_p   <= '0';
+        idle    <= (others => '0');
         p_a     <= (others => '0');
         p_b     <= x"400";
         lam     <= to_unsigned(TG_DEF_SWLO(G_FS_CODE), 16) & x"000000";
@@ -356,8 +431,14 @@ begin
           when S_IDLE =>
             sc  <= (others => '0');
             chb <= '0';
+            if req = '0' and (sil = '1' or sil_p = '1') then
+              quiet := true;                       -- (after a command of the same clock)
+            end if;
             if req = '1' then
               sync_p <= '0';
+              if idle(G_LIMIT_LOG2) = '0' then
+                idle <= idle + 1;
+              end if;
               case to_integer(wave) is
                 when TG_WAVE_DUAL =>
                   pa_en := true;
@@ -366,13 +447,17 @@ begin
                 when TG_WAVE_SINE =>
                   pa_en := true;
                   st    <= S_SIN;
-                when TG_WAVE_SWEEP =>
-                  if fresh = '1' then
-                    sync_p <= '1';
-                    count  <= count + 1;
-                    fresh  <= '0';
+                when TG_WAVE_SWEEP | TG_WAVE_SEQ =>
+                  if seq and swp = '0' then
+                    st <= S_LV;                    -- a gap: zeros
+                  else
+                    if fresh = '1' then
+                      sync_p <= '1';
+                      count  <= count + 1;
+                      fresh  <= '0';
+                    end if;
+                    st <= S_EXP;
                   end if;
-                  st <= S_EXP;
                 when TG_WAVE_WHITE | TG_WAVE_PINK =>
                   st <= S_LFSR;
                 when others =>
@@ -391,12 +476,21 @@ begin
                     sw_step <= to_unsigned(TG_DEF_SWSTEP(to_integer(d(2 downto 0))), 24);
                     sw_lo   <= to_unsigned(TG_DEF_SWLO(to_integer(d(2 downto 0))), 16);
                     sw_hi   <= to_unsigned(TG_DEF_SWHI(to_integer(d(2 downto 0))), 16);
+                    if seq then
+                      quiet := true;
+                    end if;
                     ok := true;
                   end if;
                 when TG_CMD_WAVE =>
-                  if d <= 5 and (d /= TG_WAVE_PINK or G_PINK) then
+                  if d <= 7 and (d /= TG_WAVE_PINK or G_PINK)
+                     and (d /= TG_WAVE_SEQ or opt(16) = '1' or atten >= TG_SEQ_ATTEN) then
                     wave <= d(2 downto 0);
                     restart;
+                    if d = TG_WAVE_SEQ then
+                      gcnt <= gapn;
+                      seg  <= (others => '0');
+                      nseq <= nseq + 1;
+                    end if;
                     ok := true;
                   end if;
                 when TG_CMD_FREQ =>
@@ -405,25 +499,35 @@ begin
                     ok := true;
                   end if;
                 when TG_CMD_LEVEL =>
-                  if d <= 127 then
+                  if d <= 127 and (d >= TG_SEQ_ATTEN or opt(16) = '1' or not seq) then
                     atten <= d(6 downto 0);
                     ok := true;
                   end if;
                 when TG_CMD_STEP =>
-                  if d(31 downto 24) = 0 and d(23 downto 0) /= 0 then
+                  if d(31 downto 24) = 0 and d(23 downto 0) /= 0 and not seq then
                     sw_step <= d(23 downto 0);
                     ok := true;
                   end if;
                 when TG_CMD_EDGES =>
                   if d(15 downto 0) >= TG_SW_LO_MIN and d(31 downto 16) <= TG_SW_HI_MAX
-                     and d(15 downto 0) < d(31 downto 16) then
+                     and d(15 downto 0) < d(31 downto 16) and not seq then
                     sw_lo <= d(15 downto 0);
                     sw_hi <= d(31 downto 16);
                     ok := true;
                   end if;
                 when TG_CMD_ROUTE =>
-                  if d <= 3 then
+                  if d <= 3 and not seq then
                     route <= std_logic_vector(d(1 downto 0));
+                    ok := true;
+                  end if;
+                when TG_CMD_GAP =>
+                  if d(31 downto 16) = 0 and d(15 downto 0) /= 0 and not seq then
+                    gap <= d(15 downto 0);
+                    ok := true;
+                  end if;
+                when TG_CMD_OPT =>
+                  if d(31 downto 17) = 0 and d(1 downto 0) /= 0 and not seq then
+                    opt <= std_logic_vector(d(16 downto 0));
                     ok := true;
                   end if;
                 when others =>
@@ -431,6 +535,7 @@ begin
               end case;
               if ok then
                 ok_r <= '1';
+                idle <= (others => '0');
               else
                 bad_r <= '1';
               end if;
@@ -456,12 +561,14 @@ begin
               shc <= shc - 1;
             else
               pa_en := true;                       -- p_a += inc
-              lam   <= lam + sw_step;
+              if rel = '0' or not seq then
+                lam <= lam + sw_step;
+              end if;
               st    <= S_WRAP;
             end if;
 
           when S_WRAP =>
-            if lam(39 downto 24) >= sw_hi then
+            if at_top and not seq then
               lam   <= sw_lo & x"000000";
               fresh <= '1';
             end if;
@@ -475,6 +582,19 @@ begin
             elsif sc = 4 then
               issue(A_ROMS, B_PF, OP_ACC);         -- + s1 * dl
             elsif sc = 9 then
+              sc <= (others => '0');
+              if seq then
+                st <= S_ENV;
+              else
+                st <= S_LV;
+              end if;
+            end if;
+
+          -- the sweep's sample times the envelope: (4x * 4g + 2^16) >> 17
+          when S_ENV =>
+            if sc = 0 then
+              issue(A_X4, B_G, OP_LOADR);
+            elsif sc = 5 then
               sc <= (others => '0');
               st <= S_LV;
             end if;
@@ -541,7 +661,8 @@ begin
               end if;
             end if;
 
-          -- level: v = x * M (in acc at sc 5), v >> e, then y = round(v / 2^16)
+          -- level: v = x * M (in acc at sc 5), v >> e, then y = round(v / 2^16). M is taken from
+          -- lq at sc 1, and e with it: after an 'L' on the clock before req, lq is new only then.
           when S_LV =>
             if sc = 0 then
               case to_integer(wave) is
@@ -551,9 +672,22 @@ begin
                   issue(A_W, B_M, OP_LOAD);
                 when TG_WAVE_PINK =>
                   issue(A_XC, B_M, OP_LOAD);       -- the pink sum, clamped (xc)
+                when TG_WAVE_SEQ =>
+                  if swp = '1' then
+                    issue(A_X, B_M, OP_LOAD);
+                  else
+                    issue(A_ZERO, B_M, OP_LOAD);
+                  end if;
+                when TG_WAVE_IMP =>
+                  if gap0 then
+                    issue(A_IMP, B_M, OP_LOAD);
+                  else
+                    issue(A_ZERO, B_M, OP_LOAD);
+                  end if;
                 when others =>
                   issue(A_ZERO, B_M, OP_LOAD);
               end case;
+            elsif sc = 1 then
               shc <= unsigned(lq(4 downto 0));
             elsif sc = 5 then
               st <= S_LVSH;
@@ -568,7 +702,7 @@ begin
               y  := acc(39 downto 16) + ("0" & acc(15));
               sc <= (others => '0');
               if chb = '0' then
-                if route(0) = '1' then
+                if route(0) = '1' and (on_now(0) = '1' or not seq) then
                   res_a <= y;
                 else
                   res_a <= (others => '0');
@@ -579,12 +713,18 @@ begin
                     st <= S_SIN;
                   when TG_WAVE_WHITE | TG_WAVE_PINK =>
                     st <= S_LFSR;
+                  when TG_WAVE_SEQ =>
+                    if swp = '1' then
+                      st <= S_SIN;
+                    else
+                      st <= S_LV;
+                    end if;
                   when others =>
                     st <= S_LV;
                 end case;
               else
                 smp_a_r <= res_a;
-                if route(1) = '1' then
+                if route(1) = '1' and (on_now(1) = '1' or not seq) then
                   smp_b_r <= y;
                 else
                   smp_b_r <= (others => '0');
@@ -594,9 +734,57 @@ begin
                   pz <= '0';
                 end if;
                 st <= S_IDLE;
+
+                -- the frame is done: impulses and the sequence move on
+                if wave = TG_WAVE_IMP or (seq and swp = '0') then
+                  gcnt <= gcnt - 1;
+                  if gap0 then
+                    gcnt <= gapn;                  -- (of no use to the sequence)
+                  end if;
+                end if;
+                if seq and swp = '0' and gap0 then
+                  if last = '1' then
+                    quiet := true;
+                  else
+                    swp   <= '1';                  -- a sweep, from phase 0
+                    rel   <= '0';
+                    genv  <= (others => '0');
+                    fresh <= '1';
+                    p_a   <= (others => '0');
+                    lam   <= sw_lo & x"000000";
+                  end if;
+                elsif seq and swp = '1' then
+                  if rel = '1' and genv = 0 then   -- that was its last sample
+                    swp  <= '0';
+                    gcnt <= gapn;
+                    if on_next = "00" then
+                      last <= '1';
+                    else
+                      seg <= seg + 1;
+                    end if;
+                  elsif rel = '1' or at_top then
+                    rel <= '1';
+                    if genv < TG_FADE_OUT then
+                      genv <= (others => '0');
+                    else
+                      genv <= genv - TG_FADE_OUT;
+                    end if;
+                  elsif genv(TG_FADE_LOG2) = '0' then
+                    genv <= genv + 1;
+                  end if;
+                end if;
+                if sil = '1' or sil_p = '1' or idle(G_LIMIT_LOG2) = '1' then
+                  quiet := true;
+                end if;
               end if;
             end if;
         end case;
+
+        if quiet then
+          wave  <= to_unsigned(TG_WAVE_SILENCE, 3);
+          restart;
+          sil_p <= '0';
+        end if;
       end if;
 
       -- simulation check: frames must be longer than a computation
@@ -611,7 +799,7 @@ begin
           pinc := '0' & f_inc;
         end if;
       else
-        pinc := '0' & unsigned(acc(33 downto 3));
+        pinc := unsigned(acc(34 downto 3));     -- (up to 2^31, in a fade-out at the highest edge)
       end if;
       if pa_en then
         p_a <= p_a + pinc;
@@ -671,6 +859,8 @@ begin
       case a_sel_r is
         when A_ROMS => ma <= resize(rom_s, 26);
         when A_X    => ma <= resize(acc(40 downto 17), 26);
+        when A_X4   => ma <= acc(40 downto 17) & "00";
+        when A_IMP  => ma <= to_signed(2**22, 26);
         when A_W    => ma <= resize(signed(lfsr(22 downto 0)), 26);
         when A_PX   => ma <= resize(signed(lfsr(22 downto 3)), 26);
         when A_PS   =>
@@ -687,6 +877,7 @@ begin
         when B_PF   => mb <= signed(not sc(0) & p(19 downto 3));     -- dl - 2^17, dl
         when B_M    => mb <= signed(lq(22 downto 5));
         when B_P16  => mb <= to_signed(2**16, 18);
+        when B_G    => mb <= signed("00" & genv & "00");             -- 4g
         when B_ZERO => mb <= (others => '0');
       end case;
       op1 <= iss_r;

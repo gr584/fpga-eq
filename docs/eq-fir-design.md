@@ -9,7 +9,8 @@ commands ([eq_ctl.vhd](../rtl/eq/eq_ctl.vhd)), joined in
 ([model/eq_fir.py](../model/eq_fir.py), [model/fir_coef.py](../model/fir_coef.py)) bit for bit, and
 the whole design is placed and routed ([4](#resources)). The
 [resampler bypass](#8-test-generator-and-resampler-bypass) has run on the board since
-2026-12-26. **Not built:** the generator's additions (step F2), the bench test with a FIR (F10).
+2026-12-26, the [generator's additions](#8-test-generator-and-resampler-bypass) (step F2) are built
+since 2026-12-27. **Not done:** the bench test with a FIR (F10).
 Step F0 of [fir-plan.md](fir-plan.md#10-work-plan), 2026-12-26. It fixes what steps F2 and F7–F10 build. The reasons for the approach, the
 measurement and the filter design are in the plan; where the two differ, this page wins
 ([differences](#11-differences-from-the-plan)). Where this page and the model differ, the
@@ -356,10 +357,13 @@ all 24 bits on unchanged.
 - With the EQ bypass off or on this gives four paths: the whole chain, the resampler alone,
   the filters alone (bit for bit), and generator = output.
 
-**The generator's additions** (F2, not built):
+**The generator's additions** (F2, built 2026-12-27:
+[testgen.vhd](../rtl/testgen/testgen.vhd), [testgen_model.py](../model/testgen_model.py); for
+hosts: [uart-link.md](uart-link.md#test-signals)):
 
 - **Selecting input 3 silences the generator** (`W` 5), with and without the bypass: its
-  default is a −1 dBFS tone. A host selects the input, then sets level and waveform.
+  default is a −1 dBFS tone. A host selects the input, then sets level and waveform. The button
+  does it too. A frame that is being computed is finished first.
 
 | Command | Data | Accepted when | Effect |
 |---|---|---|---|
@@ -386,11 +390,13 @@ all 24 bits on unchanged.
 - **Release:** the first sample after which the stepped sweep position has reached the upper
   edge is the last one of the sweep proper. The sweep position then stays at that stepped
   value, and every further sample has g := max(g − 32, 0). The sample with g = 0 ends the
-  segment (256 samples, 5.3 ms, after a sweep of 8,192 samples or more).
+  segment (256 samples, 5.3 ms, after a sweep of 8,192 samples or more). At the highest edge
+  that `E` allows, the phase increment can reach 2^31 there, half the rate.
 - **Default measurement** (set by the host): `E` 41689 / 63231 (15 Hz to 22 kHz), `S`
   941184, `P` 1500, `O` 0x79: sweeps of 384,001 + 256 samples, 42.0 s in all.
-- **Time limit with input 3:** every waveform goes to silence (waveform register 5) after 2^24
-  samples (5.8 min) without an accepted generator command, a sequence too: with a small `S`
+- **Time limit:** every waveform goes to silence (waveform register 5) after 2^24
+  samples (5.8 min) without an accepted generator command, whatever input is selected, a sequence
+  too: with a small `S`
   one sweep could otherwise last for hours. So a lost connection doesn't leave a loud tone
   playing. A long test sends `L` with the same value now and then, which changes nothing in
   the signal.
@@ -405,7 +411,7 @@ part has changed since: 94 bytes instead of 78.)
 One record, one packet type, every 21.3 ms and after `T`. 228 payload bytes: the
 packet is 235 bytes, 2.35 ms, 11.0 % of the link. Built with F9, with the FPGA, the
 Python parser and the XIAO in one commit; the fields of the generator's sequence (bytes 128 to
-133) read 0 until F2. The whole record: [uart-link.md](uart-link.md#record-format). New against
+133) are filled since F2, with no other change to the format. The whole record: [uart-link.md](uart-link.md#record-format). New against
 format 9:
 
 | Byte | Field |
@@ -483,11 +489,16 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
 - **Resampler bypass:** noise through it, dry and through an EQ, equal to the models bit for
   bit, in simulation and on the board; back to the resampler afterwards; `I` 0x11 and 0x12
   refused.
-- **F2:** `W` 8 becomes the example of a refused waveform; `I` 3 starts silent; the time
-  limit, with a short setting in simulation; a sweep shorter than its fade-in.
-  Existing checks that need the new rules in the same commit: `esp32/host/check_api.py` and
-  `tb_eq_block` upload random images, whose path words must then be set on purpose, and the first
-  commit after a reset must use clear.
+- **F2** (done 2026-12-27, on NVC):
+  - `tb_testgen`: `impulses`, `sequence` (patterns, what is refused, every way to end it, sweeps
+    shorter than the fade-in, the highest edge), `sequence_long` (the whole fade-in), `limit` (the
+    time limit, 2^9 samples there, in every waveform, and every command that restarts it);
+    `sequence_jitter`: commands and requests for silence at any clock of a computation, in gaps,
+    sweeps and fade-outs, and an `L` on the clock before an impulse. That one found an error: the
+    impulse then had the new factor with the old shift.
+  - `tb_selftest` `measure`: a sequence and impulses over the UART, bit for bit; `I` 0x13 silences
+    the generator and ends a sequence; the record's fields. `default`: `I` 3 silences it too.
+  - `W` 8 is now the example of a refused waveform.
 - **Bench (F10):** the tap RAM read back through impulses; noise through a known FIR and
   IIR bit for bit, with the resampler bypass; changes recorded and compared; an hour of random changes. The latency
   check needs input 2, so F1.

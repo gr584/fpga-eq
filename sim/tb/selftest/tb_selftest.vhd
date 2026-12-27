@@ -21,34 +21,38 @@
 -- G_EXT_ON = false both lines stay '0'.
 --
 -- Commands go to port 1 (uart_rxd, USB) unless a test says port 2 (ctl_rxd, XIAO).
--- Tests (the core starts with input G_INPUT; default 1 = JA-1, idle here):
---   default    'I' 3 (the internal generator) at 20 us, then the dual sine at G_FS_CODE /
---              G_PPM, no other command
---   commands   'I' 3; at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
+-- Tests (the core starts with input G_INPUT; default 1 = JA-1, idle here). In all but
+-- 'inputs' 'I' 3 (the internal generator) comes at 20 us, then at G_W0_US 'W' 0, because
+-- selecting the generator silences it; these two are not repeated below:
+--   default    the dual sine at G_FS_CODE / G_PPM, no other command
+--   commands   at 0.2 ms a command with a bad checksum, then 'R' G_CMD_RATE, then
 --              nine commands that must be rejected and change nothing: 'Q' 0 (unknown
---              letter), 'L' 128 and 'W' 6 (rejected by the generator), 'I' 0, 'I' 4,
+--              letter), 'L' 128 and 'W' 8 (rejected by the generator), 'I' 0, 'I' 4,
 --              'R' 6, 'B' 0 and 'B' 2^24 (rejected by the core), 'V' 0 (a command of
 --              older formats, gone); then 'B' 12345678, which must give one
 --              tst_go strobe with that length (what the board does with it is the board
 --              top's, tb_lock_monitor)
---   robust     'I' 3; 3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
+--   robust     3 x 'G' (one glitch each) 0.6 ms apart from G_GL_US; 'N' 1
 --              (non-audio) at G_NA_ON_US, 'N' 0 at G_NA_OFF_US
---   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 at
---              G_SW3_US; the button pressed at G_BTN_US (cycles 3 -> 1)
---   generator  'I' 3; at G_T_SINE_US 'W' 1, 'F' G_F_INC, 'L' 6; at G_T_K1_US 'K' 1; at
+--   inputs     both external sources on; input 1 from reset; 'I' 2 at G_SW2_US; 'I' 3 and
+--              'W' 0 at G_SW3_US; the button pressed at G_BTN_US (cycles 3 -> 1)
+--   generator  at G_T_SINE_US 'W' 1, 'F' G_F_INC, 'L' 6; at G_T_K1_US 'K' 1; at
 --              G_T_SIL_US 'K' 3, 'W' 5; at G_T_SWP_US 'E' G_SW_LO/G_SW_HI, 'S' 2^24 - 1,
 --              'W' 2; at G_T_WHT_US 'W' 3
---   ports      both command ports: 'I' 3 (port 1); at G_P_T1_US 'L' 6 on port 1 and 'K' 1
+--   ports      both command ports: at G_P_T1_US 'L' 6 on port 1 and 'K' 1
 --              on port 2 with identical timing (both frames complete on the same clock,
 --              both go to the generator); at G_P_T2_US 'W' 1 (port 1) and 'F' G_F_INC
 --              (port 2) half a byte later; at G_P_T3_US 'N' 0 (port 1) and a frame with a
 --              bad checksum (port 2) at the same time; 'T' on port 2 at G_P_T4_US and on
 --              port 1 at G_P_T5_US (status records on request)
---   eq         'I' 3; at G_EQ_T1_US 'Y' 0, which must be rejected before the first commit,
+--   eq         at G_EQ_T1_US 'Y' 0, which must be rejected before the first commit,
 --              and an EQ upload from G_EQ_FILE (written by the pre_config: one "letter data"
 --              per line): 'A', the 'D's, 'X'; then 'T'; then a short upload whose commit must
 --              be rejected ('A' 0, 'D', 'X'); 'Y' 0 with a fade, when the commit's change is
 --              over; 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets the EQ's size
+--   measure    'I' 16#13#, which must silence the dual sine; from G_BY_T1_US on the commands of
+--              G_EQ_FILE: a measurement sequence, others refused meanwhile, impulses, a
+--              sequence ended by 'I' 16#13#
 --   fir        'I' 16#13#, silence; at G_BY_T1_US the commands of G_EQ_FILE up to its first 'Y':
 --              a FIR upload, an EQ upload with the FIR as its source, 'Y' 0; at G_BY_T2_US
 --              white noise; at G_BY_T3_US the rest of the file, an upload of F1, and a long
@@ -58,9 +62,9 @@
 --   saturate   'I' 16#13#; the commands of G_EQ_FILE in five parts, each up to a 'T', from
 --              G_BY_T1_US on, G_SAT_US apart: two EQs that saturate, with noise and silence; a
 --              late sample (forced into the core); 'C'
---   mute       'I' 3; 'M' with mute on at G_MT_T1_US and off at G_MT_T2_US, both with fade
+--   mute       'M' with mute on at G_MT_T1_US and off at G_MT_T2_US, both with fade
 --              code G_MT_CODE, each followed by a 'T' whose record must show it at once
---   records    'I' 3; 'T' twice back to back at G_RQ_T1_US, while a periodic record is
+--   records    'T' twice back to back at G_RQ_T1_US, while a periodic record is
 --              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
 --              with the line idle
 -- In every test the core's `sens` port carries a byte pattern, with the number of `snap`
@@ -87,6 +91,7 @@ entity tb_selftest is
     G_INPUT     : natural := 1;
     G_CMD_RATE  : natural := 5;
     G_RUN_US    : natural := 11000;
+    G_W0_US     : natural := 20;
     G_GL_US     : natural := 6000;
     G_NA_ON_US  : natural := 8000;
     G_NA_OFF_US : natural := 14000;
@@ -507,6 +512,7 @@ begin
       send_cmd('I', 2);
       wait_until_us(G_SW3_US);
       send_cmd('I', 3);
+      send_cmd('W', 0);
       wait_until_us(G_BTN_US);
       btn_n <= '0';
       for i in 1 to 3 * 2 ** BTN_LOG2 loop
@@ -521,6 +527,8 @@ begin
     else
       wait_until_us(20);
       send_cmd('I', 3);
+      wait_until_us(G_W0_US);
+      send_cmd('W', 0);
       if run("default") then
         wait_until_us(G_RUN_US);
       elsif run("commands") then
@@ -529,7 +537,7 @@ begin
         send_cmd('R', G_CMD_RATE);
         send_cmd('Q', 0);
         send_cmd('L', 128);
-        send_cmd('W', 6);
+        send_cmd('W', 8);
         send_cmd('I', 0);
         send_cmd('I', 4);
         send_cmd('R', 6);
@@ -605,6 +613,11 @@ begin
         send_cmd('I', 3);
         send_cmd('W', 0);
         send_cmd('Y', 1);
+        wait_until_us(G_RUN_US);
+      elsif run("measure") then
+        send_cmd('I', 16#13#);
+        wait_until_us(G_BY_T1_US);
+        send_file;
         wait_until_us(G_RUN_US);
       elsif run("fir") then
         send_cmd('W', 5);

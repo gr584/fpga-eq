@@ -323,7 +323,7 @@ def test_noise_restart_reproduces():
 def test_command_validation():
     cases = [
         ("R", 0, True), ("R", 7, True), ("R", 8, False), ("R", 1 << 31, False),
-        ("W", 0, True), ("W", 5, True), ("W", 6, False), ("W", 1 << 16, False),
+        ("W", 0, True), ("W", 6, True), ("W", 7, False), ("W", 8, False), ("W", 1 << 16, False),
         ("F", 0, True), ("F", (1 << 31) - 1, True), ("F", 1 << 31, False), ("F", M32, False),
         ("L", 0, True), ("L", 127, True), ("L", 128, False), ("L", 1 << 24, False),
         ("S", 0, False), ("S", 1, True), ("S", (1 << 24) - 1, True), ("S", 1 << 24, False),
@@ -333,6 +333,9 @@ def test_command_validation():
         ("E", 40000 | (tm.SW_HI_MAX + 1) << 16, False),
         ("E", 40000 | 40000 << 16, False), ("E", 40001 | 40000 << 16, False),
         ("K", 0, True), ("K", 3, True), ("K", 4, False),
+        ("P", 0, False), ("P", 1, True), ("P", 65535, True), ("P", 1 << 16, False),
+        ("O", 1, True), ("O", 0x1FFFF, True), ("O", 0, False), ("O", 0x7C, False),
+        ("O", 1 << 17 | 1, False),
         ("Q", 0, False), ("I", 1, False), ("w", 1, False), ("\x00", 0, False),
     ]
     for letter, v, ok in cases:
@@ -371,6 +374,201 @@ def test_routing_and_silence():
     g.command("K", 3)
     g.command("W", tm.SILENCE)
     assert not frames(g, 50).any()
+
+
+# --------------------------------------------------------------------------------------
+# Impulses, the measurement sequence, the time limit
+
+
+def test_impulses():
+    g = tm.TestGen(3)
+    assert g.command("P", 2) and g.command("W", tm.IMPULSES)
+    y = frames(g, 700)
+    assert set(np.flatnonzero(y[:, 0])) == set(range(0, 700, 128))
+    assert np.array_equal(y[:, 0], y[:, 1]) and y[0, 0] == 1 << 22 and not y[:, 2].any()
+    # a new period from the next impulse on; W starts again with one
+    assert g.command("W", tm.IMPULSES)
+    frames(g, 10)
+    assert g.command("P", 1)
+    assert list(np.flatnonzero(frames(g, 300)[:, 0]) + 10) == [128, 192, 256]
+    # one tap m of a FIR (2^-17) on it is exactly 32 m
+    assert all(tm.IMPULSE * m % (1 << 17) == 0 and tm.IMPULSE * m >> 17 == 32 * m
+               for m in (-131072, -1, 1, 12345, 131071))
+
+
+def _measure(g: tm.TestGen) -> tuple[np.ndarray, list[tuple[int, int]]]:
+    """The whole sequence and its sweeps as (start, end)."""
+    y, sw = [], []
+    while g.running:
+        on = g.sweeping
+        if on and (not sw or sw[-1][1] != len(y)):
+            sw.append((len(y), len(y)))
+        y.append(g.frame())
+        if on:
+            sw[-1] = (sw[-1][0], len(y))
+    return np.array(y, dtype=np.int64), sw
+
+
+def test_sequence_shape():
+    """Gaps, channels, one start each at phase 0, the envelope, silence at the end."""
+    g = tm.TestGen(3)
+    lo, hi, step = 42000, 52000, (1 << 24) - 1
+    n = -(-(hi - lo) * (1 << 24) // step)
+    for c, v in (("L", 6), ("P", 5), ("E", lo | hi << 16), ("S", step), ("W", tm.SEQUENCE)):
+        assert g.command(c, v)
+    y, sw = _measure(g)
+    assert g.wave == tm.SILENCE and (g.count, g.seq_count, g.seg) == (4, 1, 3)
+    assert not frames(g, 500).any()
+    gap = 5 * 64
+    assert sw == [(gap + i * (gap + n + 256), (i + 1) * (gap + n + 256)) for i in range(4)]
+    assert len(y) == 5 * gap + 4 * (n + 256)
+    assert list(np.flatnonzero(y[:, 2])) == [a for a, _ in sw]
+    ref = tm.TestGen(3)                                  # the same sweep, without an envelope
+    for c, v in (("E", lo | 60000 << 16), ("S", step), ("W", tm.SWEEP)):
+        assert ref.command(c, v)
+    x = frames(ref, n)[:, 0]
+    for (a, b), (on_a, on_b) in zip(sw, ((1, 0), (0, 1), (1, 1), (1, 0))):
+        assert y[a:b, 0].any() == on_a and y[a:b, 1].any() == on_b
+        z = y[a:b, 0] if on_a else y[a:b, 1]
+        g_n = np.minimum(np.arange(n), 8192) / 8192
+        assert np.abs(z[:n] - 10 ** (-6 / 20) * x * g_n).max() < 60      # L: gain error 1e-5
+        fade = np.abs(z[n:]) / (tt.SINE_AMP * 10 ** (-6 / 20))
+        assert np.all(fade <= 1 - np.arange(1, 257) / 256 + 1e-4) and z[-1] == 0
+        assert np.array_equal(z[:n], (y[sw[0][0]:sw[0][1], 0])[:n])      # all alike
+    outside = np.ones(len(y), bool)
+    for a, b in sw:
+        outside[a:b] = False
+    assert not y[outside, :2].any()
+
+
+def _played(o: int, k: int) -> list[tuple[bool, bool]]:
+    """Which channels sound in each sweep of a sequence with 'O' o and 'K' k."""
+    g = tm.TestGen(3)
+    for c, v in (("L", 6), ("P", 1), ("E", 50000 | 50100 << 16), ("S", (1 << 24) - 1), ("K", k),
+                 ("O", o), ("W", tm.SEQUENCE)):
+        assert g.command(c, v)
+    y, sw = _measure(g)
+    return [(bool(y[a:b, 0].any()), bool(y[a:b, 1].any())) for a, b in sw]
+
+
+def test_sequence_patterns():
+    """Written out by hand: a 0 ends the pattern, 8 segments all play, 'K' applies on top."""
+    A, B, AB, NONE = (True, False), (False, True), (True, True), (False, False)
+    assert _played(0b01_00_10_01, 3) == [A, B]
+    assert _played(0b10_01_11_10_01_11_10_01, 3) == [A, B, AB, A, B, AB, A, B]
+    assert _played(0x79, 1) == [A, NONE, A, A]
+    assert _played(0x79, 2) == [NONE, B, B, NONE]
+    assert _played(0x79, 0) == [NONE] * 4
+
+
+@pytest.mark.parametrize("n", [1, 20, 201, 8192, 8193, 9000])
+def test_sequence_envelope(n):
+    """Every sample of a sweep of n samples against its gain, written out."""
+    g_n = [min(i, 8192) for i in range(n)]
+    x = max(g_n[-1] - 32, 0)
+    while True:
+        g_n.append(x)
+        if x == 0:
+            break
+        x = max(x - 32, 0)
+    assert len(g_n) - n == {1: 1, 20: 1, 201: 7, 8192: 256, 8193: 256, 9000: 256}[n]
+    g = tm.TestGen(3)
+    lo, step = 45000, (1 << 24) - 1
+    for c, v in (("E", lo | (lo + n - 1 or 1) << 16 if n > 1 else lo | (lo + 1) << 16),
+                 ("S", step), ("P", 1), ("O", 1 << 16 | 1), ("W", tm.SEQUENCE)):
+        assert g.command(c, v)
+    y, sw = _measure(g)
+    # step is just below one unit of 'E', so a span of d units takes d + 1 samples
+    got = y[sw[0][0]:sw[0][1], 0]
+    first = len(got) - (len(g_n) - n)
+    assert first == max(n, 2)
+    if n == 1:                                   # (one sample needs a larger step than 'S' has)
+        g_n = [0, 1, 0]
+    lam, p, want = lo << 24, 0, []
+    for i, gain in enumerate(g_n):
+        p = (p + tm.exp2_inc(lam)) & M32
+        want.append((tm.sine(p) * gain + 4096) >> 13)
+        if i < max(n, 2):
+            lam += step
+    assert got.tolist() == want
+
+
+def test_default_measurement_length():
+    """docs/eq-fir-design.md section 8: sweeps of 384,001 + 256 samples, 42.0 s in all."""
+    lo, hi = tm.sweep_q11(15, 48000), tm.sweep_q11(22000, 48000)
+    step = tm.sweep_step(lo, hi, 8.0, 48000)
+    assert (lo, hi, step) == (41689, 63231, 941184)
+    n = -(-(hi - lo) * (1 << 24) // step)
+    assert n == 384001
+    assert abs((5 * 1500 * 64 + 4 * (n + 256)) / 48000 - 42.0) < 0.05
+    assert tm.seq_options([1, 2, 3, 1]) == tm.PATTERN_DEFAULT == 0x79
+    f = tm.exp2_inc((lo << 24) + 8192 * step) / 2 ** 32 * 48000
+    assert abs(f - 17.5) < 0.1                          # the fade-in ends there
+
+
+def test_sequence_commands():
+    """What would change a running sequence, or make it too loud, is refused; W, R and silence()
+    end it."""
+    def start(loud=False):
+        g = tm.TestGen(3)
+        assert g.command("L", 6) and g.command("O", tm.PATTERN_DEFAULT | loud << 16)
+        assert g.command("W", tm.SEQUENCE)
+        frames(g, 20)
+        return g
+    g = start()
+    before = g.status()
+    for c, v in (("E", 40000 | 50000 << 16), ("S", 5), ("K", 3), ("P", 7), ("O", 1), ("L", 5),
+                 ("W", 8)):
+        assert not g.command(c, v)
+    assert g.status() == before and g.running
+    assert g.command("L", 9) and g.command("F", 5) and g.running
+    assert g.command("W", tm.SEQUENCE) and g.seq_count == 2
+    assert g.command("R", 3) and g.wave == tm.SILENCE and g.command("K", 1)
+    for end in (lambda g: g.command("W", tm.SINE), lambda g: g.silence()):
+        g = start()
+        end(g)
+        assert not g.running and g.command("S", 5)
+    assert start(loud=True).command("L", 0)
+    g = tm.TestGen(3)
+    assert not g.command("W", tm.SEQUENCE) and g.wave == tm.DUAL        # L 0
+
+
+def test_sweep_position_at_the_highest_edge():
+    """In a fade-out the position stays past the edge; at the highest one the increment can be
+    2^31, half the rate, and no more."""
+    assert max(tm.exp2_inc((tm.SW_HI_MAX << 24) + x) for x in (0, (1 << 24) - 2, (1 << 24) - 1)) \
+        == 1 << 31
+
+
+@pytest.mark.parametrize("wave", [w for w in range(8) if w != tm.SILENCE])
+def test_time_limit(wave):
+    g = tm.TestGen(3, limit_log2=10)
+    assert g.command("L", 6) and g.command("W", wave)
+    frames(g, 1023)
+    assert g.wave == wave and g.command("L", 6)         # an accepted command starts it again
+    frames(g, 1000)
+    assert not g.command("L", 200)                      # a refused one doesn't
+    frames(g, 23)
+    assert g.wave == wave
+    g.frame()
+    assert g.wave == tm.SILENCE and not frames(g, 50).any()
+
+
+def test_time_limit_every_command_restarts_it():
+    g = tm.TestGen(3, limit_log2=8)
+    assert g.command("W", tm.SINE)
+    assert {c for c, _ in tm.LIMIT_RESTARTS} == set("WFLSEKPOR")
+    for c, v in tm.LIMIT_RESTARTS:
+        frames(g, 255)
+        assert g.command(c, v) and g.wave == tm.SINE
+    frames(g, 255)
+    assert g.wave == tm.SINE
+    g.frame()
+    assert g.wave == tm.SILENCE
+
+
+def test_time_limit_is_minutes():
+    assert tm.TestGen().limit == 1 << 24 and round((1 << 24) / 48000 / 60, 1) == 5.8
 
 
 @pytest.mark.parametrize("name", ["dual_44k1", "sine_level_route", "noise", "no_pink"])

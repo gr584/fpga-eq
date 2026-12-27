@@ -4,7 +4,9 @@
  * the state a status record reports, and sends records every 21 ms and after each 'T'.
  *
  * Simulated: inputs 1 (optical) and 2 (coax) have nothing connected (no activity,
- * unlocked, muted); input 3, the test generator, locks at its rate. The clock is clock
+ * unlocked, muted); input 3, the test generator, locks at its rate, and selecting it
+ * silences the generator. A measurement sequence ends when its time is over; the FPGA's limit
+ * of 5.8 minutes without a generator command is not simulated. The clock is clock
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'; the first one after a reset must clear,
@@ -33,6 +35,9 @@
 #define READINGS         105        /* of each rail per record */
 #define OUT_BUF          (4 * FPGA_PACKET_LEN)
 #define CHANGE_US        100000     /* how long a change runs here */
+#define WAVE_SILENCE     5          /* 'W' */
+#define WAVE_SEQUENCE    7
+#define SEQ_ATTEN        6          /* least 'L' of a sequence that is not loud */
 #define PATH_WORD        12         /* an upload's word with the source in bits 17..16: low half of
                                      * channel A's stage 0, k = 6 */
 
@@ -52,6 +57,7 @@ static struct {
 } s_up;
 static int64_t s_change_until;
 static int64_t s_reset_us;           /* the last reset */
+static int64_t s_seq_until;          /* the end of the measurement sequence */
 static fpga_loss_log_t s_losses;     /* the FPGA's slots, and the one in the next record */
 static uint32_t s_loss_ptr;
 static uint8_t s_frame[FPGA_CMD_LEN];
@@ -72,10 +78,33 @@ static bool changing(void)
     return esp_timer_get_time() < s_change_until;
 }
 
+static bool seq_runs(void)
+{
+    if (s_st.wave == WAVE_SEQUENCE && esp_timer_get_time() >= s_seq_until) {
+        s_st.wave = WAVE_SILENCE;
+    }
+    return s_st.wave == WAVE_SEQUENCE;
+}
+
+/* 'W' 7: gaps before, between and after the sweeps of the pattern */
+static void seq_start(void)
+{
+    uint32_t n = 0;
+    while (n < 8 && (s_st.seq_pattern >> 2 * n & 3)) n++;
+    const double sweep = s_st.sw_step
+        ? (double)(s_st.sw_hi - s_st.sw_lo) * (1 << 24) / s_st.sw_step + 256 : 0;
+    const double frames = (n + 1) * 64.0 * s_st.gen_gap + n * sweep;
+    s_seq_until = esp_timer_get_time() + (int64_t)(frames / 48000 * 1e6);
+    s_st.seq_seg = (uint8_t)(n - 1);
+    s_st.seq_count++;
+    s_st.sw_count += n;
+}
+
 /* The fields that follow from the input and the source, as the hardware would show. */
 static void update_signal(void)
 {
     const bool gen = s_st.input_sel == FPGA_INPUT_GEN && s_st.src_rate != 0;
+    s_st.seq_run = seq_runs();
     s_st.src_on = s_st.src_rate != 0;
     s_st.rx_locked = gen;
     s_st.track_locked = gen;
@@ -90,7 +119,7 @@ static void update_signal(void)
         s_st.period = 0;
     }
     /* every waveform as if it were a sine of -1 dBFS; the EQ changes nothing here */
-    const double peak = gen && s_st.wave != 5 ? 7476354 * pow(10, -s_st.atten / 20.0) : 0;
+    const double peak = gen && s_st.wave != WAVE_SILENCE ? 7476354 * pow(10, -s_st.atten / 20.0) : 0;
     s_st.in_peak[0] = s_st.out_peak[0] = s_st.route_a ? (uint32_t)peak : 0;
     s_st.in_peak[1] = s_st.out_peak[1] = s_st.route_b ? (uint32_t)peak : 0;
     s_st.eq_change = changing();
@@ -162,6 +191,8 @@ static void reset_core(void)
     s_st.tap = FPGA_TAP_DRY;
     s_st.src = FPGA_SRC_DLY;
     s_st.latency = 1;
+    s_st.gen_gap = 1500;
+    s_st.seq_pattern = 0x79;
     s_up.open = false;
     s_change_until = 0;
     s_reset_us = esp_timer_get_time();
@@ -193,10 +224,12 @@ static bool exec(char c, uint32_t d)
     case 'I':
         if (d < 1 || d > 3) return false;
         s_st.input_sel = (uint8_t)d;
+        if (d == FPGA_INPUT_GEN) s_st.wave = WAVE_SILENCE;
         return true;
     case 'R':
         if (d > 5) return false;
         set_rate((uint8_t)d);
+        if (seq_runs()) s_st.wave = WAVE_SILENCE;
         return true;
     case 'U':
         s_st.ui_inc = d;
@@ -213,30 +246,40 @@ static bool exec(char c, uint32_t d)
         s_st.mute = d & 1;
         return true;
     case 'W':
-        if (d > 5) return false;
+        if (d > 7 || (d == WAVE_SEQUENCE && s_st.atten < SEQ_ATTEN && !s_st.seq_loud)) return false;
         s_st.wave = (uint8_t)d;
+        if (d == WAVE_SEQUENCE) seq_start();
+        return true;
+    case 'P':
+        if (d < 1 || d > 65535 || seq_runs()) return false;
+        s_st.gen_gap = (uint16_t)d;
+        return true;
+    case 'O':
+        if (d >> 17 || !(d & 3) || seq_runs()) return false;
+        s_st.seq_pattern = (uint16_t)d;
+        s_st.seq_loud = d >> 16;
         return true;
     case 'F':
         if (d >= 1u << 31) return false;
         s_st.f_inc = d;
         return true;
     case 'L':
-        if (d > 127) return false;
+        if (d > 127 || (d < SEQ_ATTEN && !s_st.seq_loud && seq_runs())) return false;
         s_st.atten = (uint8_t)d;
         return true;
     case 'S':
-        if (d < 1 || d >= 1u << 24) return false;
+        if (d < 1 || d >= 1u << 24 || seq_runs()) return false;
         s_st.sw_step = d;
         return true;
     case 'E': {
         const uint16_t lo = (uint16_t)d, hi = (uint16_t)(d >> 16);
-        if (!(lo >= 28672 && lo < hi && hi <= 63487)) return false;
+        if (!(lo >= 28672 && lo < hi && hi <= 63487) || seq_runs()) return false;
         s_st.sw_lo = lo;
         s_st.sw_hi = hi;
         return true;
     }
     case 'K':
-        if (d > 3) return false;
+        if (d > 3 || seq_runs()) return false;
         s_st.route_a = d & 1;
         s_st.route_b = d & 2;
         return true;
