@@ -381,8 +381,10 @@ changes between FIRs recorded and compared, a soak (step F10).
 [docs/uart-link.md](../docs/uart-link.md#test-signals)), a build with uncommitted changes on commit 5517d82:
 setup +0.445 ns (the enable of the status record's shift register, a net with 1,824 loads and one level
 of logic: routing), hold +0.015 ns, 7,989 LUTs (38.4 %), 10,981 registers, 36 block RAM tiles, 49 DSPs.
-Loaded into SRAM, not written to the flash. The full `host/selftest.py` with audio passes at every rate,
+Loaded into SRAM first. The full `host/selftest.py` with audio passes at every rate,
 the bit-exact checks with impulses and a short sequence included. With a throw-away script: the default
 measurement sequence (42 s, 15 Hz to 22 kHz), all 2,017,028 samples equal to the model on both channels;
 the time limit: a sine goes silent 2^24 samples (349.6 s) after the last command, to within one record.
-`esp32/host/check_api.py` passes with the XIAO's firmware unchanged.
+`esp32/host/check_api.py` passes with the XIAO's firmware unchanged. The clean build of commit 69aca4a has the
+same slacks; it was written to the flash and booted from it, and `--sensors`, `host/selftest.py` with audio at
+44.1 kHz and `check_api.py` pass again.
