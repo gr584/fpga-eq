@@ -98,7 +98,7 @@ over the UART.
 
 Checked on the board 2026-12-12: input 1 with no signal blinks the RGB green;
 `host/selftest.py --select 3` (the generator) turns it steady red and lights LD1 and LD2.
-Not checked yet: the RGB's blue, the button, LD2 with X501 unplugged.
+Not checked: the RGB's blue, LD2 with X501 unplugged, the button (not used, user decision 2026-12-27).
 
 ## Clock
 
@@ -367,5 +367,12 @@ from it, with the XIAO's firmware from the same commit; `esp32/host/check_api.py
 8,192 taps per channel, the path and tap commands, status format 10, [docs/eq-fir-design.md](../docs/eq-fir-design.md)),
 a build with uncommitted changes on commit 5d6c645: setup +1.558 ns (a counter's enable in the EQ's
 command layer), hold +0.025 ns, 7,765 LUTs (37.3 %), 10,856 registers, 36 block RAM tiles, 49 DSPs.
-Vivado's power estimate is 0.23 W for the FPGA (0.16 W dynamic, low confidence). **Not loaded into the
-board yet.** It needs the XIAO's firmware from the same commit (status format 10).
+Vivado's power estimate is 0.23 W for the FPGA (0.16 W dynamic, low confidence). The clean build of commit
+0b11a7b has the same slacks. The same day it was loaded into SRAM, not written to the flash, with the
+XIAO's firmware from the same commit (over Wi-Fi). The full `host/selftest.py` with audio passes at every
+rate, the bit-exact checks included, THD+N at worst -101.9 dB, no late sample;
+`esp32/host/check_api.py --lock-test` passes. **The FIR itself**, with a throw-away script: 8,192 random
+taps per channel loaded into each bank over USB (0.69 s), white noise past the resampler through F0, through
+F1, and through F0 and all 32 biquads: 48,000 samples each, equal to the model in every bit. Then
+written to the flash and booted from it; `--sensors` and `check_api.py --lock-test` pass again. Not done:
+changes between FIRs recorded and compared, a soak (step F10).

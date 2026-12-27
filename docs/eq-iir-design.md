@@ -1,7 +1,7 @@
 # IIR EQ for the Cmod A7 — biquad engine with crossfaded changes
 
 Status: **built, verified in simulation and on the Cmod A7. Since 2026-12-27 a FIR sits ahead of
-it** ([eq-fir-design.md](eq-fir-design.md), in simulation so far), which brought each bank an input
+it** ([eq-fir-design.md](eq-fir-design.md)), which brought each bank an input
 of its own, a third tap and more commands; that page describes them, this one the filters.
 [rtl/eq/eq_iir.vhd](../rtl/eq/eq_iir.vhd) (engine) and
 [rtl/eq/eq_ctl.vhd](../rtl/eq/eq_ctl.vhd) (commands), joined in
@@ -362,5 +362,5 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
 - The XIAO firmware chooses warm-up and fade per change ([3](#3-changes-bank-switches-bypass-crossfade));
   its filter design must reproduce `stage_words()` bit for bit (48-bit words), checked
   against the golden vectors of `model/eq_coef.py`.
-- The chain with the FIR has not run on the board yet
+- The chain with the FIR has had a first test on the board; the full bench test is step F10
   ([eq-fir-design.md](eq-fir-design.md)).

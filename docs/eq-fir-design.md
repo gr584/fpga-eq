@@ -1,6 +1,8 @@
 # FIR filter for the Cmod A7 — engine, path changes, commands, status format 10
 
-Status: **built and verified in simulation (steps F7 to F9, 2026-12-27), not on the board yet.**
+Status: **built (steps F7 to F9, 2026-12-27), verified in simulation and, in a first test, on the
+board** (noise through each FIR bank and all biquads, bit for bit;
+[cmoda7/README.md](../cmoda7/README.md#on-the-board)).
 FIR ([rtl/eq/eq_fir.vhd](../rtl/eq/eq_fir.vhd)), IIR ([eq_iir.vhd](../rtl/eq/eq_iir.vhd)) and
 commands ([eq_ctl.vhd](../rtl/eq/eq_ctl.vhd)), joined in
 [eq_block.vhd](../rtl/eq/eq_block.vhd), match the models
@@ -324,7 +326,7 @@ Unused bits of `A` and `Y` are ignored.
   logic, since only one word is in work at a time.
 - **Times** at 1 Mbaud, 70 µs per frame: FIR bank 9,218 frames, **0.645 s** (0.807 s with
   10 segments); IIR bank 1,026 frames, 72 ms.
-- **Button** (built; not checked on the board yet): a press of 1 s or longer sets a
+- **Button** (built and simulated; not used for now, so not checked on the board): a press of 1 s or longer sets a
   request for the dry tap with fade 10. The request goes to the command layer on a clock
   when the decoder is free, no frame is taken and no change runs, so it is always accepted;
   the arbiter takes no frame on that clock. It outlives the release, a reset clears it, and
