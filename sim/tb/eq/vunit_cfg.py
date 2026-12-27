@@ -1,8 +1,8 @@
-"""VUnit configurations for the Cmod A7's IIR EQ (called from sim/run.py): the engine
-testbench tb_eq_iir and the command-layer testbench tb_eq_block.
+"""VUnit configurations for the Cmod A7's EQ (called from sim/run.py): the IIR engine's
+testbench tb_eq_iir, the command layer's tb_eq_block and the FIR engine's tb_eq_fir.
 
-Each configuration's vector file comes from the bit-exact model (model/eq_iir.py),
-written into the test's output_path by a pre_config hook.
+Each configuration's vector file comes from the bit-exact model (model/eq_iir.py,
+model/eq_fir.py), written into the test's output_path by a pre_config hook.
 
 tb_eq_iir replays it through rtl/eq/eq_iir.vhd and checks every output sample, the
 latency, busy and the change status (cur_bank, cur_byp, sw_busy). Requests come in the
@@ -33,6 +33,22 @@ Verdicts, status and samples come from model.eq_iir.EqCtl on top of EqIir.
 
     small      G_STAGE_LOG2 = 1 (64 words per bank), many random uploads
     full       G_STAGE_LOG2 = 5 (1024 words, as on the board), real EQs
+
+tb_eq_fir replays samples, tap writes and resets through rtl/eq/eq_fir.vhd and checks every
+result, delay tap and output clock (S x 2^n: S segments of 2^n taps per channel):
+
+    small      2 x 32: random taps, samples and delays; taps written between samples, just
+               before, during and after the MAC run (only the results of the bank written
+               during it don't count); resets between samples and at every clock of a
+               sample, the first sample at every critical clock of the history's clear
+    tiny       2 x 2, the same
+    odd        3 x 16, the same: a segment count that is not a power of two
+    ten        10 x 16, the same: the longest lane sum
+    limits     2 x 32: the largest result the sum rule allows, both signs, the largest
+               product, and sums that wrap
+    impulse    2 x 32: an impulse of 2^22 gives every tap back as m * 2^22
+    full       8 x 1024, as on the board: 8,192 + 300 samples, so every tap meets a sample;
+               nearly every result of F1's channel B wraps, in one lane alone, too
 """
 
 from __future__ import annotations
@@ -41,6 +57,7 @@ import math
 import random
 from pathlib import Path
 
+from model import eq_fir as fir
 from model import eq_iir as eq
 from model.eq_iir import Request as Rq
 
@@ -436,6 +453,193 @@ def _block_pre(sl: int, seed: int):
     return pre
 
 
+# --- tb_eq_fir: the FIR engine --------------------------------------------------------------
+
+FIR_FILE = "fir_vectors.txt"
+M_MIN, M_MAX = -(1 << 17), (1 << 17) - 1
+
+
+class _FirScript:
+    """Builds tb_eq_fir's vector file; the results come from the model."""
+
+    def __init__(self, seg_log2: int, segs: int, seed: int):
+        self.seg = 1 << seg_log2
+        self.n = segs << seg_log2
+        self.m = fir.EqFir(self.n)
+        self.rng = random.Random(seed)
+        self.lines: list[str] = []
+        self.ys: list[list] = []            # y[bank][ch] of every sample
+        self.after: list[tuple] = []        # writes during the next sample
+
+    def write(self, bank: int, tap: int, m: int, when: str = "idle") -> None:
+        """when: idle; early (just before the next sample's MAC run); run (at a random clock
+        of the next sample from its MAC run on); reset."""
+        self.lines.append(f"{dict(idle=0, run=1, early=2, reset=6)[when]} {bank} {tap} {m}")
+        if when == "run":
+            self.after.append((bank, tap, m))
+        else:
+            self.m.write(bank, tap, m)
+        if when == "reset":
+            self.m.reset()
+
+    def load(self, bank: int, ma, mb) -> None:
+        for i, m in enumerate([*ma, *mb]):
+            self.write(bank, i, int(m))
+
+    def sample(self, a: int, b: int, d=(0, 0, 0, 0)) -> None:
+        y, dly = self.m.sample(a, b, (d[:2], d[2:]))
+        for w in self.after:
+            self.m.write(*w)
+        self.after = []
+        flat = [v for k in (0, 1) for v in y[k]]
+        self.lines.append(" ".join(map(str, [3, a, b, *d,
+                                             *(x for v in flat for x in (v >> 32, _s32(v))),
+                                             *(v for k in (0, 1) for v in dly[k])])))
+        self.ys.append(y)
+
+    def reset(self, n: int = 1) -> None:
+        self.m.reset()
+        self.lines.append(f"4 {n}")
+
+    def reset_during(self, a: int, b: int, d, t: int, n: int = 1) -> None:
+        self.m.reset()
+        self.lines.append(" ".join(map(str, [5, a, b, *d, t, n])))
+
+    def idle(self, n: int) -> None:
+        self.lines.append(f"7 {n}")
+
+    # random values
+    def tap(self) -> int:
+        r = self.rng
+        return r.randint(M_MIN, M_MAX) if r.random() < 0.9 else r.choice([M_MIN, M_MAX, 0, 1, -1])
+
+    def x(self) -> int:
+        r = self.rng
+        return r.randint(-FS_MAX - 1, FS_MAX) if r.random() < 0.9 else r.choice([-FS_MAX - 1, FS_MAX, 0])
+
+    def d(self) -> list[int]:
+        r = self.rng
+        edge = [0, 1, self.seg - 1, self.seg, self.n - self.seg, self.n - 1]
+        return [r.randrange(self.n) if r.random() < 0.7 else r.choice(edge) for _ in range(4)]
+
+
+def _fir_random(s: _FirScript) -> None:
+    rng = s.rng
+    lat = s.seg + 66
+    for _ in range(s.n + 2):                            # start contents: every tap 0
+        s.sample(s.x(), s.x(), s.d())
+    s.reset(3)
+    for bank in (0, 1):
+        s.load(bank, [s.tap() for _ in range(s.n)], [s.tap() for _ in range(s.n)])
+    for blk in range(12):
+        for i in range(s.n + rng.randint(10, 60)):      # the history fills up in every block
+            r = rng.random()
+            if r < 0.15:
+                bank = rng.randrange(2)
+                for _ in range(rng.randint(1, 8)):
+                    s.write(bank, rng.randrange(2 * s.n), s.tap(), "run")
+            elif r < 0.25:
+                for _ in range(rng.randint(1, 5)):
+                    # low rows are read first: the tightest case for a write before the run
+                    row = rng.choice([0, 0, 1, rng.randrange(s.seg)])
+                    s.write(rng.randrange(2), rng.randrange(2 * s.n // s.seg) * s.seg + row,
+                            s.tap(), "early")
+            elif r < 0.35:
+                s.write(rng.randrange(2), rng.randrange(2 * s.n), s.tap())
+            s.sample(s.x(), s.x(), s.d())
+        if blk % 4 == 0:
+            s.reset(rng.randint(1, 3))
+        elif blk % 4 == 1:
+            s.write(rng.randrange(2), rng.randrange(2 * s.n), s.tap(), "reset")
+        elif blk % 4 == 2:
+            for t in range(1 + blk // 4, lat, 3):       # three blocks: every clock of a sample
+                s.reset_during(s.x(), s.x(), s.d(), t, rng.randint(1, 2))
+                for _ in range(rng.randint(0, 3)):
+                    s.sample(s.x(), s.x(), s.d())
+
+
+    # the clear ends at clock t of the first sample, on the very row that a delay tap reads
+    for t in range(1, min(9, s.seg)):
+        for _ in range(s.n + 2):
+            s.sample(s.x(), s.x(), s.d())
+        s.reset()
+        s.idle(s.seg - 1 - t)
+        s.sample(s.x(), s.x(), [s.seg * rng.randrange(1, s.n // s.seg + 1) - 1 for _ in range(4)])
+    for _ in range(s.n + 2):
+        s.sample(s.x(), s.x(), s.d())
+
+
+def _fir_limits(s: _FirScript) -> None:
+    rng = s.rng
+    lim = fir.SUM_LIMIT - 1
+    big = [M_MAX if i % 3 else -M_MAX for i in range(lim // M_MAX)]
+    m0 = big + [lim % M_MAX] + [0] * (s.n - len(big) - 1)
+    m0 = [rng.sample(m0, s.n), rng.sample(m0, s.n)]
+    m1 = [[M_MIN + (rng.randrange(1 << 12) if k % 4 else 0) for k in range(s.n)] for _ in range(2)]
+    s.load(0, *m0)
+    s.load(1, *m1)
+    s.sample(0, 0)                                      # the first one is not stored
+    for sign in (1, -1, 1):
+        for i in range(s.n):                            # oldest first: x[n - k] has m[k]'s sign
+            k = s.n - 1 - i
+            x = [-FS_MAX - 1 if m0[ch][k] * sign < 0 else FS_MAX for ch in (0, 1)]
+            s.sample(*x, s.d())
+    for _ in range(2 * s.n):
+        s.sample(-FS_MAX - 1, -FS_MAX - 1, s.d())
+    top = max(abs(v) for y in s.ys for v in y[0])
+    assert top > (lim << 23) - (1 << 22), "the sum rule's largest result was not reached"
+    assert sum(m1[0]) * (-FS_MAX - 1) >= 1 << (fir.SUM_W - 1), "nothing wrapped"
+
+
+def _fir_impulse(s: _FirScript) -> None:
+    taps = [[[s.tap() for _ in range(s.n)] for _ in range(2)] for _ in range(2)]
+    for bank in (0, 1):
+        s.load(bank, *taps[bank])
+    s.sample(0, 0)
+    for _ in range(2):
+        for i in range(s.n + 5):
+            s.sample(*[1 << 22 if i == 0 else 0] * 2, [i % s.n] * 4)
+        got = s.ys[-(s.n + 5):]
+        assert all(got[i][k][c] == taps[k][c][i] << 22
+                   for i in range(s.n) for k in (0, 1) for c in (0, 1))
+
+
+def _fir_full(s: _FirScript) -> None:
+    """Channel B of F1 has only negative taps and B's samples are all negative: a lane's own sum
+    then reaches 2^49, more than the 48 bits of a DSP's accumulator."""
+    rng = s.rng
+    r18 = lambda: rng.randint(M_MIN, M_MAX)             # noqa: E731
+    s.load(0, [r18() for _ in range(s.n)], [r18() for _ in range(s.n)])
+    s.load(1, [r18() >> 3 for _ in range(s.n)], [rng.randint(M_MIN, M_MIN // 2) for _ in range(s.n)])
+    for i in range(s.n + 300):
+        if i >= s.n + 200 and i % 10 == 0:              # an upload into F1 while F0 plays
+            for _ in range(20):
+                s.write(1, rng.randrange(2 * s.n), r18(), "run")
+        s.sample(rng.randint(-FS_MAX - 1, FS_MAX), rng.randint(-FS_MAX - 1, -FS_MAX // 2), s.d())
+
+
+# name: (scenario, G_SEG_LOG2, G_SEGS, G_GAP, seed)
+FIR_CONFIGS = {
+    "small": (_fir_random, 5, 2, 10, 21),
+    "tiny": (_fir_random, 1, 2, 2, 22),
+    "odd": (_fir_random, 4, 3, 5, 23),
+    "ten": (_fir_random, 4, 10, 3, 24),
+    "limits": (_fir_limits, 5, 2, 2, 25),
+    "impulse": (_fir_impulse, 5, 2, 2, 26),
+    "full": (_fir_full, 10, 8, 1, 27),
+}
+
+
+def _fir_pre(scen, seg_log2: int, segs: int, seed: int):
+    def pre(output_path: str) -> bool:
+        s = _FirScript(seg_log2, segs, seed)
+        scen(s)
+        (Path(output_path) / FIR_FILE).write_text("\n".join(s.lines) + "\n")
+        print(f"tb_eq_fir: {len(s.ys)} samples, {segs} x {s.seg} taps per channel")
+        return True
+    return pre
+
+
 def configure(vu, lib, root):
     tb = lib.test_bench("tb_eq_iir")
     for name, (scen, sl, byp, gap, seed) in CONFIGS.items():
@@ -447,3 +651,9 @@ def configure(vu, lib, root):
     for name, sl, seed in (("small", 1, 11), ("full", 5, 12)):
         tb.add_config(name=name, generics=dict(G_FILE=BLOCK_FILE, G_STAGE_LOG2=sl, G_SEED=seed),
                       pre_config=_block_pre(sl, seed))
+    tb = lib.test_bench("tb_eq_fir")
+    for name, (scen, seg_log2, segs, gap, seed) in FIR_CONFIGS.items():
+        tb.add_config(name=name,
+                      generics=dict(G_FILE=FIR_FILE, G_SEG_LOG2=seg_log2, G_SEGS=segs, G_GAP=gap,
+                                    G_SEED=seed),
+                      pre_config=_fir_pre(scen, seg_log2, segs, seed))

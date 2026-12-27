@@ -231,7 +231,7 @@ no longer occurs). The frame formats are in
 **Room in the XC7A35T:** the clock-plan-D build with the EQ and its commands uses 4,681
 of 20,800 LUTs (22.5 %), 9.5 of 50 block RAM tiles and 16 of 90 DSP48E1 (2026-12-12,
 [cmoda7/README.md](../cmoda7/README.md#results)). The FIR filters are planned in the
-rest ([eq-fir-design.md](eq-fir-design.md#resources-estimate)). With a FIR calibration, up to
+rest ([eq-fir-design.md](eq-fir-design.md#resources)). With a FIR calibration, up to
 12 of the 32 biquads per channel belong to the calibration (written by the PC tool) and at
 least 20 stay for the page's bands ([fir-plan.md](fir-plan.md#31-what-corrects-what); proposed,
 not decided).

@@ -1,8 +1,8 @@
 """Bit-exact model of the FIR ahead of the IIR EQ and of the whole chain with its commands.
 
-Spec: docs/eq-fir-design.md. Where that page and this model differ, the model wins. The RTL
-follows in steps F8 (rtl/eq/eq_fir.vhd) and F9 (the chain); until then the hardware is
-model/eq_iir.py's EqIir and EqCtl alone. Quantization, the upload's words and the responses
+Spec: docs/eq-fir-design.md. Where that page and this model differ, the model wins. EqFir is
+rtl/eq/eq_fir.vhd (step F8, tested by tb_eq_fir); the rest follows in step F9, and until then
+the hardware on the board is model/eq_iir.py's EqIir and EqCtl alone. Quantization, the upload's words and the responses
 are in model/fir_coef.py.
 
     EqFir      the FIR engine: one sample history, two coefficient banks F0 and F1, always

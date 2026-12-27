@@ -54,9 +54,9 @@ and 6): an Artix-7 XC7A35T with room for FIR filters next to the receiver, resam
 
 Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.625 /
 362.5 MHz, setup +2.791 ns). The FIR is specified in
-[eq-fir-design.md](eq-fir-design.md#resources-estimate): 8,192 taps per channel would bring
-the design of 2026-12-26 to about 36 of 50 block RAM tiles, 49 of 90 DSP48E1 and 7,100–7,900
-LUTs (34–38 %) (estimate).
+[eq-fir-design.md](eq-fir-design.md#resources): 8,192 taps per channel would bring
+the design of 2026-12-26 to 36 of 50 block RAM tiles, 49 of 90 DSP48E1 and about 7,500–8,300
+LUTs (36–40 %) (estimate).
 
 ## 2. The board
 
@@ -163,6 +163,7 @@ of the memories by itself:
 | `rtl/testgen/testgen.vhd` | the sine and exponent ROMs land in block RAM; the 256 × 23 constants ROM and the 16 × 26 pink-noise RAM stay in LUTs, the better choice on the Artix |
 | `rtl/asrc/asrc_coef_rom.vhd` | both read ports' 2560 × 18 ROM lands in block RAM |
 | `rtl/eq/eq_iir.vhd` | both memories (1024 × 48 and 1024 × 92) land in block RAM (4.5 tiles) |
+| `rtl/eq/eq_fir.vhd` | the 1024 × 384 history takes 11 RAMB36, each of the 32 coefficient memories (1024 × 18) one RAMB18; each multiplier with its accumulator is one DSP48E1 (2026-12-27) |
 
 - **Keep a register of the design's own after a block RAM that feeds a DSP slice.**
   Vivado folds a memory's read register into the DSP slices' A/B input registers when it

@@ -357,3 +357,6 @@ resets. 75 losses within about 10 ms, with no record between them: the last 32 w
 same 32 again; an FPGA configured again was logged with its counters from before.
 `esp32/host/check_api.py --lock-test` and the full `host/selftest.py` with audio at every rate pass, the
 bit-exact checks included, THD+N -101.9 to -110.5 dB, no record lost.
+2026-12-27: the clean build of commit 03927ef has the same slacks. It was written to the flash and booted
+from it, with the XIAO's firmware from the same commit; `esp32/host/check_api.py --lock-test` and
+`host/selftest.py` with audio at 44.1 kHz pass again.
