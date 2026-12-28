@@ -388,6 +388,10 @@ the time limit: a sine goes silent 2^24 samples (349.6 s) after the last command
 same slacks; it was written to the flash and booted from it, and `--sensors`, `host/selftest.py` with audio at
 44.1 kHz and `check_api.py` pass again.
 
+2026-12-27, **the measurement tool** (step F3, [`host/measure_bench.py`](../host/measure_bench.py)) finds the
+filters loaded into the box, build 69aca4a, within 0.0000 dB and 0.03 µs; results in
+[docs/measurement.md](../docs/measurement.md#test-results).
+
 2026-12-27, **the FIR's bench test** (step F10, [`host/fir_bench.py`](../host/fir_bench.py)) with build
 69aca4a from the flash: the 16,384 taps of each bank read back through impulses, with small random taps
 and with the largest ones; white noise through every kind of path change, equal to the model in every

@@ -19,3 +19,6 @@ cmoda7/build/
 
 # Data of soak runs (host/soak.py --data)
 soak_runs/
+
+# Recordings of the speakers and the room (host/measure.py)
+measurements/

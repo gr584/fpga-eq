@@ -276,7 +276,8 @@ Frames per sweep = ceil((hi − lo) × 2^24 / S); the shortest 20 Hz–20 kHz sw
 
 `W` 7 plays single sweeps with silence around them, for measurements with a microphone: a gap,
 then for each segment of `O` a sweep and another gap, then it goes to silence (`W` 5). It never
-repeats. The reasons: [eq-fir-design.md](eq-fir-design.md#8-test-generator-and-resampler-bypass).
+repeats. The reasons: [eq-fir-design.md](eq-fir-design.md#8-test-generator-and-resampler-bypass). The
+tool that plays, records and evaluates it: [measurement.md](measurement.md).
 
 - **Segments:** 2 bits each in `O`, the first in b1..0: 1 = A, 2 = B, 3 = both channels, 0 = the
   end; up to 8 (`seq_options()`). After a reset 0x79: A, B, both, A. `K` applies on top.

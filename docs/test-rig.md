@@ -165,6 +165,8 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
   (one ALSA period plus the network), so `selftest.py` marks each capture at least
   0.3 s after its last command. `--juli-host` and `--juli-user` override the test
   bed's address and login.
+- **`host/measure.py --juli`** and **`host/measure_bench.py`** use the Juli@ as a perfect
+  microphone for the measurement tool ([measurement.md](measurement.md#test-results)).
 - **Why the recording can stand in for the FPGA's own output:** on 2026-12-04 a 48 min
   soak with the retired MAX1000 found the Juli@ recording equal to the FPGA's output
   stream bit for bit (138 million stereo samples, no AK4114 error), which is why the
