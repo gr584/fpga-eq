@@ -374,8 +374,7 @@ rate, the bit-exact checks included, THD+N at worst -101.9 dB, no late sample;
 `esp32/host/check_api.py --lock-test` passes. **The FIR itself**, with a throw-away script: 8,192 random
 taps per channel loaded into each bank over USB (0.69 s), white noise past the resampler through F0, through
 F1, and through F0 and all 32 biquads: 48,000 samples each, equal to the model in every bit. Then
-written to the flash and booted from it; `--sensors` and `check_api.py --lock-test` pass again. Not done:
-changes between FIRs recorded and compared, a soak (step F10).
+written to the flash and booted from it; `--sensors` and `check_api.py --lock-test` pass again.
 
 2026-12-27, **the generator's impulses and measurement sequence** (step F2,
 [docs/uart-link.md](../docs/uart-link.md#test-signals)), a build with uncommitted changes on commit 5517d82:
@@ -388,3 +387,15 @@ the time limit: a sine goes silent 2^24 samples (349.6 s) after the last command
 `esp32/host/check_api.py` passes with the XIAO's firmware unchanged. The clean build of commit 69aca4a has the
 same slacks; it was written to the flash and booted from it, and `--sensors`, `host/selftest.py` with audio at
 44.1 kHz and `check_api.py` pass again.
+
+2026-12-27, **the FIR's bench test** (step F10, [`host/fir_bench.py`](../host/fir_bench.py)) with build
+69aca4a from the flash: the 16,384 taps of each bank read back through impulses, with small random taps
+and with the largest ones; white noise through every kind of path change, equal to the model in every
+sample; 11 damaged or impossible uploads and commands refused, the sound unchanged; an EQ through the XIAO in
+the middle of a FIR upload over USB. **An hour of random changes** (`--soak 1 --seed 2`): 172,582,811
+samples and 1,715 changes equal to the model, no lock loss, the saturation counters as the model's
+(9,102,715 samples at the output, 11,801,923 at a node). The hour before it (seed 1: 171,895,097 samples and
+1,755 changes equal) ended in a fault of the test itself: after a timeout of the XIAO's Wi-Fi it set itself
+up again and cleared the board's counters while the old noise still ran out of the FIR, so the board had
+counted 591 saturated samples more. Not measured: the time from the box's input to its output (input 2 is
+not wired).

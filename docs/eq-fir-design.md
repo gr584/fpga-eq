@@ -10,7 +10,9 @@ commands ([eq_ctl.vhd](../rtl/eq/eq_ctl.vhd)), joined in
 the whole design is placed and routed ([4](#resources)). The
 [resampler bypass](#8-test-generator-and-resampler-bypass) has run on the board since
 2026-12-26, the [generator's additions](#8-test-generator-and-resampler-bypass) (step F2) are built
-since 2026-12-27. **Not done:** the bench test with a FIR (F10).
+since 2026-12-27. The bench test (step F10) passed on the board the same day
+([10](#10-tests)); **not done** of it: the time from the box's input to its output, which needs
+input 2.
 Step F0 of [fir-plan.md](fir-plan.md#10-work-plan), 2026-12-26. It fixes what steps F2 and F7–F10 build. The reasons for the approach, the
 measurement and the filter design are in the plan; where the two differ, this page wins
 ([differences](#11-differences-from-the-plan)). Where this page and the model differ, the
@@ -499,9 +501,23 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
   - `tb_selftest` `measure`: a sequence and impulses over the UART, bit for bit; `I` 0x13 silences
     the generator and ends a sequence; the record's fields. `default`: `I` 3 silences it too.
   - `W` 8 is now the example of a refused waveform.
-- **Bench (F10):** the tap RAM read back through impulses; noise through a known FIR and
-  IIR bit for bit, with the resampler bypass; changes recorded and compared; an hour of random changes. The latency
-  check needs input 2, so F1.
+- **Bench (F10,** done 2026-12-27 except the latency; [host/fir_bench.py](../host/fir_bench.py),
+  results in [cmoda7/README.md](../cmoda7/README.md#on-the-board)): past the resampler, so that the
+  input is known bit for bit, every recorded sample equals the model:
+  - the tap RAM read back through impulses, both banks, with small random taps everywhere and with
+    the largest ones;
+  - white noise through FIR and IIR, and on through every kind of change: FIR, delays, EQ with
+    warm-up or handoff, taps, each with its crossfade. The model for this is
+    [model/eq_fast.py](../model/eq_fast.py), `Chain` in 64-bit arithmetic, about 30 times faster
+    than real time and tested against `Chain`;
+  - damaged, short, too loud and misdirected uploads refused, with the sound unchanged; an EQ
+    through the XIAO in the middle of a FIR upload over USB;
+  - an hour of random changes (`--soak 1`).
+
+  **Latency:** no sample is lost or repeated in any change, so every tap, source and preset has the
+  same latency apart from its D, and a change of D moves it by exactly that. Not measured yet: the
+  time from the box's input to its output, and that it is the same after every relock and power-up.
+  That needs input 2 (step F1).
 
 ## 11. Differences from the plan
 

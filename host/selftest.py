@@ -4,6 +4,7 @@
     uv run python host/selftest.py --rates 44.1k,96k   # switch the internal source, test each
     uv run python host/selftest.py --rates 48k --ppm -300 --seconds 5
     uv run python host/selftest.py --rates off,44.1k   # line dead (expect unlock), relock
+    uv run python host/selftest.py --rates 48k --fir   # the FIR's bench too (fir_bench.py)
     uv run python host/selftest.py --no-gen            # skip the generator waveform checks
     uv run python host/selftest.py --no-eq             # skip the EQ command checks
     uv run python host/selftest.py --no-mute           # skip the mute checks
@@ -264,7 +265,13 @@ class WifiLink(Link):
         k = self.api("GET", "/api/status")[1]["link"]
         return k["records_lost"], k["crc_errors"] + k["wrong_format"]
 
+    CHUNK = 1000                            # commands per request; the XIAO takes 1,100
+
     def send_raw(self, frames: bytes) -> None:
+        for i in range(0, len(frames), 7 * self.CHUNK):
+            self._post(frames[i:i + 7 * self.CHUNK])
+
+    def _post(self, frames: bytes) -> None:
         cmds = [[chr(f[1]), int.from_bytes(f[2:6], "little")]
                 for f in (frames[i:i + 7] for i in range(0, len(frames), 7))]
         end = time.monotonic() + 2.0
@@ -1390,6 +1397,9 @@ def main() -> int:
                     help="at the end: resampler bypassed, the recording equal to the models bit "
                          "for bit (default on; input 3; needs the audio)")
     ap.add_argument("--exact-seconds", type=float, default=2.0, help="length of each such run")
+    ap.add_argument("--fir", action="store_true",
+                    help="at the end: the FIR's bench too (host/fir_bench.py, about a minute; "
+                         "input 3, needs the audio and USB)")
     ap.add_argument("--audio", action=argparse.BooleanOptionalAction, default=True,
                     help="record the output on the test bed's Juli@ (default on; --no-audio: "
                          "status checks only)")
@@ -1416,6 +1426,8 @@ def main() -> int:
     ap.add_argument("--save", default=None, help="directory for .npz captures")
     ap.add_argument("-q", "--quiet", action="store_true", help="fewer status lines")
     args = ap.parse_args()
+    if args.fir and (not args.audio or args.input != 3 or args.wifi):
+        ap.error("--fir needs the audio, input 3 and USB")
 
     if args.wifi:
         print(f"through the XIAO at {args.wifi}")
@@ -1491,6 +1503,9 @@ def main() -> int:
             results[name] = run_rate(link, rec, name, args)
         if args.exact and rec is not None:
             results["exact"] = exact_checks(link, rec, args)
+        if args.fir:
+            import fir_bench  # noqa: PLC0415
+            results["FIR"] = fir_bench.bench(link, rec)
         print("== summary: " + ", ".join(f"{k} {'PASS' if v else 'FAIL'}" for k, v in results.items()))
         return 0 if all(results.values()) else 1
     finally:

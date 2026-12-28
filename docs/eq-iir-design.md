@@ -362,5 +362,5 @@ click); handoff with a 40 dB warm-up and fade 1024 −82 dBFS, with an 80 dB war
 - The XIAO firmware chooses warm-up and fade per change ([3](#3-changes-bank-switches-bypass-crossfade));
   its filter design must reproduce `stage_words()` bit for bit (48-bit words), checked
   against the golden vectors of `model/eq_coef.py`.
-- The chain with the FIR has had a first test on the board; the full bench test is step F10
-  ([eq-fir-design.md](eq-fir-design.md)).
+- The chain with the FIR passed its bench test on the board, an hour of random changes included
+  (step F10, 2026-12-27; [eq-fir-design.md](eq-fir-design.md#10-tests)).

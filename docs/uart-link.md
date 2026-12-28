@@ -52,6 +52,7 @@ uv run python host/selftest.py --no-gen --no-robust --no-eq   # dual sine checks
 uv run python host/selftest.py --no-audio                     # status checks only, no Juli@
 uv run python host/selftest.py --input 1                      # external source on input 1 (JA-1)
 uv run python host/selftest.py --input 2 --seconds 5          # external source on input 2 (DIP 21)
+uv run python host/selftest.py --rates 48k --fir              # the FIR's bench too
 uv run python host/selftest.py --sensors                      # only the board sensors
 uv run python host/selftest.py --lock-test                    # drop the PLL's lock on purpose
 uv run python host/selftest.py --wifi --rates 48k             # the board without USB, through the XIAO
@@ -125,6 +126,12 @@ noise through an EQ that uses all 32 biquads of both channels, each a different 
 `model/eq_iir.py`; `--exact-seconds` (2) long each, the sequence 2.6 s. Every run starts from silence, the one
 through the EQ with cleared filters, so that model and hardware start in the same state.
 `--select 3 --asrc-bypass` only selects this path.
+
+`--fir` adds the FIR's bench ([`host/fir_bench.py`](../host/fir_bench.py), about a minute, also on its
+own): the taps read back through impulses, white noise followed through every kind of path change, and
+refused uploads, all bit for bit ([eq-fir-design.md](eq-fir-design.md#10-tests)). `host/fir_bench.py
+--soak 1` does an hour of random changes. [`host/fir_load.py`](../host/fir_load.py) is for use: it loads
+filters from WAV, `.npy` or text files, with an EQ behind them if wanted, and plays them.
 
 `--sensors` only checks the board sensors in the status record ([below](#record-format)):
 supplies (the lowest and highest reading of the window must be within the limits),
