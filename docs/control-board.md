@@ -414,6 +414,15 @@ second, and the lowest since the XIAO started) are in `GET /api/status` (`xiao.r
   load the averaging did not clearly help: 83 mV (median; from 28 to 196 mV), with six readings below
   3.2 V, down to 3.192 V, while the FPGA read that rail at 3.280 V or more. Four minutes of
   load are too short for more than that.
+- **A third night without a loss** (2026-12-27 23:56 to 2026-12-28 08:00, FPGA build 69aca4a with the
+  FIR, on the PC's USB, quiet hours and hours of load in turn): in 8 h 4 min no lock loss, no dip on
+  the lock wire, no watchdog reset, none of 1,363,754 records lost, and no error in 29,040 s of
+  checked audio; VCCAUX's average stayed near 1.795 V. The FPGA had then run 15 h 4 min since its
+  configuration without a loss. The soak still ended with FAIL, for two events in the hours of
+  load: one poll failed on this PC (Windows had no free socket address), and one of the 720 EQ
+  uploads, sent through the XIAO, timed out and was not committed. The EQ in use played on, and the
+  next upload worked. Why it timed out is not known; the XIAO's answers often take seconds under
+  this load.
 
 ### D0 on GND (until 2026-12-25)
 
