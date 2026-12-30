@@ -246,7 +246,7 @@ def main() -> int:
         stt.eq_wait(link, 5.0)
         stt.eq_reset(link, stt.EqBoard(link.status))
         link.send("I", pr.INPUT_GEN_BYPASS if first.asrc_byp else first.input_sel)
-        link.send("M", pr.mute_data(first.mute))
+        stt.mute_as(link, first)
         link.pump(0.1)
 
 

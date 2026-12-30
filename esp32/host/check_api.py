@@ -9,6 +9,7 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the command frames the firmware sends equal selftest_proto.command();
 - PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests; the bypass
   can't go off before the first upload after a reset;
+- the settings: import, export, the EQ alone, what is refused, what the FPGA has otherwise;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
@@ -18,11 +19,12 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 On the real FPGA (UART) the same checks apply, but they change its input, bypass, mute
 and EQ.
 The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
-on (its gain is 1), and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the input,
-bypass and mute are set back. The EQ from before the run is lost (the FPGA can't be asked for it), and a
-FIR that played is switched out.
---lock-test also drops the PLL's lock on purpose (three times), which stops the audio and
-resets every setting but the mute, which must stay on through it.
+on (its gain is 1), and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the
+applied settings, the input, bypass and mute are set back. An EQ that was not applied through
+the API is lost (the FPGA can't be asked for it), and a FIR that played is switched out.
+--lock-test also drops the PLL's lock on purpose (three times), which stops the audio and resets the
+FPGA: it must be muted then until the XIAO has restored the settings.
+--flash also saves settings, restores and deletes them; the ones saved before are saved again.
 """
 
 from __future__ import annotations
@@ -32,6 +34,7 @@ import dataclasses
 import json
 import random
 import sys
+import tempfile
 import time
 import urllib.error
 import urllib.request
@@ -40,7 +43,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "host"), str(ROOT)]
 import selftest_proto as sp  # noqa: E402
-from model import eq_iir  # noqa: E402
+from model import eq_coef, eq_iir  # noqa: E402
 from model.eq_fir import D_RESET  # noqa: E402
 
 failures = 0
@@ -85,7 +88,7 @@ def compare_record(api: Api) -> None:
         "activity": ([s.act1, s.act2], d["activity"]),
         "rx": ({"locked": s.rx_locked, "rate_hz": sp.RATE_HZ[s.rx_rate]}, d["rx"]),
         "tracker_locked": (s.track_locked, d["tracker_locked"]), "muted": (s.muted, d["muted"]),
-        "mute": ({"on": s.mute, "fading": s.mute_fade}, d["mute"]),
+        "mute": ({"on": s.mute, "fading": s.mute_fade, "by_reset": s.mute_reset}, d["mute"]),
         "generator": ({"on": s.src_on, "rate_hz": sp.RATE_HZ[s.src_rate]}, d["generator"]),
         "errors": ({"parity": s.parity_err, "coding": s.frame_err, "rx_unlocks": s.rx_unlocks,
                     "tracker_unlocks": s.track_unlocks}, d["errors"]),
@@ -173,8 +176,8 @@ def check_gate(api: Api, hold_us: float) -> None:
     """Right after a lock test: the XIAO sends nothing until the lock wire has been high for
     100 ms, and then talks again."""
     t0, refused, sent = time.monotonic(), 0, 0
-    while time.monotonic() - t0 < 2.0:
-        code, ans = api.call("PUT", "/api/bypass", {"bypass": True})    # the default anyway
+    while time.monotonic() - t0 < 5.0:
+        code, ans = api.call("PUT", "/api/input", {"input": 1})     # what it is anyway
         if code == 200:
             break
         refused += code == 503
@@ -188,17 +191,21 @@ def check_gate(api: Api, hold_us: float) -> None:
     check(m["uart_output_on"] and m["lock_wire"]["steady_ms"] >= 100, "  the lock is steady again")
 
 
-def lock_test(api: Api, cycles: int) -> None:
+def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     """Hold the PLL in reset for `cycles` of the watchdog's clock and check what the XIAO
-    makes of it, on its own wire and from the records."""
+    makes of it, on its own wire and from the records; and that it restores the settings, with
+    `paused` only after the pause. mute: the user had muted the box."""
     code, a = api.call("GET", "/api/status")
     if not a["fpga_sensors"]["watchdog_clock_hz"]:
         time.sleep(2.0)
         a = api.call("GET", "/api/status")[1]
-    code, _ = api.call("PUT", "/api/input", {"input": 3})               # something to lose
-    check(code == 200, "input 3 before the lock test")
-    code, _ = api.call("PUT", "/api/mute", {"mute": True})               # and one to keep
-    check(code == 200, "mute on before the lock test")
+    want = example(3.0)
+    code, _ = api.call("PUT", "/api/settings", want)                    # something to lose
+    check(code == 200, "settings with an EQ before the lock test")
+    code, _ = api.call("PUT", "/api/mute", {"mute": mute})
+    check(code == 200, f"mute {'on' if mute else 'off'} before the lock test")
+    api.call("PUT", "/api/settings/pause", {"seconds": 60 if paused else 0})
+    restores = api.call("GET", "/api/status")[1]["settings"]["restores"]
     f = a["fpga_sensors"]["watchdog_clock_hz"]
     hold_us = cycles / f * 1e6
     uart = a["link"]["transport"] == "uart"
@@ -211,6 +218,12 @@ def lock_test(api: Api, cycles: int) -> None:
         check_gate(api, hold_us)
     time.sleep(1.0)
     b = api.call("GET", "/api/status")[1]
+    if not paused:
+        for _ in range(20):             # the EQ's warm-up
+            if b["settings"]["state"] == "idle" and b["settings"]["restores"] > restores:
+                break
+            time.sleep(0.25)
+            b = api.call("GET", "/api/status")[1]
     w0, w1 = a["monitor"]["lock_wire"], b["monitor"]["lock_wire"]
     n = b["fpga_sensors"]["pll_lock_losses"]
     check(n == a["fpga_sensors"]["pll_lock_losses"] + 1, "  one loss counted")
@@ -227,16 +240,32 @@ def lock_test(api: Api, cycles: int) -> None:
     check(e["lock_test"] and e["watchdog_resets"] == b["fpga_sensors"]["watchdog_resets"]
           - a["fpga_sensors"]["watchdog_resets"], "  as a test, with its watchdog resets")
     check(e["rail_5v_min_v"] is not None and e["gap_ms"] is not None, "  seen by the XIAO as it happened")
-    check(e["outage_us"] is not None and hold_us - 1 <= e["outage_us"],
+    # in cycles: the clock drifts between two measurements of it
+    check(e["outage_us"] is not None and cycles <= e["outage_cycles"],
           f"  unlocked for {e['outage_us']} us by the FPGA's count")
     if b["link"]["transport"] == "uart" and w0["driven"]:
         check(w1["dips"] == w0["dips"] + 1 and e["wire_us"] == w1["last_us"], "  one dip on the wire")
-        # the FPGA's clock is known to about 0.1 % (it drifts); its count is good to 3 cycles
-        check(abs(w1["last_us"] - e["outage_us"]) <= 0.2 + 0.005 * e["outage_us"],
+        # the FPGA's clock (CFGMCLK) was measured while the design ran; in the outage, with the
+        # design standing still, it is 0.5 % faster (2026-12-28); its count is good to 3 cycles
+        check(abs(w1["last_us"] - e["outage_us"]) <= 0.2 + 0.01 * e["outage_us"],
               f"  the wire's time agrees: {w1['last_us']} us")
-    check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0,
-          "  the settings are the defaults again")
-    check(b["fpga"]["mute"]["on"], "  but the mute stayed on")
+    if paused:
+        check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0 and b["fpga"]["eq"]["bypass"]
+              and b["fpga"]["mute"] == {"on": True, "fading": False, "by_reset": True}
+              and b["settings"]["state"] == "paused", "  the settings are the defaults, the output is muted")
+        api.call("PUT", "/api/settings/pause", {"seconds": 0})
+        for _ in range(20):
+            time.sleep(0.25)
+            b = api.call("GET", "/api/status")[1]
+            if b["settings"]["restores"] > restores:
+                break
+    s = b["settings"]
+    check(s["restores"] == restores + 1 and s["state"] == "idle" and s["error"] is None
+          and not s["fpga_differs"], f"  the settings were restored in {s['last_restore_ms']} ms")
+    check(plays(b["fpga"], want), "  the FPGA has them: input, bypass, EQ")
+    time.sleep(0.1)
+    m = api.call("GET", "/api/status")[1]["fpga"]["mute"]
+    check(m == {"on": mute, "fading": False, "by_reset": False}, f"  and the mute as it was: {m}")
 
 
 def compare_sensors(s: sp.Status, d: dict | None) -> None:
@@ -302,6 +331,123 @@ def flat_eq(n: int) -> tuple[list, str]:
     return [("A", 1)] + [("D", w) for w in img] + [("X", crc)], f"{crc:08x}"
 
 
+def example(gain_db: float, bypass: bool = False, input_: int = 1) -> dict:
+    """Settings with a small EQ of its own (gain_db: a peak at 1 kHz, below a preamp)."""
+    ch = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(1000.0, 1.0, gain_db)),
+                           eq_iir.stage_words(eq_iir.peak(45.0, 8.0, -6.0))],
+                          eq_iir.gain_word_db(-abs(gain_db) - 1.0))
+    img = eq_iir.bank_image(ch, ch, path=(sp.SRC_DLY, D_RESET, D_RESET))
+    return {"format": 1, "input": input_, "bypass": bypass,
+            "eq": {"crc": f"{sp.eq_crc(img):08x}", "warmup": eq_iir.warm_code(ch.stages, db=90.0),
+                   "image": eq_coef.image_hex(img)}}
+
+
+def plays(fpga: dict, s: dict) -> bool:
+    return (fpga["input"] == s["input"] and fpga["eq"]["bypass"] == s["bypass"]
+            and (s["eq"] is None or fpga["eq"]["crc"] == s["eq"]["crc"]))
+
+
+def check_settings(api: Api) -> None:
+    one, two = example(3.0), example(-4.0, input_=2)
+    code, st = api.call("PUT", "/api/settings", one)
+    check(code == 200 and plays(st["fpga"], one), "PUT /api/settings: input, bypass and EQ are in the FPGA")
+    check(code == 200 and st["settings"]["fpga_differs"] == [] and not st["fpga"]["eq"]["change_running"]
+          and st["settings"]["eq_crc"] == one["eq"]["crc"], "  and nothing differs")
+    code, ex = api.call("GET", "/api/settings")
+    check(code == 200 and ex == one, "GET /api/settings gives the same file")
+    code, st = api.call("PUT", "/api/eq", two["eq"])
+    check(code == 200 and plays(st["fpga"], one | {"eq": two["eq"]}), "PUT /api/eq changes only the EQ")
+    code, _ = api.call("PUT", "/api/input", {"input": 3})
+    code, st = api.call("PUT", "/api/eq", one["eq"])
+    check(code == 200 and plays(st["fpga"], one | {"input": 3}), "  also while the test source plays")
+    code, st = api.call("PUT", "/api/settings", two)
+    check(code == 200 and plays(st["fpga"], two), "PUT /api/settings with another input")
+
+    word = lambda i, w: two["eq"]["image"][:8 * i] + w.to_bytes(4, "little").hex() \
+        + two["eq"]["image"][8 * i + 8:]                                        # noqa: E731
+
+    def eq(image: str, **kw) -> dict:                                       # with the right CRC
+        return two | {"eq": two["eq"] | {"image": image, "crc": f"{sp.eq_crc(eq_coef.image_from_hex(image)):08x}"} | kw}
+    pole = 2 * eq_iir.coef_addr(0, 1, 3, 4) + 1         # channel B, stage 3, -a2: the high word
+    bad = {"format 2": two | {"format": 2}, "input 3": two | {"input": 3}, "input true": two | {"input": True},
+           "bypass 1": two | {"bypass": 1}, "no eq": {k: v for k, v in two.items() if k != "eq"},
+           "the bypass off without an EQ": two | {"eq": None},
+           "a wrong CRC": two | {"eq": two["eq"] | {"crc": "12345678"}},
+           "a CRC that is no hex": two | {"eq": two["eq"] | {"crc": "-1234567"}},
+           "a short image": two | {"eq": two["eq"] | {"image": two["eq"]["image"][8:]}},
+           "a digit that is none": two | {"eq": two["eq"] | {"image": "g" + two["eq"]["image"][1:]}},
+           "a warm-up too long": two | {"eq": two["eq"] | {"warmup": 15001}},
+           "the source F0": eq(word(12, sp.SRC_F0 << 16 | 1024)),
+           "a delay too long": eq(word(12 + 512, 8192)),
+           "a filter that runs away": eq(word(pole, 0xFFFF0000 | 0xF000 - 0x1))}
+    for what, body in bad.items():
+        code, ans = api.call("PUT", "/api/settings", body)
+        check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
+    check(api.call("GET", "/api/settings")[1] == two, "  and the applied settings are the same as before")
+
+    for on in (True, False):
+        api.call("PUT", "/api/bypass", {"bypass": on})
+        check(api.call("GET", "/api/settings")[1] == two | {"bypass": on}, f"PUT /api/bypass {on} is a setting")
+        settle(api)
+    code, st = api.call("PUT", "/api/input", {"input": 3})
+    check(st["settings"]["input"] == 2 and st["settings"]["fpga_differs"] == ["input"],
+          "input 3 is none: the setting stays 2, and the difference shows")
+    cmds, crc = flat_eq(st["fpga"]["eq"]["bank_words"])
+    upload(api, cmds)                                   # behind the settings' back
+    settle(api)
+    st = api.call("GET", "/api/status")[1]
+    check(st["settings"]["fpga_differs"] == ["input", "eq"], "an EQ through the debug API differs too")
+    code, st = api.call("PUT", "/api/settings", two)
+    check(code == 200 and st["settings"]["fpga_differs"] == [], "the settings applied again")
+    code, _ = api.call("PUT", "/api/settings/pause", {"seconds": -1})
+    check(code == 400, "PUT /api/settings/pause -1 refused (400)")
+
+
+def check_flash(api: Api) -> None:
+    """Save, Restore and Delete, with the settings saved before kept."""
+    before = api.call("GET", "/api/status")[1]["settings"]
+    had, kept = before["saved"], None
+    if before["load_error"] is not None:
+        check(False, f"not tested: the saved settings can't be read ({before['load_error']})")
+        return
+    backup = Path(tempfile.gettempdir()) / "fpga-eq-saved-settings.json"
+    if had:
+        code, st = api.call("POST", "/api/settings/restore")
+        if code != 200 or st["settings"]["unsaved_changes"]:
+            check(False, "not tested: the saved settings could not be applied, to keep them")
+            return
+        kept = api.call("GET", "/api/settings")[1]
+        backup.write_text(json.dumps(kept))
+    one, two = example(3.0, input_=2), example(-4.0)
+    try:
+        api.call("PUT", "/api/settings", one)
+        code, st = api.call("POST", "/api/settings/save")
+        check(code == 200 and st["settings"]["saved"] and not st["settings"]["unsaved_changes"], "saved")
+        code, st = api.call("PUT", "/api/settings", two)
+        check(code == 200 and st["settings"]["unsaved_changes"], "other settings: unsaved changes")
+        code, st = api.call("POST", "/api/settings/restore")
+        check(code == 200 and plays(st["fpga"], one) and not st["settings"]["unsaved_changes"]
+              and api.call("GET", "/api/settings")[1] == one, "restored, whole")
+        code, st = api.call("DELETE", "/api/settings")
+        check(code == 200 and not st["settings"]["saved"], "deleted")
+        code, ans = api.call("POST", "/api/settings/restore")
+        check(code == 409, f"nothing to restore then (409): {ans.get('error')}")
+    finally:
+        if had:
+            done = False
+            for _ in range(6):
+                try:
+                    done = (api.call("PUT", "/api/settings", kept)[0] == 200
+                            and api.call("POST", "/api/settings/save")[0] == 200)
+                except (OSError, ValueError):
+                    pass
+                if done:
+                    break
+                time.sleep(2.0)
+            check(done, "the settings saved before are saved again" if done else
+                  f"the settings saved before are NOT saved again; they are in {backup}")
+
+
 def settle(api: Api) -> dict:
     """Wait for the end of a change, which refuses the next one; returns the status's `fpga`."""
     for _ in range(20):
@@ -342,7 +488,7 @@ def check_mute(api: Api) -> None:
           "  frames sent equal selftest_proto.command('M', mute_data(True)), command('T')")
     time.sleep(0.1)
     st = api.call("GET", "/api/status")[1]["fpga"]
-    check(st["mute"] == {"on": True, "fading": False}, f"  0.1 s later the fade is over: {st['mute']}")
+    check(st["mute"] == {"on": True, "fading": False, "by_reset": False}, f"  0.1 s later the fade is over: {st['mute']}")
     code, _ = api.call("PUT", "/api/mute", {"mute": "on"})
     check(code == 400, "PUT /api/mute 'on' (not a boolean) refused (400)")
     code, st = api.call("PUT", "/api/mute", {"mute": False})
@@ -402,8 +548,9 @@ def check_upload(api: Api) -> None:
           "  a short upload (10 words) is rejected and closed")
 
 
-def restore(api: Api, before: dict) -> None:
-    """A flat EQ, then the input, the bypass and the mute from `before` (a status's `fpga`). Every step is
+def restore(api: Api, before: dict, settings: dict) -> None:
+    """A flat EQ, the applied settings from before, then the input, the bypass and the mute from
+    `before` (a status's `fpga`), where they were different. Every step is
     tried again for a while: the run may have ended because the network failed."""
     def step(what: str, method: str, path: str, body: dict, done) -> bool:
         why = ""
@@ -427,12 +574,15 @@ def restore(api: Api, before: dict) -> None:
         cmds, crc = flat_eq(n)
         flat = step("a flat EQ", "POST", "/api/debug/commands", {"commands": cmds},
                     lambda f: f["eq"]["crc"] == crc)
-    step(f"input {before['input']}", "PUT", "/api/input", {"input": before["input"]},
-         lambda f: f["input"] == before["input"])
-    if not flat:
+    step("no pause", "PUT", "/api/settings/pause", {"seconds": 0}, lambda f: True)
+    same = step("the applied settings", "PUT", "/api/settings", settings, lambda f: plays(f, settings))
+    if before["input"] != settings["input"]:
+        step(f"input {before['input']}", "PUT", "/api/input", {"input": before["input"]},
+             lambda f: f["input"] == before["input"])
+    if not flat and (settings["eq"] is None or not same):
         print("      The EQ may hold random numbers: leave the bypass on until another EQ is "
               "loaded or the FPGA restarted.")
-    elif not before["eq"]["bypass"]:
+    elif not before["eq"]["bypass"] and settings["bypass"]:
         step("bypass off", "PUT", "/api/bypass", {"bypass": False},
              lambda f: not f["eq"]["bypass"])
     mute = before["mute"]["on"]
@@ -446,12 +596,21 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--lock-test", action="store_true",
                     help="also drop the PLL's lock (100, 100,000 and 7,000,000 cycles)")
+    ap.add_argument("--flash", action="store_true", help="also save, restore and delete settings")
     args = ap.parse_args()
     api = Api(args.host, args.timeout)
 
     code, st = api.call("GET", "/api/status")
     check(code == 200 and st.get("fpga") is not None, "GET /api/status has an FPGA record")
     if code != 200 or not st.get("fpga"):
+        return 1
+    for _ in range(40):
+        if not st["fpga"]["mute"]["by_reset"]:
+            break
+        time.sleep(0.25)                # the XIAO is restoring its settings
+        st = api.call("GET", "/api/status")[1]
+    if st["fpga"]["mute"]["by_reset"] or st["settings"]["state"] != "idle":
+        check(False, f"the FPGA's settings are not back after a reset ({st['settings']}): nothing tested")
         return 1
     print(f"      firmware {st['firmware']}, link {st['link']['transport']}, "
           f"Wi-Fi {st['wifi']['rssi_dbm']} dBm, EQ {st['fpga']['eq']['kind']}")
@@ -460,19 +619,23 @@ def main() -> int:
     check_xiao(st)
     check_monitor(st)
     check_events(api)
+    applied = api.call("GET", "/api/settings")[1]
     try:
         check_input(api)
         check_bypass(api)
         check_mute(api)
         check_upload(api)
         compare_record(api)   # again, with non-zero counters, CRC and bank
+        check_settings(api)
+        if args.flash:
+            check_flash(api)
         if args.lock_test:
-            for cycles in (100, 100_000, 7_000_000):
-                lock_test(api, cycles)
+            for cycles, paused, mute in ((100, True, False), (100_000, False, True), (7_000_000, False, False)):
+                lock_test(api, cycles, paused, mute)
                 time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
             check_events(api)
     finally:
-        restore(api, st["fpga"])
+        restore(api, st["fpga"], applied)
     print(f"\n{'all checks passed' if not failures else f'{failures} check(s) FAILED'}")
     return 1 if failures else 0
 

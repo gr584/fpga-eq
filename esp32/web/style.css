@@ -96,6 +96,7 @@ button, .button {
 .button { display: inline-block; text-decoration: none; }
 button:hover, .button:hover { border-color: var(--accent); }
 button:disabled { opacity: 0.5; cursor: wait; }
+.button.disabled { opacity: 0.5; pointer-events: none; }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 
 dl {

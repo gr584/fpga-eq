@@ -805,13 +805,15 @@ class Soak:
         if first is None or first.sensors is None:
             print("no status records with board sensors: is the board's bitstream current?")
             return 1
+        total = self.args.hours * 3600
+        pause = stt.NoRestoring(self.args.host, self.log.line)      # the soak sets up by itself
         self.xiao.start()
         s = first.sensors
         self.log.line(f"FPGA build {s.build}, up {s.uptime_s} s, {s.pll_losses} lock losses, "
                       f"input {first.input_sel}; {self.args.hours:g} h")
-        total = self.args.hours * 3600
         loads: list[Load] = []
         ready, t_rep, t_up, t_keep = False, 0.0, 0.0, 0.0
+        pause.__enter__()
         try:
             while (t := time.monotonic() - self.log.t0) < total:
                 want = (int(t / 3600 / self.args.alternate) % 2 == 1 if self.args.alternate
@@ -870,6 +872,7 @@ class Soak:
             except serial.SerialException as e:
                 self.log.problem("usb", f"the end state is not set: {e}")
             finally:
+                pause.__exit__()
                 self.report("END")
                 if loads:
                     self.log.line(f"  load: {sum(x.bytes for x in loads) / 1e6:.0f} MB fetched, "

@@ -9,7 +9,7 @@ top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LE
 button, results on the board). The byte layouts below were checked against the RTL
 (`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
-([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-27 (format 10); where they
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-28 (format 11); where they
 disagree with this page, the RTL wins.
 
 Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
@@ -338,7 +338,7 @@ record. Generator settings apply from the next source frame.
 | `U` 0x55 | NCO increment | always | any source rate / offset (UI rate = inc / 2^32 × clk); generator defaults unchanged |
 | `T` 0x54 | – | always | send a status record now, flagged as requested (byte 1 b4); to both ports |
 | `C` 0x43 | – | always | clear the error and unlock counters, the saturation counters and the late-sample flag |
-| `M` 0x4D | bit 0 = mute, bits 7..4 = fade code (over 2^code samples; the XIAO and the tests send 10: 1024, 21.3 ms) | always | mutes the output, or lets it sound again: the gain moves in a straight line to 0 or 1, also from the middle of a fade. The S/PDIF output keeps running. **A reset (a lock loss, `B`) does not clear it**, so a muted box stays silent; it is off after configuration. [`soft_mute.vhd`](../rtl/common/soft_mute.vhd), after the EQ; at full gain it passes the samples bit for bit, and it adds no delay to the output |
+| `M` 0x4D | bit 0 = mute, bits 7..4 = fade code (over 2^code samples; the XIAO and the tests send 10: 1024, 21.3 ms) | always | mutes the output, or lets it sound again: the gain moves in a straight line to 0 or 1, also from the middle of a fade. The S/PDIF output keeps running. **After every reset (configuration, a lock loss, `B`) the output is muted** until the first `M`, and the records say so (byte 3 b3): the EQ and its preamp are gone then, and the box stays silent until a host has restored them (the XIAO does, [control-design.md](control-design.md#apply-save-restore-and-mute); until 2026-12-28 the mute was off after configuration and kept through a reset). [`soft_mute.vhd`](../rtl/common/soft_mute.vhd), after the EQ; at full gain it passes the samples bit for bit, and it adds no delay to the output |
 | `N` 0x4E | d0 bit 0 | always | the internal source sends channel-status bit 1 (non-audio) |
 | `G` 0x47 | – | always | one glitch: the internal source line is inverted for 2 clocks (22 ns) in the middle of a UI (always one coding violation) |
 | `W` 0x57 | waveform | d ≤ 7; 7 only with `L` ≥ 6 or `O` b16 | 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise, 5 silence, 6 impulses, 7 [measurement sequence](#measurement-sequence); restarts the waveform |
@@ -349,7 +349,7 @@ record. Generator settings apply from the next source frame.
 | `K` 0x4B | routing | d ≤ 3, no sequence runs | bit 0 channel A on, bit 1 channel B on |
 | `P` 0x50 | gap | 1 ≤ d ≤ 65535, no sequence runs | the sequence's gaps and the impulses' period, in units of 64 samples (`gap_units()`); a new period starts with the next impulse |
 | `O` 0x4F | b15..0 segments, b16 loud | b1..0 ≠ 0, b31..17 = 0, no sequence runs | the measurement sequence (`seq_options()`) |
-| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **with all settings and the EQ at their defaults, except the mute**: the dry tap at unity gain, D = 1,024, both FIR banks invalid. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
+| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **muted, with all settings and the EQ at their defaults**: the dry tap at unity gain, D = 1,024, both FIR banks invalid. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
 | `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 84 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
 | `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, no change is pending or running, its path is possible (the source is not an invalid FIR bank, D < 8,192), and without clear the current bank has been committed and source and D stay as they are | the engine switches to the uploaded bank, with the source and delays in its path words and the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
@@ -390,8 +390,8 @@ The status record (type `T` 0x54, 235 bytes) is the only packet: one every 1024 
 (21.3 ms; `G_STATUS_LOG2` = 10, every 85 ms until 2026-12-26) and one for a `T` command. `seq` counts the records sent, so a gap means records
 lost on the way to the host.
 
-**Format 10** (since 2026-12-27; new in it: the FIR and the path, the peaks, the saturation
-counters, a late-sample flag). Byte 0 is the format version, in every later format too.
+**Format 11** (since 2026-12-28; new in it: byte 3 b3, the reset's mute; the layout is format
+10's). Byte 0 is the format version, in every later format too.
 The hosts decode only their own format; a record with a good CRC but another length or
 version is counted (`Parser.wrong_format`, the API's `link.wrong_format`, a message on the
 page), so a half-done update shows. There is no compatibility with older formats (user
@@ -400,10 +400,10 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 
 | Byte | Field |
 |---|---|
-| 0 | format version (10) |
+| 0 | format version (11) |
 | 1 | b0 rx locked, b1 tracker locked, b2 muted automatically (no valid input), b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 the user's mute is on (`M`), b6 its fade runs, b7 a resampled sample came too late for the EQ since the last `C` (cannot happen by design) |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
-| 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b2 the resampler is bypassed (`I` 0x13); b4 activity on JA-1; b5 activity on DIP pin 21 |
+| 3 | b1..0 selected input (1 JA-1, 2 DIP pin 21, 3 generator); b2 the resampler is bypassed (`I` 0x13); b3 the mute is the reset's: no `M` has come since; b4 activity on JA-1; b5 activity on DIP pin 21 |
 | 4..7 | nominal clock in Hz (90,625,000) |
 | 8..11 | output sample counter |
 | 12..15 | tracker period (clocks per input sample, UQ16.16) |
@@ -534,7 +534,7 @@ listed in `vunit_cfg.py`'s docstring; in short:
 | `robust` | 3 glitches concealed, non-audio mutes and unmutes |
 | `inputs` | input 1 (48 kHz −200 ppm) from reset, `I` 2 (96 kHz +300 ppm) at 9 ms, `I` 3 at 18 ms, the button back to input 1 at 27 ms: per-input lock, rate and exact tone, activity bits, unlocks, the core's LED outputs |
 | `generator` | `W` 1 + `F` + `L` 6, `K` 1, `W` 5, a fast sweep (`E`, `S` 2^24 − 1, `W` 2: one every 65 frames), `W` 3: exact sine frequency and level, B exactly 0, silence, sweep-start flags and counter, white-noise level, final settings |
-| `mute` | `M` on at 12 ms and off at 17 ms, both with a fade over 128 samples: each sample of both fades against the tone times a straight line, exact zeros between, the two status bits, never the automatic mute (the block alone: `tb_soft_mute`) |
+| `mute` | after the reset exact zeros, and the records' two bits, although the input is locked, until `M` 0 at 9 ms (every other test begins with it); `M` on at 12 ms and off at 17 ms, both with a fade over 128 samples: each sample of both fades against the tone times a straight line, exact zeros between, the two status bits, never the automatic mute (the block alone: `tb_soft_mute`) |
 | `bypass` | `I` 0x13 (0x10, 0x11, 0x12 and 0x33 rejected): white noise, bypassing the EQ and through 2 biquads per channel, equal to the models bit for bit; when the source's frames arrive; then `I` 3: the resampler's tones again. Also with clock plan D's output |
 | `fir` | over the UART a FIR, an EQ behind it and `Y` 0; white noise past the resampler through both, bit for bit; then, during an upload into the other FIR bank, a long press of the button (the dry tap), in one configuration in the middle of a fade to the FIR alone, in the other while an upload word is in work: still bit for bit, the upload is valid, the press counts as no command; the peaks before and after the EQ |
 | `measure` | `I` 0x13 silences the dual sine; a measurement sequence of four short sweeps and impulses, equal to the model bit for bit; the commands refused during a sequence; its fields in the records; a loud one, ended by `I` 0x13 |

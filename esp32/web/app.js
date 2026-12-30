@@ -1,4 +1,5 @@
-// FPGA EQ status page: polls /api/status (and /api/events on the events page) and sends the input, bypass and mute commands.
+// FPGA EQ status page: polls /api/status (and /api/events on the events page) and sends the input,
+// bypass, mute and settings commands.
 "use strict";
 
 const POLL_MS = 1000;
@@ -258,6 +259,33 @@ function renderSensors(s) {
           wd === null || (wd >= 32.5e6 && wd <= 97.5e6) ? "" : "bad");
 }
 
+// The settings: what was last applied, whether it is saved, and whether the FPGA plays it. What the
+// FPGA has is unknown while its records are old.
+const DIFFERENCES = { input: "input", bypass: "bypass", eq: "EQ" };
+
+function renderSettings(s) {
+  const n = s.settings, known = s.fpga !== null && !s.link.stale;
+  setText("set-applied", `${n.input === 2 ? "coax" : "optical"}, ` +
+          (n.eq_crc === null ? "no EQ" : `EQ ${n.eq_crc}, bypass ${n.bypass ? "on" : "off"}`));
+  if (n.load_error !== null) setText("set-saved", `can't be used, so the box started muted: ${n.load_error}`, "bad");
+  else if (!n.saved) setText("set-saved", "nothing saved yet", "warn");
+  else setText("set-saved", n.unsaved_changes ? "other settings: unsaved changes" : "yes", n.unsaved_changes ? "warn" : "ok");
+
+  const why = n.error ? `: ${n.error}` : "";
+  if (!known) {
+    setText("set-fpga", "unknown");
+  } else if (n.state !== "idle") {
+    setText("set-fpga", (n.state === "paused" ? `not restored, paused for ${uptime(n.pause_s)}` : "being restored") + why,
+            n.error ? "bad" : "warn");
+  } else if (s.fpga.input === 3) {
+    setText("set-fpga", "the test source plays", "warn");
+  } else if (n.fpga_differs.length) {
+    setText("set-fpga", `differs: ${n.fpga_differs.map((x) => DIFFERENCES[x] || x).join(", ")}${why}`, "warn");
+  } else {
+    setText("set-fpga", `as applied${why}`, n.error ? "warn" : "ok");
+  }
+}
+
 // A button that switches something on and off (null: unknown).
 function setSwitch(id, name, on) {
   const b = $(id);
@@ -277,6 +305,7 @@ function render(s) {
   renderXiao(s.xiao);
   renderMonitor(s);
   renderSensors(s);
+  renderSettings(s);
 
   // An old record says nothing about now: its values are greyed, under a note with their age,
   // and what the audio does at the moment is unknown. With no record at all (the XIAO has
@@ -304,7 +333,8 @@ function render(s) {
     setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
             f.rx.locked ? "ok" : "warn");
     // f.muted: by itself, for want of a valid input; f.mute: the button
-    setText("muted", f.muted ? "muted" : f.mute.on ? "muted by the Mute button" : "playing",
+    setText("muted", f.mute.by_reset ? "muted until the settings are back" : f.muted ? "muted"
+            : f.mute.on ? "muted by the Mute button" : "playing",
             f.muted || f.mute.on ? "warn" : "ok");
     setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
   }
@@ -335,8 +365,10 @@ let busy = null;
 
 function updateButtons() {
   for (const b of document.querySelectorAll("button")) {
-    b.disabled = !reachable || !ready || b === busy;
+    // saving needs no FPGA
+    b.disabled = !reachable || (!ready && b.id !== "save") || b === busy;
   }
+  $("export").classList.toggle("disabled", !reachable);
 }
 
 function setReachable(on) {
@@ -358,6 +390,8 @@ async function poll() {
     if ($("message").dataset.source === "poll") showMessage("");
     await updateEvents(s);
   } catch (err) {
+    // It answers one request at a time, and settings with an EQ take seconds.
+    if (busy) return;
     setReachable(false);
     setText("xiao-status", "not reachable", "bad");
     setText("fpga-status", "unknown");
@@ -369,21 +403,22 @@ async function poll() {
   }
 }
 
-async function put(path, body, button) {
+// body: an object, a string that is JSON already, or nothing.
+async function send(method, path, body, button) {
   busy = button;
   updateButtons();
   try {
     const r = await fetch(path, {
-      method: "PUT",
+      method,
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: typeof body === "object" ? JSON.stringify(body) : body,
     });
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(answer.error || `HTTP ${r.status}`);
     render(answer);
     showMessage("");
   } catch (err) {
-    showMessage(`Not applied: ${err.message}`);
+    showMessage(`Not ${path.endsWith("/save") ? "saved" : "applied"}: ${err.message}`);
     $("message").dataset.source = "command";
   } finally {
     if (busy === button) busy = null;
@@ -392,13 +427,21 @@ async function put(path, body, button) {
 }
 
 for (const b of document.querySelectorAll("#inputs button")) {
-  b.addEventListener("click", () => put("/api/input", { input: Number(b.dataset.input) }, b));
+  b.addEventListener("click", () => send("PUT", "/api/input", { input: Number(b.dataset.input) }, b));
 }
 $("bypass").addEventListener("click", (ev) => {
-  put("/api/bypass", { bypass: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
+  send("PUT", "/api/bypass", { bypass: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
 $("mute").addEventListener("click", (ev) => {
-  put("/api/mute", { mute: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
+  send("PUT", "/api/mute", { mute: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
+});
+$("save").addEventListener("click", (ev) => send("POST", "/api/settings/save", undefined, ev.currentTarget));
+$("restore").addEventListener("click", (ev) => send("POST", "/api/settings/restore", undefined, ev.currentTarget));
+$("import").addEventListener("click", () => $("import-file").click());
+$("import-file").addEventListener("change", async (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = "";                 // the same file again is a change too
+  if (file) send("PUT", "/api/settings", await file.text(), $("import"));     // the XIAO checks it
 });
 
 // The pages are all in index.html, which the firmware serves at each of their addresses

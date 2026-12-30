@@ -1,4 +1,4 @@
-"""Tests of the host protocol of the board core's UART ports (status format 10, helpers).
+"""Tests of the host protocol of the board core's UART ports (status format 11, helpers).
 
     uv run pytest host/test_selftest_proto.py
 
@@ -31,7 +31,7 @@ def _packet(kind: int, seq: int, payload: bytes) -> bytes:
 
 
 def _record(**kw) -> bytearray:
-    """A format 10 payload of zeros, with bytes set by offset: b12=b".."."""
+    """A format 11 payload of zeros, with bytes set by offset: b12=b".."."""
     p = bytearray(pr.LEN_STATUS)
     p[0] = pr.ST_VERSION
     for k, v in kw.items():
@@ -55,12 +55,12 @@ def test_command_checksum():
 
 
 def test_parser_resync_and_crc():
-    assert pr.LEN_STATUS == 228 and pr.ST_VERSION == 10
+    assert pr.LEN_STATUS == 228 and pr.ST_VERSION == 11
     st = _packet(pr.T_STATUS, 3, bytes(_record()))
     bad = bytearray(_packet(pr.T_STATUS, 4, bytes(_record())))
     bad[20] ^= 1
     old = _packet(pr.T_STATUS, 5, bytes([9]) + bytes(179))  # format 9: another length
-    new = _packet(pr.T_STATUS, 6, bytes([11]) + bytes(227)) # a later one of the same length
+    new = _packet(pr.T_STATUS, 6, bytes([12]) + bytes(227)) # a later one of the same length
     sens = _packet(0x56, 7, bytes(28))                      # the old sensor packet: skipped
     longest = _packet(pr.T_STATUS, 8, bytes(255))
     stream = b"\x00\xA5\x13" + st + bytes(bad) + sens + old + new + longest + st
@@ -72,7 +72,7 @@ def test_parser_resync_and_crc():
     assert p.crc_errors == 1 and p.wrong_format == 3
     assert p.skipped == 3 + len(bad) + len(sens)
     assert p.n_packets == 5 and not p.buf
-    assert out[0].version == 10 and out[0].sensors is None    # flag clear: no sensors
+    assert out[0].version == 11 and out[0].sensors is None    # flag clear: no sensors
 
 
 def test_resampler_bypass():
@@ -105,7 +105,7 @@ def test_status_fields():
         b68=le(40491, 2), b70=le(60901, 2), b72=le(0xFEDCBA, 3), b75=bytes([0b1101]),
         b76=le(0xCBF43926, 4), b80=le(0x95000005, 4), b84=bytes([0b1000]))
     s = pr.Status.parse(9, bytes(p))
-    assert s.seq == 9 and s.version == 10 and s.sensors is None
+    assert s.seq == 9 and s.version == 11 and s.sensors is None
     assert s.rx_locked and s.track_locked and not s.muted and s.src_on and s.requested
     assert not s.late and not s.mute and s.mute_fade and "(fading)" in s.line() and "MUTE ON" not in s.line()
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]

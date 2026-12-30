@@ -99,6 +99,7 @@ void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t p[FPGA_STA
     st->rx_rate = p[2] & 7;
     st->src_rate = (p[2] >> 4) & 7;
     st->input_sel = p[3] & 3;
+    st->mute_reset = p[3] & 8;
     st->act1 = p[3] & 0x10;
     st->act2 = p[3] & 0x20;
     st->clk_hz = get32(&p[4]);
@@ -226,7 +227,7 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
                      st->requested << 4 | st->mute << 5 | st->mute_fade << 6 |
                      st->late << 7);
     p[2] = (uint8_t)((st->rx_rate & 7) | (st->src_rate & 7) << 4);
-    p[3] = (uint8_t)((st->input_sel & 3) | st->act1 << 4 | st->act2 << 5);
+    p[3] = (uint8_t)((st->input_sel & 3) | st->mute_reset << 3 | st->act1 << 4 | st->act2 << 5);
     put32(&p[4], st->clk_hz);
     put32(&p[8], st->out_count);
     put32(&p[12], st->period);

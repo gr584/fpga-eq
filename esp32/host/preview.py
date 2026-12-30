@@ -129,6 +129,9 @@ class Handler(http.server.SimpleHTTPRequestHandler):
     def do_PUT(self):
         self.api("PUT")
 
+    def do_POST(self):
+        self.api("POST")
+
     def api(self, method: str) -> None:
         if self.fake_kind == "unreachable" and self.path == "/api/status":
             Handler.answered += 1
@@ -145,7 +148,7 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 Handler.address = socket.gethostbyname(self.host)
             req = urllib.request.Request(f"http://{self.address}{self.path}", method=method,
                                          data=data, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=5) as r:
+            with urllib.request.urlopen(req, timeout=20) as r:
                 code, body = r.status, r.read()
         except urllib.error.HTTPError as e:
             code, body = e.code, e.read()

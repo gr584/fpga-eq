@@ -12,6 +12,13 @@
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
+ *   GET  /api/settings         the applied input, bypass and EQ (settings.h): the export file
+ *   PUT  /api/settings         such a file: checked whole, then applied
+ *   PUT  /api/eq               its "eq" object alone
+ *   DELETE /api/settings       forgets the saved settings
+ *   POST /api/settings/save    keeps the applied settings through a power-down
+ *   POST /api/settings/restore applies the saved ones
+ *   PUT  /api/settings/pause   {"seconds": n}: for tests, no restoring after an FPGA reset
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
  *                              the last command frames sent (EQ_DEBUG_API)
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
@@ -45,6 +52,7 @@
 #include "monitor.h"
 #include "ota.h"
 #include "sdkconfig.h"
+#include "settings.h"
 #include "wifi.h"
 
 #ifndef EQ_NO_WIFI_SECRETS
@@ -58,6 +66,7 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
 #define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 2.4 to 4.7 ms; periodic records 21 ms */
 #define MUTE_FADE      10    /* over 2^n samples: 1024, 21.3 ms (as selftest_proto.MUTE_FADE) */
 #define BODY_MAX       512
+#define SETTINGS_BODY_MAX 10000 /* the EQ's image is 8192 digits */
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
 #define OTA_CHUNK      4096
 #define OTA_IDLE_MAX   6     /* receive timeouts (5 s each) in a row before giving up */
@@ -154,6 +163,7 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON *mute = cJSON_AddObjectToObject(o, "mute"); /* the user's */
     cJSON_AddBoolToObject(mute, "on", st->mute);
     cJSON_AddBoolToObject(mute, "fading", st->mute_fade);
+    cJSON_AddBoolToObject(mute, "by_reset", st->mute_reset);
 
     cJSON *src = cJSON_AddObjectToObject(o, "generator");
     cJSON_AddBoolToObject(src, "on", st->src_on);
@@ -272,6 +282,47 @@ static cJSON *monitor_json(const monitor_t *m)
     return o;
 }
 
+static cJSON *settings_status_json(void)
+{
+    static const char *const STATE[] = {
+        [SETTINGS_IDLE] = "idle", [SETTINGS_WAITING] = "waiting",
+        [SETTINGS_RESTORING] = "restoring", [SETTINGS_PAUSED] = "paused"};
+    settings_info_t s;
+    settings_info(&s);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "state", STATE[s.state]);
+    if (s.error[0]) {
+        cJSON_AddStringToObject(o, "error", s.error);
+    } else {
+        cJSON_AddNullToObject(o, "error");
+    }
+    if (s.load_error[0]) {
+        cJSON_AddStringToObject(o, "load_error", s.load_error);
+    } else {
+        cJSON_AddNullToObject(o, "load_error");
+    }
+    cJSON_AddBoolToObject(o, "storage_ok", s.storage_ok);
+    cJSON_AddBoolToObject(o, "saved", s.saved);
+    cJSON_AddBoolToObject(o, "unsaved_changes", s.unsaved);
+    cJSON_AddNumberToObject(o, "input", s.input);
+    cJSON_AddBoolToObject(o, "bypass", s.bypass);
+    if (s.has_eq) {
+        char crc[9];
+        snprintf(crc, sizeof crc, "%08lx", (unsigned long)s.eq_crc);
+        cJSON_AddStringToObject(o, "eq_crc", crc);
+    } else {
+        cJSON_AddNullToObject(o, "eq_crc");
+    }
+    cJSON *d = cJSON_AddArrayToObject(o, "fpga_differs");
+    if (s.diff_input) cJSON_AddItemToArray(d, cJSON_CreateString("input"));
+    if (s.diff_path) cJSON_AddItemToArray(d, cJSON_CreateString("bypass"));
+    if (s.diff_eq) cJSON_AddItemToArray(d, cJSON_CreateString("eq"));
+    cJSON_AddNumberToObject(o, "restores", s.restores);
+    add_number_or_null(o, "last_restore_ms", s.restores > 0, s.restore_ms);
+    cJSON_AddNumberToObject(o, "pause_s", s.pause_s);
+    return o;
+}
+
 static cJSON *app_json(const ota_info_t *info)
 {
     cJSON *o = cJSON_CreateObject();
@@ -325,6 +376,7 @@ static cJSON *status_json(void)
     }
     monitor_get(m);
     cJSON_AddItemToObject(o, "monitor", monitor_json(m));
+    cJSON_AddItemToObject(o, "settings", settings_status_json());
 
     fpga_link_stats_t ls;
     fpga_link_stats(&ls);
@@ -481,7 +533,7 @@ static bool answer_no_record(httpd_req_t *req, esp_err_t res, esp_err_t *sent)
                            "the FPGA is not ready (its PLL's lock is not steady); nothing was sent");
     } else if (res == FPGA_ERR_CUT_OFF) {
         *sent = send_error(req, "502 Bad Gateway",
-                           "the FPGA's PLL lost its lock meanwhile: its settings are the defaults");
+                           "the FPGA's PLL lost its lock meanwhile: it is muted until its settings are back");
     } else if (res == ESP_ERR_TIMEOUT) {
         *sent = send_error(req, "504 Gateway Timeout", "no status record from the FPGA");
     } else {
@@ -527,8 +579,13 @@ static esp_err_t put_input(httpd_req_t *req)
                           "\"input\" must be 1 (optical), 2 (coax) or 3 (test generator)");
     }
     const uint32_t value = (uint32_t)input;
+    settings_begin();
     const esp_err_t res = fpga_link_exec("I", &value, 1, input_is, (void *)(uintptr_t)input,
                                          CMD_TIMEOUT_MS, NULL);
+    if (res == ESP_OK) {
+        settings_note_input((uint8_t)input);
+    }
+    settings_end();
     return answer_exec(req, res, "the input");
 }
 
@@ -554,8 +611,13 @@ static esp_err_t put_bypass(httpd_req_t *req)
      * is still open, docs/control-design.md section 13) */
     const uint32_t value = on ? FPGA_TAP_DRY : FPGA_TAP_CHAIN;
     fpga_status_t st;
+    settings_begin();
     const esp_err_t res = fpga_link_exec("Y", &value, 1, tap_is, (void *)(uintptr_t)value,
                                          CMD_TIMEOUT_MS, &st);
+    if (res == ESP_OK) {
+        settings_note_bypass(on);
+    }
+    settings_end();
     if (res == ESP_FAIL && !on && !st.eq_commits) {
         return send_error(req, "409 Conflict", "the bypass stays on: no EQ has been uploaded "
                                                "since the FPGA's last reset");
@@ -565,7 +627,7 @@ static esp_err_t put_bypass(httpd_req_t *req)
 
 static bool mute_is(const fpga_status_t *st, void *arg)
 {
-    return st->mute == (bool)(uintptr_t)arg;
+    return st->mute == (bool)(uintptr_t)arg && !st->mute_reset;
 }
 
 static esp_err_t put_mute(httpd_req_t *req)
@@ -582,9 +644,115 @@ static esp_err_t put_mute(httpd_req_t *req)
         return send_error(req, "400 Bad Request", "\"mute\" must be true or false");
     }
     const uint32_t value = (on ? 1 : 0) | MUTE_FADE << 4;
+    settings_begin();
     const esp_err_t res = fpga_link_exec("M", &value, 1, mute_is, (void *)(uintptr_t)on,
                                          CMD_TIMEOUT_MS, NULL);
+    if (res == ESP_OK) {
+        settings_note_mute(on);
+    }
+    settings_end();
     return answer_exec(req, res, "the mute (an old FPGA build has none)");
+}
+
+/* ---- settings ------------------------------------------------------------------------ */
+
+/* Answer from the result of a settings_* call and its reason. */
+static esp_err_t answer_settings(httpd_req_t *req, esp_err_t res, const char *why)
+{
+    esp_err_t sent;
+    if (answer_no_record(req, res, &sent)) {
+        return sent;
+    }
+    return res == ESP_OK ? send_json(req, "200 OK", status_json()) : send_error(req, "409 Conflict", why);
+}
+
+static esp_err_t get_settings(httpd_req_t *req)
+{
+    return send_json(req, "200 OK", settings_json());
+}
+
+static esp_err_t put_settings(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    char why[SETTINGS_WHY] = "";
+    settings_t *s = malloc(sizeof *s);
+    const bool ok = s && settings_parse(body, s, why);
+    cJSON_Delete(body);
+    esp_err_t res;
+    if (!s) {
+        res = httpd_resp_send_500(req);
+    } else if (!ok) {
+        res = send_error(req, "400 Bad Request", why);
+    } else {
+        const esp_err_t err = settings_apply(s, why);
+        res = answer_settings(req, err, why);
+    }
+    free(s);
+    return res;
+}
+
+static esp_err_t put_eq(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    char why[SETTINGS_WHY] = "";
+    settings_eq_t *eq = malloc(sizeof *eq);
+    const bool ok = eq && settings_parse_eq(body, eq, why);
+    cJSON_Delete(body);
+    esp_err_t res;
+    if (!eq) {
+        res = httpd_resp_send_500(req);
+    } else if (!ok) {
+        res = send_error(req, "400 Bad Request", why);
+    } else {
+        const esp_err_t err = settings_apply_eq(eq, why);
+        res = answer_settings(req, err, why);
+    }
+    free(eq);
+    return res;
+}
+
+static esp_err_t delete_settings(httpd_req_t *req)
+{
+    char why[SETTINGS_WHY] = "";
+    const esp_err_t err = settings_forget(why);
+    return answer_settings(req, err, why);
+}
+
+static esp_err_t post_save(httpd_req_t *req)
+{
+    char why[SETTINGS_WHY] = "";
+    const esp_err_t err = settings_save(why);
+    return answer_settings(req, err, why);
+}
+
+static esp_err_t post_restore(httpd_req_t *req)
+{
+    char why[SETTINGS_WHY] = "";
+    const esp_err_t err = settings_restore(why);
+    return answer_settings(req, err, why);
+}
+
+static esp_err_t put_pause(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "seconds");
+    const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= SETTINGS_PAUSE_MAX;
+    const uint32_t seconds = ok ? (uint32_t)v->valuedouble : 0;
+    cJSON_Delete(body);
+    if (!ok) {
+        return send_error(req, "400 Bad Request", "\"seconds\" must be 0 to 86400");
+    }
+    settings_pause(seconds);
+    return send_json(req, "200 OK", status_json());
 }
 
 /* ---- debug -------------------------------------------------------------------------- */
@@ -921,7 +1089,7 @@ void web_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = 16;
+    cfg.max_uri_handlers = 24;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
 
@@ -933,6 +1101,13 @@ void web_start(void)
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
         {.uri = "/api/mute", .method = HTTP_PUT, .handler = put_mute},
+        {.uri = "/api/settings", .method = HTTP_GET, .handler = get_settings},
+        {.uri = "/api/settings", .method = HTTP_PUT, .handler = put_settings},
+        {.uri = "/api/settings", .method = HTTP_DELETE, .handler = delete_settings},
+        {.uri = "/api/settings/save", .method = HTTP_POST, .handler = post_save},
+        {.uri = "/api/settings/restore", .method = HTTP_POST, .handler = post_restore},
+        {.uri = "/api/settings/pause", .method = HTTP_PUT, .handler = put_pause},
+        {.uri = "/api/eq", .method = HTTP_PUT, .handler = put_eq},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},

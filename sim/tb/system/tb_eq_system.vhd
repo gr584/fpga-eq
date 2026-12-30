@@ -132,6 +132,7 @@ architecture tb of tb_eq_system is
   signal rate          : rate_t;
   signal track_locked  : std_logic;
   signal muted         : std_logic;
+  signal mt_set        : std_logic := '0';
   signal nonaudio      : std_logic;
 
   -- logging
@@ -272,11 +273,20 @@ begin
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => out_tick, ui_tick => ui_tick,
       rx_locked => rx_locked, rate => rate, track_locked => track_locked, muted => muted,
-      nonaudio => nonaudio,
+      nonaudio => nonaudio, mt_set => mt_set,
       eq_start => eq_cmd(1), eq_word => eq_cmd(2), eq_commit => eq_cmd(3),
       eq_set_tap => eq_cmd(4), eq_fopen => eq_cmd(5), eq_fword => eq_cmd(6),
       eq_fseal => eq_cmd(7), eq_data => eq_data, eq_busy => eq_busy, eq_ok => eq_ok,
       eq_bad => eq_bad, eq_st => eq_st);
+
+  p_unmute : process            -- after a reset the output is muted until it is set (mt_data 0: off)
+  begin
+    wait until rising_edge(clk) and rst = '1';
+    wait until rising_edge(clk) and rst = '0';
+    mt_set <= '1';
+    wait until rising_edge(clk);
+    mt_set <= '0';
+  end process;
 
   ---------------------------------------------------------------------------
   -- EQ load (right after reset, before the first lock): the commands in G_EQ_FILE, each

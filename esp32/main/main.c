@@ -24,6 +24,7 @@
 #include "fpga_link.h"
 #include "monitor.h"
 #include "ota.h"
+#include "settings.h"
 #include "web.h"
 #include "wifi.h"
 
@@ -60,6 +61,7 @@ void app_main(void)
 
     fpga_link_start();
     monitor_start();
+    settings_start();       /* before the Wi-Fi: the box is silent until they are back */
     wifi_start();
     web_start();
 

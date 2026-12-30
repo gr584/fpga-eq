@@ -7,15 +7,15 @@
 --   audio    in_valid with in_a / in_b (they may change on the next clock); out_a / out_b
 --            and out_valid 6 clocks later, held until the next sample. in_valid at most every
 --            8 clocks.
---   status   st_mute: the setting; st_fade: the gain is not there yet
+--   status   st_mute: the setting; st_fade: the gain is not there yet; st_rst: the mute is the
+--            reset's, nobody has set anything since
 --
 -- out = floor((in * g + 2^15) / 2^16), g = 0 .. 2^16: at g = 2^16 the output is the input bit
 -- for bit, at g = 0 it is 0.
 --
--- rst clears the output and the samples on their way, but not the setting and the gain: they
--- start at "not muted" with the configuration and survive a reset (on the Cmod A7: a loss of the
--- PLL's lock), so a muted box stays silent through it. Everything else in the design starts from
--- its defaults then.
+-- After configuration and rst (on the Cmod A7: a loss of the PLL's lock) it is muted, at once: the
+-- rest of the design starts from its defaults then, without the EQ and its preamp, so the box stays
+-- silent until a host has restored the settings and sets it.
 --
 -- Portable VHDL-2008 subset (tools/vivado_check.sh); one multiplier for both channels.
 library ieee;
@@ -36,7 +36,8 @@ entity soft_mute is
     out_a     : out sample_t;
     out_b     : out sample_t;
     st_mute   : out std_logic;
-    st_fade   : out std_logic
+    st_fade   : out std_logic;
+    st_rst    : out std_logic
   );
 end entity;
 
@@ -45,10 +46,10 @@ architecture rtl of soft_mute is
   constant FULL : unsigned(GF downto 0) := (GF => '1', others => '0');
   constant PW   : natural := SAMPLE_W + GF + 2;
 
-  -- not reset, see above
-  signal mute_r : std_logic := '0';
+  signal mute_r : std_logic := '1';
+  signal rst_r  : std_logic := '1';       -- not set since the reset
   signal code   : unsigned(3 downto 0) := (others => '0');
-  signal g      : unsigned(GF downto 0) := FULL;
+  signal g      : unsigned(GF downto 0) := (others => '0');
 
   signal v      : std_logic_vector(5 downto 1) := (others => '0');  -- v(i): i clocks after in_valid
   signal xa, xb : sample_t := (others => '0');
@@ -66,6 +67,7 @@ begin
     if rising_edge(clk) then
       if set = '1' then
         mute_r <= data(0);
+        rst_r  <= '0';
         code   <= unsigned(data(7 downto 4));
       end if;
       step := shift_right(FULL, to_integer(code));
@@ -75,6 +77,11 @@ begin
         else
           if g < FULL - step then g <= g + step; else g <= FULL; end if;
         end if;
+      end if;
+      if rst = '1' then
+        mute_r <= '1';
+        rst_r  <= '1';
+        g      <= (others => '0');
       end if;
     end if;
   end process;
@@ -114,6 +121,7 @@ begin
   out_a     <= oa;
   out_b     <= ob;
   st_mute   <= mute_r;
+  st_rst    <= rst_r;
   st_fade   <= '1' when (mute_r = '1' and g /= 0) or (mute_r = '0' and g /= FULL) else '0';
 
 end architecture;

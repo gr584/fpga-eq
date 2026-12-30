@@ -10,11 +10,12 @@
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'; the first one after a reset must clear,
- * and only then can the bypass (the dry tap) go off. There is no FIR (0 taps): H, J and Z are
+ * and only then can the bypass (the dry tap) go off. After a reset the output is muted until the
+ * first 'M', as the FPGA's. There is no FIR (0 taps): H, J and Z are
  * rejected, and so is an EQ that names a source. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
- * settings except the mute; the records do not pause. Each record carries one of the last 32
+ * settings; the records do not pause. Each record carries one of the last 32
  * losses, as the FPGA's do.
  */
 #include "fpga_transport.h"
@@ -174,14 +175,13 @@ static void init_sensors(void)
     s_st.sensors = s;
 }
 
-/* The core after its reset: everything but the sensors' counters and the mute. */
+/* The core after its reset: everything but the sensors' counters. */
 static void reset_core(void)
 {
     const fpga_sensors_t keep = s_st.sensors;
-    const bool mute = s_st.mute;
     memset(&s_st, 0, sizeof s_st);
     s_st.sensors = keep;
-    s_st.mute = mute;
+    s_st.mute = s_st.mute_reset = true;
     s_st.clk_hz = CLK_HZ_A7;
     s_st.eq_kind = FPGA_EQ_KIND_A7;
     s_st.eq_stage_log2 = 5;
@@ -244,6 +244,7 @@ static bool exec(char c, uint32_t d)
         return true;
     case 'M':
         s_st.mute = d & 1;
+        s_st.mute_reset = false;
         return true;
     case 'W':
         if (d > 7 || (d == WAVE_SEQUENCE && s_st.atten < SEQ_ATTEN && !s_st.seq_loud)) return false;

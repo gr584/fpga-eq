@@ -1,6 +1,6 @@
 -- soft_mute against a model of its spec: random samples, settings at any time (also in the
--- middle of a fade), every fade code; full gain bit for bit, silence exact; a reset keeps the
--- setting and the gain.
+-- middle of a fade), every fade code; full gain bit for bit, silence exact; muted after
+-- configuration and after a reset at any time, until the first setting.
 library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
@@ -24,7 +24,7 @@ architecture sim of tb_soft_mute is
   signal data   : std_logic_vector(31 downto 0) := (others => '0');
   signal in_v   : std_logic := '0';
   signal in_a, in_b, out_a, out_b : sample_t := (others => '0');
-  signal out_v, st_mute, st_fade  : std_logic;
+  signal out_v, st_mute, st_fade, st_rst : std_logic;
 begin
   clk <= not clk after T / 2;
 
@@ -32,12 +32,12 @@ begin
     port map (
       clk => clk, rst => rst, set => set, data => data, in_valid => in_v, in_a => in_a,
       in_b => in_b, out_valid => out_v, out_a => out_a, out_b => out_b, st_mute => st_mute,
-      st_fade => st_fade);
+      st_fade => st_fade, st_rst => st_rst);
 
   p_main : process
     variable s1, s2 : positive := 7;
-    variable g      : natural := 65536;       -- the model's gain
-    variable muted  : boolean := false;
+    variable g      : natural := 0;           -- the model's gain
+    variable muted  : boolean := true;
     variable step   : positive := 65536;
     variable n_full, n_zero, n_part, n_turn : natural := 0;
 
@@ -84,6 +84,7 @@ begin
       muted := m;
       step  := 65536 / 2 ** code;
       check_equal(st_mute, m, "st_mute");
+      check_equal(st_rst, '0', "st_rst after a setting");
     end procedure;
 
     procedure sample is
@@ -126,7 +127,12 @@ begin
     test_runner_setup(runner, runner_cfg);
     while test_suite loop
       if run("random") then
-        check_equal(st_mute, '0', "not muted after configuration");
+        check_equal(st_mute, '1', "muted after configuration");
+        check_equal(st_rst, '1', "by the reset");
+        for i in 1 to 20 loop
+          sample;
+        end loop;
+        check_equal(n_zero, 20, "silent until the first setting");
         for k in 1 to 400 loop
           for i in 0 to rnd(120) loop
             sample;
@@ -137,6 +143,8 @@ begin
               & integer'image(n_full) & " " & integer'image(n_zero) & " "
               & integer'image(n_part) & " " & integer'image(n_turn));
       elsif run("codes") then                 -- the way takes 2^code samples
+        setting(false, 0);
+        sample;
         for code in 0 to 15 loop
           for m in 1 downto 0 loop
             setting(m = 1, code);
@@ -150,26 +158,33 @@ begin
           end loop;
         end loop;
       elsif run("reset") then
-        setting(true, 4);
-        for i in 1 to 6 loop                  -- in the middle of the fade
+        for k in 0 to 7 loop                  -- while it plays, in a fade up or down, while muted
+          setting(false, 0);
           sample;
-        end loop;
-        for k in 1 to 2 loop                  -- there, then fully muted
+          setting(k mod 2 = 1, 4);
+          for i in 1 to 3 * k loop
+            sample;
+          end loop;
           in_v <= '1';                        -- a sample on its way is dropped
           tick;
           in_v <= '0';
-          g    := maximum(g - step, 0);
           rst  <= '1';
           for i in 1 to 10 loop
             tick;
             check(out_v = '0' and out_a = 0 and out_b = 0, "output cleared by rst");
           end loop;
-          rst  <= '0';
-          check_equal(st_mute, '1', "still muted after rst");
+          rst   <= '0';
+          muted := true;
+          g     := 0;
+          check_equal(st_mute, '1', "muted by rst");
+          check_equal(st_rst, '1', "st_rst");
+          n_zero := 0;
           for i in 1 to 20 loop
             sample;
           end loop;
-          check_equal(g, 0, "the fade went on to silence");
+          check_equal(n_zero, 20, "silent from the first sample on");
+          check_equal(st_rst, '1', "st_rst stays");
+          setting(k mod 4 < 2, 0);            -- the first setting, also "on", ends it
         end loop;
       end if;
     end loop;

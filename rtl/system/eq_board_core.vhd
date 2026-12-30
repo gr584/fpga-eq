@@ -61,8 +61,8 @@
 -- asked for, and with the source and the delays in its path words); 'H', 'J', 'Z' load a
 -- FIR bank; 'Y' selects the tap: the chain, dry (after a reset) or the FIR only. The EQ is
 -- rtl/eq/eq_block.vhd (docs/eq-fir-design.md), inside eq_rx_asrc. 'M' mutes the output or lets it sound again,
--- with a short fade (rtl/common/soft_mute.vhd, also there); it is the only setting that a
--- reset of this core leaves alone.
+-- with a short fade (rtl/common/soft_mute.vhd, also there); after a reset the output is muted until
+-- the first 'M', so that nothing plays before a host has restored the settings (byte 3 b3 says so).
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
 -- ports run at one baud rate): status records only, "A5 5A 54 seq 228 payload crc_hi
@@ -235,7 +235,7 @@ architecture rtl of eq_board_core is
 
   -- mute 'M' (soft_mute, in eq_rx_asrc)
   signal m_set        : std_logic;
-  signal m_on, m_fade : std_logic;
+  signal m_on, m_fade, m_rst : std_logic;
 
   -- command ports and decoder
   signal bd_tick   : std_logic;           -- 16 x baud, all UART parts
@@ -645,7 +645,7 @@ begin
       eq_sat_node => sat_node, eq_sat_out => sat_out, eq_late => late,
       pk_snap => snap_i, pk_in_a => pk_in_a, pk_in_b => pk_in_b, pk_out_a => pk_out_a,
       pk_out_b => pk_out_b,
-      mt_set => m_set, mt_data => c_dat, mt_st_on => m_on, mt_st_fade => m_fade,
+      mt_set => m_set, mt_data => c_dat, mt_st_on => m_on, mt_st_fade => m_fade, mt_st_rst => m_rst,
       out_valid => out_valid, out_a => out_a, out_b => out_b,
       out_tick => sys_out_tick, ui_tick => sys_ui_tick,
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
@@ -708,14 +708,14 @@ begin
     end if;
   end process;
 
-  -- Status record, format 10 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (10)
+  -- Status record, format 11 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (11)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
   --          automatic mute: no valid input), b7 a late resampler sample since 'C'
   --   2      b2..0 rx rate code, b6..4 internal source rate code
-  --   3      b1..0 selected input, b2 resampler bypass, b4 activity on input 1, b5 activity
-  --          on input 2
+  --   3      b1..0 selected input, b2 resampler bypass, b3 the mute is the reset's (no 'M'
+  --          since), b4 activity on input 1, b5 activity on input 2
   --   4..7   G_CLK_HZ (nominal system clock, Hz)
   --   8..11  output sample counter
   --   12..15 tracker period (clocks per input sample, UQ16.16)
@@ -758,7 +758,7 @@ begin
     a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
     a(1) := late_q & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
     a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
-    a(3) := "00" & act2 & act1 & '0' & byp & std_logic_vector(sel);
+    a(3) := "00" & act2 & act1 & m_rst & byp & std_logic_vector(sel);
     for i in 0 to 3 loop
       a(4 + i)  := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
       a(8 + i)  := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));
@@ -895,7 +895,7 @@ begin
 
   ---------------------------------------------------------------------------
   -- LEDs (the board top maps them; cmoda7_top: LD1 and the RGB LED): led(0) rx locked,
-  -- led(1) tracker locked, led(2) unmuted, led(5..3) rx rate code, led(7..6) the selected
+  -- led(1) tracker locked, led(2) not muted in any way, led(5..3) rx rate code, led(7..6) the selected
   -- input (bit 1 / bit 0: input 1 = led(6), 2 = led(7), 3 = both), blinking while the
   -- receiver is not locked
   ---------------------------------------------------------------------------
@@ -906,7 +906,7 @@ begin
       heart <= heart + 1;
       lit   := rx_locked or heart(G_HEART_BIT);
       led_r <= (sel(1) and lit) & (sel(0) and lit) & std_logic_vector(rx_rate)
-               & (not muted) & trk_locked & rx_locked;
+               & (not muted and not m_on) & trk_locked & rx_locked;
     end if;
   end process;
   led <= led_r;

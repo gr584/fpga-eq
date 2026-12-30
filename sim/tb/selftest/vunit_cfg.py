@@ -130,10 +130,11 @@ class Out:
 
 
 def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ, fir: dict = SMALL_FIR,
-          paths: tuple = (), clean: bool = True, seq: bool = False):
+          paths: tuple = (), clean: bool = True, seq: bool = False, unmute: bool = True):
     """paths: delays (D_A, D_B) that the records may show besides the reset's; clean: no record
     may show a late sample or saturation; seq: the generator's 'P', 'O' and sequence may differ
-    from their defaults."""
+    from their defaults; unmute: the run began with 'M' 0, which is checked here and left out of
+    the records' counts of commands and frames."""
     pr = _proto(root)
     data = bytes(int(t) for t in (Path(output_path) / "uart.txt").read_text().split())
     p = pr.Parser()
@@ -151,6 +152,12 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ, fir: dict = SMALL_
     if None in want or [s.sensors for s in st] != want:
         print("  FAILED: the records' sensor bytes are not the sens port's")
         ok = False
+    if unmute:
+        ok &= _report({"unmuted by the first command": all(
+            s.cmd_ok >= 1 and s.frames_p1 >= 1 and not s.mute_reset for s in st)})
+        for s in st:
+            s.cmd_ok -= 1
+            s.frames_p1 -= 1
     for s in st:
         print("  " + s.line())
     size = (fir["G_FIR_SEGS"] << fir["G_FIR_SEG_LOG2"], fir["G_FIR_D"])
@@ -421,16 +428,18 @@ def _check_records(root: Path, g: dict):
 
 
 def _check_mute(root: Path, g: dict):
-    """'mute': 'M' on and off, each with a fade."""
+    """'mute': silent after the reset until 'M' 0, then 'M' on and off, each with a fade."""
     def post(output_path: str) -> bool:
-        pr, st, out, ok = _load(root, output_path)
+        pr, st, out, ok = _load(root, output_path, unmute=False)
         s = st[-1]
         n = 2 ** g["G_MT_CODE"]
         req = [x for x in st if x.requested]
         # an 'M' (0.07 ms) works from the next output on
         # (it acts on the output, D_SMALL after the input that `out` counts)
         i1, i2 = (_idx(g[k] + 70) - D_SMALL for k in ("G_MT_T1_US", "G_MT_T2_US"))
-        start = max(i0 for i0, _ in out.runs())
+        i0 = _idx(g["G_MT_T0_US"] + 70) - D_SMALL
+        locked = max(i for i, _ in out.runs())
+        start = max(locked, i0 + 2)
         fades = {}
         for ch, x, k in (("A", out.a, s.k_a), ("B", out.b, s.k_b)):
             x, cyc = x.astype(float), s.tone_cycles_per_output(k)
@@ -443,15 +452,21 @@ def _check_mute(root: Path, g: dict):
                       f"({want}), {r.zeros} zeros, off by at most {r.resid:.0f} LSB"] = (
                     abs(at - want) <= 2 and r.resid <= RESID_MAX and r.zeros >= i2 - i1 - n - 4)
         ok &= _report(fades | {
+            f"locked from output {locked} on, but silent until 'M' 0 (output {i0})": locked < i0 - 50
+            and not out.a[:i0 - 1].any() and not out.b[:i0 - 1].any() and out.a[start:start + 20].any(),
+            "the records until then: muted by the reset": all(
+                x.mute and x.mute_reset and not x.mute_fade for x in st if x.out_count < i0 - 1)
+            and any(x.out_count < i0 - 1 for x in st),
             "never the automatic mute, always locked": out.good[start:].all(),
-            "not muted before": not any(x.mute or x.mute_fade for x in st if x.out_count < i1 - 1),
+            "then not muted": not any(x.mute or x.mute_fade for x in st if start < x.out_count < i1 - 1)
+            and not any(x.mute_reset for x in st if x.out_count > start),
             "two answers to 'T': mute on, then off, both with the fade running": len(req) == 2
             and [(x.mute, x.mute_fade) for x in req] == [(True, True), (False, True)],
             "records between: mute on, the fade over": any(
                 x.mute and not x.mute_fade for x in st if i1 + n < x.out_count < i2)
             and all(x.mute for x in st if i1 + n < x.out_count < i2 - 1),
             "final: not muted, no fade": not s.mute and not s.mute_fade,
-            "commands 6 ok / 0 bad": s.cmd_ok == 6 and s.cmd_bad == 0,
+            "commands 7 ok / 0 bad": s.cmd_ok == 7 and s.cmd_bad == 0,
         })
         return bool(ok)
     return post
@@ -1008,7 +1023,7 @@ def configure(vu, lib, root):
     tb.test("saturate").add_config(name="counters_late_clear", generics=g_sat, pre_config=_sat_pre(g_sat),
                                    post_check=_check_saturate(root, g_sat))
     # the fade is longer than the wait for a 'T''s record while another is being sent
-    g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=7,
+    g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T0_US=9000, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=7,
                 G_RUN_US=25000)
     tb.test("mute").add_config(
         name="44100Hz_mute_unmute", generics=g_mt, post_check=_check_mute(root, g_mt))

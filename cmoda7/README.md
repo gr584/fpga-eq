@@ -76,7 +76,8 @@ interfaces' own documents ([optical](../docs/optical-board.md),
 
 What the board shows ([`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd)):
 
-- **LD1** = the tracker is locked and the output is unmuted.
+- **LD1** = the tracker is locked and the output is not muted, neither for want of an input nor by `M` or
+  a reset (since 2026-12-28).
 - **LD2** = the PLL on X501 is locked: its LOCKED pin, no register, so it works with no
   clock; DONE lit and LD2 dark means X501 is missing or stopped.
 - **RGB LED LD0** = the selected input: green = input 1 (JA-1, optical), blue = input 2
@@ -403,3 +404,12 @@ samples and 1,715 changes equal to the model, no lock loss, the saturation count
 up again and cleared the board's counters while the old noise still ran out of the FIR, so the board had
 counted 591 saturated samples more. Not measured: the time from the box's input to its output (input 2 is
 not wired).
+
+2026-12-28, **muted after every reset, and the XIAO restores the settings** ([docs/control-design.md](../docs/control-design.md#apply-save-restore-and-mute);
+status format 11), a build with uncommitted changes on commit ee0745b: setup +1.203 ns, hold +0.019 ns,
+7,962 LUTs (38.3 %), 10,982 registers, 36 block RAM tiles, 49 DSPs. After a reset, with a tone of -1 dBFS
+at the input, 96,000 recorded samples are exactly 0 until the first `M`. The settings are back 0.09 s after the
+first record without an EQ, 0.66 s with one whose warm-up takes 0.42 s. Written to the flash; with
+the XIAO restarted while the FPGA was being written, the EQ saved before played after the boot.
+`host/selftest.py` with audio at every rate, `--fir`, `--lock-test` and `esp32/host/check_api.py
+--lock-test --flash` pass. Not tested: a real power-up, a damaged settings file.

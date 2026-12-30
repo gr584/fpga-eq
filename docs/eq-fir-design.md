@@ -550,10 +550,11 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
 
 ## 12. Open points
 
-- **Louder after a lock loss.** A reset gives unity gain and the dry signal. With a preamp of
-  −4 to −8 dB the box is then that much louder until the XIAO has loaded the FIR and the IIR
-  again (about 1.5 s with one FIR; our estimate). To settle before F11; one way is to let
-  the box stay muted after such a reset until the settings are back.
+- **Louder after a lock loss** (settled 2026-12-28, user decision). A reset gives unity gain and
+  the dry signal; with a preamp of −4 to −8 dB the box would be that much louder until the XIAO
+  has loaded the filters again. So the output is muted after every reset until a host unmutes it,
+  and the XIAO does that last, once a record shows the settings
+  ([control-design.md](control-design.md#apply-save-restore-and-mute)).
 - **The pre-ringing limit** ([plan, 3.5](fir-plan.md#35-pre-ringing-mask-project-rule-to-be-validated-by-listening))
   was to be fixed here, but the plan's metric does not work: tried on ten filters
   (2026-12-26), it ignores the analysis filter's own delay, and with that corrected it

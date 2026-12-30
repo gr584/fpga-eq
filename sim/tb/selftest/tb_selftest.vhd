@@ -62,11 +62,12 @@
 --   saturate   'I' 16#13#; the commands of G_EQ_FILE in five parts, each up to a 'T', from
 --              G_BY_T1_US on, G_SAT_US apart: two EQs that saturate, with noise and silence; a
 --              late sample (forced into the core); 'C'
---   mute       'M' with mute on at G_MT_T1_US and off at G_MT_T2_US, both with fade
---              code G_MT_CODE, each followed by a 'T' whose record must show it at once
+--   mute       the reset's mute until 'M' 0 at G_MT_T0_US; 'M' with mute on at G_MT_T1_US and
+--              off at G_MT_T2_US, both with fade code G_MT_CODE, each followed by a 'T' whose record must show it at once
 --   records    'T' twice back to back at G_RQ_T1_US, while a periodic record is
 --              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
 --              with the line idle
+-- The core is muted after its reset: every test but 'mute' begins with 'M' 0.
 -- In every test the core's `sens` port carries a byte pattern, with the number of `snap`
 -- strobes so far in bytes 6 and 7: record n must carry n.
 library ieee;
@@ -132,6 +133,7 @@ entity tb_selftest is
     G_RQ_T1_US  : natural := 2800;
     G_RQ_T2_US  : natural := 7000;
     -- mute ('mute')
+    G_MT_T0_US  : natural := 0;             -- 0: 'M' 0 is the first command
     G_MT_T1_US  : natural := 12000;
     G_MT_T2_US  : natural := 17000;
     -- 'bypass': white noise, silence and an EQ upload, white noise again, input 3 without
@@ -508,6 +510,8 @@ begin
     rst <= '0';
     t0 := now;
     if run("inputs") then
+      wait_until_us(20);
+      send_cmd('M', 0);
       wait_until_us(G_SW2_US);
       send_cmd('I', 2);
       wait_until_us(G_SW3_US);
@@ -526,6 +530,9 @@ begin
       check_equal(led(7), '0', "led(7) (input bit 1)");
     else
       wait_until_us(20);
+      if G_MT_T0_US = 0 then
+        send_cmd('M', 0);
+      end if;
       send_cmd('I', 3);
       wait_until_us(G_W0_US);
       send_cmd('W', 0);
@@ -654,6 +661,10 @@ begin
         file_close(fe);
         wait_until_us(G_RUN_US);
       elsif run("mute") then
+        wait_until_us(G_MT_T0_US);
+        check_equal(led(1), '1', "led(1) tracker locked before 'M' 0");
+        check_equal(led(2), '0', "led(2) muted by the reset");
+        send_cmd('M', 0);
         wait_until_us(G_MT_T1_US);
         send_cmd('M', 1 + 16 * G_MT_CODE);
         send_cmd('T', 0);

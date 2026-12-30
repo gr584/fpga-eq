@@ -45,6 +45,24 @@
     </dl>
   </section>
 
+  <section id="settings">
+    <h2>Settings</h2>
+    <div class="choices">
+      <button type="button" id="save">Save</button>
+      <button type="button" id="restore">Restore</button>
+      <a class="button" id="export" href="/api/settings" download="fpga-eq-settings.json">Export</a>
+      <button type="button" id="import">Import</button>
+      <input type="file" id="import-file" accept=".json,application/json" hidden>
+    </div>
+    <dl>
+      <dt>Applied</dt><dd id="set-applied">–</dd>
+      <dt>Saved</dt><dd id="set-saved">–</dd>
+      <dt>In the FPGA</dt><dd id="set-fpga">–</dd>
+    </dl>
+    <p class="note footer">Input, bypass and EQ. After a power-up the box plays the saved settings,
+      after a lock loss the applied ones; it stays muted until they are back.</p>
+  </section>
+
   <section>
     <h2>XIAO</h2>
     <dl>

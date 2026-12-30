@@ -33,6 +33,7 @@ model equal to the whole recording.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import http.client
 import json
@@ -730,7 +731,8 @@ def main() -> int:
     print(f"FPGA build {first.sensors.build}, input {first.input_sel}, mute {'on' if first.mute else 'off'}")
     try:
         if args.soak:
-            return soak(link, args)
+            with stt.NoRestoring(args.xiao) if args.xiao else contextlib.nullcontext():
+                return soak(link, args)
         rec = juli.JuliRec()
         try:
             ok = bench(link, rec, args.xiao)
@@ -740,7 +742,7 @@ def main() -> int:
         return 0 if ok else 1
     finally:
         link.send("I", first.input_sel)             # (3: the generator stays silent)
-        link.send("M", pr.mute_data(first.mute))
+        stt.mute_as(link, first)
         link.pump(0.1)
 
 

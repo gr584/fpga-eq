@@ -11,8 +11,8 @@
 -- samples later, bit for bit; the eq_* command inputs default to idle.
 --
 -- soft_mute (rtl/common/) silences the output on request (mt_set, 'M'), with a short
--- fade, whatever the input does; the S/PDIF output keeps running. It keeps its setting
--- through rst, unlike all the rest. The automatic mute for want of a valid input ("Mute /
+-- fade, whatever the input does; the S/PDIF output keeps running. After configuration and rst
+-- it is muted until the first 'M' (mt_st_rst). The automatic mute for want of a valid input ("Mute /
 -- enable" below) is another matter.
 --
 -- Everything runs on clk: 90.625 MHz on the Cmod A7 (clock plan D, set by cmoda7_top);
@@ -133,8 +133,9 @@ entity eq_rx_asrc is
     -- mute on request (soft_mute): strobe; mt_data bit 0 = mute, bits 7..4 = fade code
     mt_set       : in  std_logic := '0';
     mt_data      : in  std_logic_vector(31 downto 0) := (others => '0');
-    mt_st_on     : out std_logic;                 -- the setting (kept through rst)
+    mt_st_on     : out std_logic;                 -- the setting (on after a reset)
     mt_st_fade   : out std_logic;                 -- its fade runs
+    mt_st_rst    : out std_logic;                 -- it is the reset's: no mt_set since
     -- output stream after the EQ and soft_mute (48 kHz; the EQ's input is zero while muted)
     out_valid    : out std_logic;
     out_a        : out sample_t;
@@ -442,7 +443,7 @@ begin
       clk => clk, rst => rst, set => mt_set, data => mt_data,
       in_valid => eq_valid, in_a => eq_a, in_b => eq_b,
       out_valid => mt_valid, out_a => mt_a, out_b => mt_b,
-      st_mute => mt_st_on, st_fade => mt_st_fade);
+      st_mute => mt_st_on, st_fade => mt_st_fade, st_rst => mt_st_rst);
 
   ---------------------------------------------------------------------------
   -- Transmitter (48 kHz, clocked by the same divider)

@@ -101,10 +101,13 @@ Exit status 0 only if every check passes.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import http.client
 import json
 import sys
+import threading
 import time
+import urllib.request
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -236,11 +239,64 @@ class Link:
         return self.wait_status(lambda s: s.requested, timeout)
 
 
+def mute_as(link: "Link", first: pr.Status) -> None:
+    """The mute as it was in the record `first`. A mute of the FPGA's reset can't be set by command:
+    then another reset, after which a XIAO that is there later still restores its settings."""
+    if first.mute_reset:
+        link.send("B", 100)
+    else:
+        link.send("M", pr.mute_data(first.mute))
+
+
+class NoRestoring:
+    """While this is open the XIAO does not restore its settings after a reset of the FPGA (it does
+    so at the end, if there was one). It asks for a few minutes at a time, so that the pause runs out
+    by itself if this program dies. Without a XIAO it does nothing."""
+
+    SECONDS, EVERY = 180, 60
+
+    def __init__(self, host: str, say=print):
+        self.host, self.say, self.done = host, say, threading.Event()
+
+    def ask(self, seconds: int) -> str:
+        rq = urllib.request.Request(f"http://{self.host}/api/settings/pause", method="PUT",
+                                    data=json.dumps({"seconds": seconds}).encode(),
+                                    headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(rq, timeout=8.0):
+                return ""
+        except (OSError, http.client.HTTPException) as e:
+            return f"{type(e).__name__}: {e}"
+
+    def __enter__(self) -> "NoRestoring":
+        why = self.ask(self.SECONDS)
+        if why:
+            self.say(f"the XIAO will restore its settings after a reset, if it is there ({why})")
+        self.thread = threading.Thread(target=self.run, daemon=True)
+        self.thread.start()
+        return self
+
+    def run(self) -> None:
+        while not self.done.wait(self.EVERY):
+            self.ask(self.SECONDS)
+
+    def __exit__(self, *_) -> None:
+        self.done.set()
+        self.thread.join(10.0)
+        for _ in range(3):
+            why = self.ask(0)
+            if not why:
+                return
+            time.sleep(1.0)
+        self.say(f"the XIAO restores nothing for up to {self.SECONDS} s more ({why})")
+
+
 class WifiLink(Link):
     """The same through the XIAO's debug API, for a board without USB."""
 
     def __init__(self, host: str, verbose: bool):
         self.start(verbose)
+        self.host = host
         self.http = http.client.HTTPConnection(host, timeout=8.0)
         self.packet = b""                   # the last one taken
         self.uart = self.uart_errors()
@@ -1285,13 +1341,40 @@ RELOCK_MAX_S = 1e-3                     # by itself the PLL locks again within t
 def lock_test(link: Link, args) -> int:
     """--lock-test: hold the PLL in reset for each given time and check what the design makes
     of it: one loss each, stored with its length and the watchdog's resets, the settings back at their
-    defaults except the mute, the uptime going on. The settings are lost; the input is
-    selected again."""
+    defaults, the output muted by the reset, the uptime going on. The XIAO, if there is one, then
+    restores its settings; the input is selected again, and the mute set as it was."""
+    first = link.request() or link.status
+    wifi = isinstance(link, WifiLink)
+    # over Wi-Fi the records come too late to see the FPGA before that
+    with NoRestoring(link.host) if wifi else contextlib.nullcontext():
+        code = _lock_test(link, args)
+    # An 'M' now would sound before the settings are back
+    if _restored(link):
+        link.send("I", first.input_sel)
+        mute_as(link, first)
+        link.pump(0.1)
+    elif wifi:
+        print("  FAIL the XIAO has not restored its settings: the output stays muted")
+        code = 1
+    else:                               # no XIAO
+        link.send("I", first.input_sel)
+        mute_as(link, first)
+        link.pump(0.1)
+    return code
+
+
+def _restored(link: Link, timeout: float = 12.0) -> bool:
+    """Wait until the reset's mute is gone: the XIAO ends it last (an EQ's warm-up takes up to 5 s)."""
+    return link.wait_status(lambda s: not s.mute_reset, timeout) is not None
+
+
+def _lock_test(link: Link, args) -> int:
     st = link.wait_status(lambda s: s.sensors is not None and s.sensors.count_ok, 4.0)
     if st is None:
         print("FAIL: no record with the watchdog clock's count")
         return 1
-    mon, original, muted = st.sensors.mon_hz(st.clk_hz), st.input_sel, st.mute
+    mon, original = st.sensors.mon_hz(st.clk_hz), st.input_sel
+    xiao = not isinstance(link, WifiLink)       # over Wi-Fi it is told to wait
     print(f"watchdog clock {mon / 1e6:.3f} MHz")
     good = True
     for us in args.lock_test:
@@ -1301,7 +1384,7 @@ def lock_test(link: Link, args) -> int:
             good = False
             continue
         link.send("I", 3 if original != 3 else 2)       # something to lose
-        link.send("M", pr.mute_data(True))              # and to keep
+        link.send("M", pr.mute_data(False))
         link.pump(0.2)
         a = link.request()
         t0 = time.monotonic()
@@ -1336,17 +1419,15 @@ def lock_test(link: Link, args) -> int:
                 and b.src == pr.SRC_DLY and b.d_a == b.d_b == D_RESET
                 and b.fir_valid == (False, False) and b.fir_crc == (0, 0)
                 and (b.fir_taps, b.latency) == (N_TAPS, LATENCY),
-            "still muted": b.mute,
+            "muted by the reset": b.mute and b.mute_reset and not b.mute_fade,
         }
         ok = all(checks.values())
         good &= ok
         print(f"  {'ok  ' if ok else 'FAIL'} {us:g} us ({cycles} cycles): "
               + ", ".join(k if v else f"NOT {k}" for k, v in checks.items())
               + f"; next record {gap * 1e3:.0f} ms after the command")
+        xiao = xiao and _restored(link)                 # none there: wait for it only once
         link.pump(2.0)                                  # the clock count needs 0.74 s
-    link.send("I", original)
-    link.send("M", pr.mute_data(muted))
-    link.pump(0.1)
     print(f"== summary: lock test {'PASS' if good else 'FAIL'}")
     return 0 if good else 1
 

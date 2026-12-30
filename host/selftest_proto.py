@@ -11,7 +11,7 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-The only type is the status record 'T' (0x54), format 10, len 228 (Status, Sensors; the
+The only type is the status record 'T' (0x54), format 11, len 228 (Status, Sensors; the
 layout is RECORD below), sent every 1024 outputs (21.3 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
@@ -48,8 +48,8 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
         source line
     'M' mute: d bit 0 = on, bits 7..4 = fade code (the output fades in 2^code samples;
-        mute_data(): MUTE_FADE); taken at any time, and the only setting that a reset (a lock
-        loss, 'B') leaves alone; off after configuration
+        mute_data(): MUTE_FADE); taken at any time. On after a reset (configuration, a lock
+        loss, 'B'), with Status.mute_reset, until the first 'M'
   generator (rtl/testgen; settings apply from the next frame). Every waveform goes to silence
   after 2^24 frames (5.8 min at 48 kHz) without an accepted one of these commands:
     'W' d = waveform 0 dual sine, 1 sine, 2 log sweep, 3 white noise, 4 pink noise,
@@ -110,7 +110,7 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-ST_VERSION = 10
+ST_VERSION = 11
 # The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
 # "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
 # cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
@@ -283,6 +283,7 @@ class Status:
     requested: bool        # this record answers a 'T' command
     mute: bool             # the user's mute ('M'); `muted` is the automatic one
     mute_fade: bool        # its fade runs
+    mute_reset: bool       # it is the reset's: muted since then, no 'M' yet
     rx_rate: int
     src_rate: int
     period: int            # tracker input period, clocks * 2^16
@@ -348,7 +349,7 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse the payload of a format 10 record."""
+        """Parse the payload of a format 11 record."""
         (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
          ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
          eq_size, eq_crc_, commits, path, fir, taps, d_a, d_b, crc0, crc1, seals,
@@ -370,7 +371,7 @@ class Status:
             seq=seq, version=version,
             rx_locked=bool(flags & 1), track_locked=bool(flags & 2), muted=bool(flags & 4),
             src_on=bool(flags & 8), requested=bool(flags & 0x10),
-            mute=bool(flags & 0x20), mute_fade=bool(flags & 0x40),
+            mute=bool(flags & 0x20), mute_fade=bool(flags & 0x40), mute_reset=bool(inp & 8),
             rx_rate=rates & 7, src_rate=(rates >> 4) & 7,
             input_sel=inp & 3, asrc_byp=bool(inp & 4), act1=bool(inp & 0x10), act2=bool(inp & 0x20),
             clk_hz=clk_hz, out_count=out_count, period=period,
@@ -449,7 +450,7 @@ class Status:
                 f"src {RATE_NAME.get(self.src_rate, '?'):>5} "
                 f"rx {'L' if self.rx_locked else '-'} {RATE_NAME.get(self.rx_rate, '?'):>5} "
                 f"trk {'L' if self.track_locked else '-'} {'MUTED' if self.muted else 'live '} "
-                f"{'MUTE ON ' if self.mute else ''}{'(fading) ' if self.mute_fade else ''}"
+                f"{('MUTE ON (reset) ' if self.mute_reset else 'MUTE ON ') if self.mute else ''}{'(fading) ' if self.mute_fade else ''}"
                 f"period {per:9.3f} clk ({ppm:+7.2f} ppm vs NCO) "
                 f"cs {self.cs:010x} par {self.parity_err} frm {self.frame_err} "
                 f"unl rx {self.rx_unlocks} trk {self.track_unlocks} "

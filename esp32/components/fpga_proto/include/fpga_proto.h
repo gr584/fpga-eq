@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 228, format 10;
+ * over type..payload. The only type is the status record (type 'T', len 228, format 11;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -17,7 +17,7 @@
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
 #define FPGA_STATUS_LEN     228
-#define FPGA_STATUS_VERSION 10
+#define FPGA_STATUS_VERSION 11
 #define FPGA_STATUS_LEN_MAX 255     /* what the length byte can say, in any format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
@@ -79,6 +79,7 @@ typedef struct {
     bool requested;             /* this record answers a 'T' command */
     bool mute;                  /* the user's mute ('M'); `muted` is the automatic one */
     bool mute_fade;             /* its fade runs */
+    bool mute_reset;            /* it is the reset's: muted since then, no 'M' yet */
     bool late;                  /* a late sample of the resampler was seen ('C' clears it) */
     uint8_t rx_rate, src_rate;  /* rate codes: 0 off, 1..5 = 32 / 44.1 / 48 / 88.2 / 96 kHz */
     uint32_t period;            /* tracker input period, clocks * 2^16 */

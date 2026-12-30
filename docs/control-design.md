@@ -132,7 +132,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 10),
+  status records only (format 11),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 21.3 ms anyway (every 85 ms until
@@ -219,7 +219,7 @@ The first commit after a reset must use clear. The FIR's `H`, `J`, `Z` and the p
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format 10): bypass, active bank, "upload open", the active
+- **Status record** (format 11): bypass, active bank, "upload open", the active
   bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 75..84),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
@@ -273,8 +273,8 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
   see: the FPGA configured again (with its counters from before, because the FPGA's losses start at 1
   again), records stopped and back. Both are in RAM and gone with its power. It talks to the FPGA only while the
   lock has been steady for 100 ms, and lets its UART output float otherwise
-  ([control-board.md](control-board.md#when-the-xiao-talks-to-the-fpga), 2026-12-25). Restoring the settings and the
-  EQ after a loss belongs to the presets (Start-up, above) and is not built.
+  ([control-board.md](control-board.md#when-the-xiao-talks-to-the-fpga), 2026-12-25). The settings come
+  back after a loss as described [below](#apply-save-restore-and-mute).
 - **Mock FPGA:** a build option that answers the link in software, so the firmware and
   the web page can be developed and tested with the XIAO alone, nothing wired. Built
   2026-12-07 (`esp32/main/fpga_mock.c`): it speaks the byte protocol (command frames in,
@@ -289,8 +289,11 @@ the firmware never overwrites the presets; LittleFS keeps the user's data only.
 
 ### Apply, Save, Restore and Mute
 
-**Mute is built** (2026-12-26); the rest is planned, noted 2026-12-25. Today the XIAO stores no settings: the EQ, the input and
-bypass live only in the FPGA, which starts from its defaults after every PLL lock loss.
+**Built** 2026-12-28 (`esp32/main/settings.c`; Mute 2026-12-26). The FPGA has the EQ, the input and
+the bypass only until its next reset (power, configuration, every PLL lock loss). After a reset it
+plays nothing: it selects input 1, with the bypass on, and is **muted until somebody sends `M`**
+(user decision, 2026-12-28; [uart-link.md](uart-link.md#commands)). The XIAO brings the settings back
+and unmutes last.
 
 **What the user wants:** settings can be tried without writing the flash (for tests and EQ
 adjustments), the settings can be exported and imported, and the page gets a mute button like
@@ -305,12 +308,22 @@ the bypass one.
 | **Import** | reads such a file and applies it, like Apply | no, until Save |
 | **Mute** | silences the output | no |
 
-**Proposed behaviour:**
+**Behaviour:**
 
-- **After power-up** the XIAO restores the saved set by itself.
+- **After power-up** the XIAO restores the saved set by itself; without one it unmutes input 1 with
+  the bypass on.
 - **After a PLL lock loss**, once the lock has been steady for 100 ms and a record has come, it
   sends what was last *applied*, not what was saved, so that a loss
   does not undo adjustments that are not saved yet.
+- **How it knows:** the status record says that the mute is the reset's (byte 3 b3). As long as it
+  does, the XIAO sends what differs (input, EQ with its warm-up, tap), waits for the end of each
+  crossfade, checks a whole record, and only then sends `M`. If anything fails it tries again, and
+  the box stays silent; the Mute button still unmutes it. There is no time limit after which the
+  FPGA would sound by itself: without the XIAO the box has no control anyway.
+- **The user's mute** is no setting and is not saved, but a box that somebody had muted stays muted
+  through a reset: the XIAO remembers it from the records and sends `M` 1 instead of 0.
+- **The test source is no setting:** selecting it (input 3) leaves the applied input as it was, and
+  it is neither saved nor restored.
 - **Only an FPGA reset makes it send by itself.** When something else changes the FPGA (a test on
   the USB port), it leaves that alone and the page shows the difference.
 - **Page:** Save and Restore buttons, and "unsaved changes" while applied and saved differ.
@@ -319,25 +332,28 @@ the bypass one.
   refused with a reason if anything is wrong; nothing is applied in part. The file never holds
   the Wi-Fi credentials or the update password. The page's preset files
   ([8](#8-web-page)) should use the same format.
-- **Tests** only apply, and end with a Restore. They can pause the sending after a reset,
-  because the lock test (`B`) resets the FPGA on purpose and checks its defaults.
+- **Tests** put the applied settings back at their end. They can pause the restoring
+  (`PUT /api/settings/pause`, up to a day), because the lock test (`B`) resets the FPGA on purpose
+  and checks its defaults, and the soak sets everything up by itself.
 - **Mute** (built): the FPGA's `M` command ([uart-link.md](uart-link.md#commands)), `PUT /api/mute`
   and a button on the page. It fades in a straight line over 1024 samples (21.3 ms; user decision,
   2026-12-26, 256 before; the length is in the command, so the FPGA stays as it is; to be judged in
   the [listening tests](fir-plan.md#96-living-room)). The S/PDIF output keeps running,
-  and the status record shows it in a bit of its own (its "muted" means no valid input). The
-  FPGA keeps it through a lock loss (a register without reset); otherwise sound would come
-  through until the XIAO mutes again. It is not saved: the box powers up unmuted.
-- **First version:** the EQ comes ready-made from the PC (`PUT /api/eq/coefficients`, 4 KB per
-  bank). Band editing on the page comes later and uses the same actions.
+  and the status record shows it in a bit of its own (its "muted" means no valid input).
+- **First version:** the EQ comes ready-made from the PC (`PUT /api/eq`, the image as hex digits).
+  Band editing on the page comes later and uses the same actions. The XIAO checks the image's CRC, that
+  every filter is stable, and that its path is the delayed input: a FIR would not be there after a
+  reset (storing FIRs is step F11).
 
-**Where the settings are kept:** flash for the saved set (100,000 erase cycles per sector, 20
+**Where the settings are kept:** flash (a file on LittleFS, written beside the old one, read back,
+then renamed) for the saved set (100,000 erase cycles per sector, 20
 years, ESP32-C6 datasheet), the XIAO's RAM for the applied one, the FPGA's block RAM for the
 one in use. The Cmod's SRAM is not needed. A later option for a faster return: the block RAM has
 no reset, so the filters normally survive a lock loss, and the FPGA could switch them on again
 by itself after checking them against their CRC (about 0.4 ms, our estimate). Through the XIAO
-the music plays without the EQ for about a quarter of a second (our estimate, the 100 ms
-included).
+the box is silent for 0.09 s without an EQ, and for 0.66 s with an EQ whose warm-up takes 0.42 s
+(measured 2026-12-28, from the FPGA's first record to the unmuting; the PLL's relock and the record
+add about 25 ms).
 
 ## 6. HTTP API
 
@@ -350,7 +366,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
 | `PUT /api/input` | `{"input": 1}`: 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
-| `PUT /api/eq/coefficients` | raw quantized coefficients per channel and stage (from the PC), uploaded as they are |
+| `GET`, `PUT /api/settings`, `POST /api/settings/save`, `/restore` | input, bypass and the EQ's ready-made image (from the PC): export, import, Save, Restore; `PUT /api/eq` the EQ alone (built 2026-12-28, [esp32/README.md](../esp32/README.md#api)). When the parametric `PUT /api/eq` above comes, the two share the path |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
 | `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off (after an FPGA reset, off only once an EQ has been uploaded); gain in dB |
@@ -541,8 +557,8 @@ list).
    installed the same day): Wi-Fi, mDNS, the link with the mock, part of the API
    (status, input, bypass); OTA updates 2026-12-13 ([esp32/README.md](../esp32/README.md)).
    Not yet: presets, the C filter design, WebSocket. **Done** 2026-12-26: Mute, with
-   the FPGA's `M`. **Next, planned:** Apply, Save, Restore, Export and Import
-   ([5](#apply-save-restore-and-mute)).
+   the FPGA's `M`; 2026-12-28: Apply, Save, Restore, Export and Import, and the
+   restoring after an FPGA reset ([5](#apply-save-restore-and-mute)).
 5. **Web page**, tested over the network. **Started** 2026-12-07: a status page with
    input select and bypass, since then also the XIAO's and the Cmod A7's sensors; not
    yet the bands, the plot, presets or the REW import.
