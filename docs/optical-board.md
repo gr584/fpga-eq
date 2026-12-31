@@ -50,6 +50,20 @@ records, none lost. Ten seconds went over the soak's noise limit, by up to 3.2 d
 channels moved together by 4 to 7 ns: the timing between the two clocks, which the limit (made for the
 box's own generator) didn't allow for, not a fault in the sound.
 
+**Overnight soak with FIR and EQ on, 2026-12-30 23:24 to 2026-12-31 08:00** (`host/soak.py --optical`; the
+same path and tones, now through an 8,192-tap FIR stored in the XIAO and 32 biquads per channel; an hour
+steady and an hour of Wi-Fi load in turn; FPGA build 172df19-dirty, XIAO firmware f87c15f):
+
+- **Audio:** 30,930 s (8 h 35 min) checked, no click, dropout or lost sample. The level stayed within
+  0.0001 dB, and what was left after taking out the tones was at most −111.7 dBFS (median about −120 dBFS).
+- **FPGA:** no S/PDIF unlock, coding or parity error, no saturation, no loss of the PLL's lock and no dip on
+  the lock wire; none of 1,450,382 status records lost.
+- **The run still ended with FAIL**, for one thing: at 23:35:51, in a quiet hour, the XIAO did not answer
+  one status request within 8 s, and the next one took 2.7 s. The XIAO had not restarted (its uptime ran
+  on), it lost no FPGA record, and the sound was not affected. Cause not found (Wi-Fi or the XIAO's web
+  server). The other 46,659 polls were answered, half of them within 59 ms, the slowest in 7 s. In the hours of load
+  2 requests failed, over 1,034 MB fetched.
+
 The resistor figures below are our estimates.
 
 | Module pin (looking into the port, pins down) | U201, FCR684205R (receiver, black shutter) | U202, FCR684205T (transmitter, grey shutter) |

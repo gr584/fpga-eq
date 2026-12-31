@@ -223,7 +223,8 @@ Results:
   EQ, the generator's waveforms), then a one-hour soak of 28 rounds, all passed
   ([cmoda7/README.md](../cmoda7/README.md#on-the-board)).
 - **(2), 2026-12-30:** passes at 44.1 and 48 kHz (THD+N −108 to −109 dB, no receiver errors), fails at
-  88.2 and 96 kHz in the optical receiver; then five hours at 48 kHz without a fault
+  88.2 and 96 kHz in the optical receiver; then five hours at 48 kHz without a fault,
+  and the night after it 8 h 35 min through a FIR and the EQ with no audio error
   ([optical-board.md](optical-board.md#on-the-breadboard)). Command: `host/selftest.py --input 1
   --seconds 5` while the VT1708S plays on `hw:0,3`. With a source on its own clock a sine fit over a
   whole second also counts the slow drift between the clocks, so judge THD+N by a windowed spectrum.

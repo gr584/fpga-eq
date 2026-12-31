@@ -428,3 +428,5 @@ audio passes at every rate on the generator (THD+N about −108 dB). Input 1 fro
 passes at 44.1 and 48 kHz and fails at 88.2 and 96 kHz, in the optical receiver. **Five-hour soak** at
 48 kHz (15:58 to 21:00, VT1708S → input 1 → coax output → Juli@): no click, dropout, unlock, receiver
 error or PLL lock loss ([docs/optical-board.md](../docs/optical-board.md#on-the-breadboard)).
+**Overnight soak with the FIR and the EQ on** (23:24 to 08:00, the same path): the same in 8 h 35 min of
+audio; its one problem was a status request that the XIAO did not answer within 8 s.
