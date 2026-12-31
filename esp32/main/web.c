@@ -8,7 +8,7 @@
  *                              record is old, `fpga` and `fpga_sensors` are the last known
  *   GET  /api/events           what happened: the FPGA's last 32 lock losses and the XIAO's
  *                              last 64 events, each newest first; the status has their numbers
- *   PUT  /api/input            {"input": 1|2|3}: optical (JA-1), coax (DIP 21), generator
+ *   PUT  /api/input            {"input": 1|2|3}: optical, coax, generator
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade

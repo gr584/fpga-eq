@@ -6,7 +6,7 @@ in git history up to commit 59794ce) showed the Juli@ recording equal to the FPG
 output bit for bit, so it can stand in for the old UART audio stream.
 
 Wiring (docs/test-rig.md): the coax output (DIP pin 43, panel RCA J304) to the
-Juli@'s coax input; the optical output (Pmod JA-3) carries the same stream. Test bed:
+Juli@'s coax input; the optical output carries the same stream. Test bed:
 `ssh -l user 192.168.137.248` (key login), the Juli@ is ALSA card 2, its S/PDIF capture
 device 1.
 

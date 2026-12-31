@@ -1,5 +1,11 @@
 # Daughter-board port and cable
 
+**No longer used (user decision, 2026-12-29):** the optical modules go straight onto the
+Cmod's breadboard, on DIP pins 36 (in) and 39 (out)
+([optical-board.md](optical-board.md#on-the-breadboard)). The design no longer has anything
+on Pmod JA's signal pins, so this port would not work with the current bitstream. Kept as a
+record of the plan.
+
 The interface of the [optical board](optical-board.md), now the only daughter board: a
 6-position port at the board's Molex KK header, and a 4-wire cable, W201 (two twisted
 pairs), from the host to it. This document defines the port and the cable, how they meet

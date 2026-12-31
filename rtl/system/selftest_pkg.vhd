@@ -50,7 +50,7 @@ package selftest_pkg is
   constant CMD_CLEAR : std_logic_vector(7 downto 0) := x"43";  -- 'C' clear the error counters
   constant CMD_NONAUD : std_logic_vector(7 downto 0) := x"4E"; -- 'N' d0 bit 0 = source sends CS bit 1 (non-audio)
   constant CMD_GLITCH : std_logic_vector(7 downto 0) := x"47"; -- 'G' one 2-clock glitch on the source line
-  constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 JA-1, 2 DIP 21, 3 generator,
+  constant CMD_INPUT : std_logic_vector(7 downto 0) := x"49";  -- 'I' d = 1 DIP 36, 2 DIP 21, 3 generator,
                                                                -- 16#13# generator, resampler bypassed
   constant CMD_LOCKTST : std_logic_vector(7 downto 0) := x"42"; -- 'B' d = 1..2^24 - 1: test, hold the PLL in
                                                                -- reset for d cycles of the board top's clk_mon

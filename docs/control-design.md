@@ -364,7 +364,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | Method, path | Body / answer |
 |---|---|
 | `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
-| `PUT /api/input` | `{"input": 1}`: 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
+| `PUT /api/input` | `{"input": 1}`: 1 = optical (`spdif_in1` on DIP pin 36, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
 | `GET`, `PUT /api/settings`, `POST /api/settings/save`, `/restore` | input, bypass and the EQ's ready-made image (from the PC): export, import, Save, Restore; `PUT /api/eq` the EQ alone (built 2026-12-28, [esp32/README.md](../esp32/README.md#api)). When the parametric `PUT /api/eq` above comes, the two share the path |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |

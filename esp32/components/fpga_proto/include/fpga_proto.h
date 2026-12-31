@@ -23,8 +23,8 @@
 
 /* Status byte 75 b3, the EQ's kind: 1 = the Cmod A7's (rtl/eq/), the only EQ. */
 enum { FPGA_EQ_KIND_A7 = 1 };
-/* Inputs ('I'): 1 = optical (Pmod JA-1), 2 = coax (DIP pin 21), 3 = test generator. */
-enum { FPGA_INPUT_JA1 = 1, FPGA_INPUT_DIP21 = 2, FPGA_INPUT_GEN = 3 };
+/* Inputs ('I'): 1 = optical, 2 = coax, 3 = test generator. */
+enum { FPGA_INPUT_OPTICAL = 1, FPGA_INPUT_COAX = 2, FPGA_INPUT_GEN = 3 };
 /* What the output plays ('Y'): the FIR and the IIR EQ, the delayed input (the bypass, the only
  * one before the first commit after a reset), or the FIR alone. */
 enum { FPGA_TAP_CHAIN, FPGA_TAP_DRY, FPGA_TAP_FIR };
@@ -92,7 +92,7 @@ typedef struct {
     uint32_t cmd_ok, cmd_bad;   /* commands accepted, rejected (bad checksums too) */
     uint32_t clk_hz;
     uint8_t input_sel;          /* FPGA_INPUT_* */
-    bool act1, act2;            /* activity on input 1 (optical, JA-1) / 2 (coax, DIP 21) */
+    bool act1, act2;            /* activity on input 1 (optical) / 2 (coax) */
     uint8_t wave;
     bool route_a, route_b;
     uint8_t atten;

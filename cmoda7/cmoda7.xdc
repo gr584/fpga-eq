@@ -23,13 +23,14 @@ set_property -dict {PACKAGE_PIN H1 IOSTANDARD LVCMOS33 DRIVE 4 SLEW SLOW} [get_p
 
 ## S/PDIF ports. Inputs pulled up (a missing board idles high); outputs slow-slew as
 ## the starting point for the crosstalk check (docs/cmoda7-wiring.md, section 5).
-## Port 1: the optical board on Pmod JA's upper row (200 ohm series resistors on the
-## board). Port 2: the coax circuit, on the same breadboard as the Cmod since 2026-12-23:
-## its output on DIP pin 43 (pio43, W6, bank 34; on pio22, N2, until then), its input
-## (not connected yet) on DIP pin 21 (pio21, N1). The DIP pins have no series resistors,
-## which the output network needs. JA's lower row (H17, H19, J19, K18) is unused.
-set_property -dict {PACKAGE_PIN G17 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in1]
-set_property -dict {PACKAGE_PIN N18 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out1]
+## Port 1: the optical modules, on the same breadboard as the Cmod: the input on DIP pin 36
+## (pio36, W5), the output on DIP pin 39 (pio39, V5), both bank 34, since 2026-12-29 (on
+## Pmod JA-1 and JA-3, G17 and N18, until then). Port 2: the coax circuit, on the breadboard
+## since 2026-12-23: its output on DIP pin 43 (pio43, W6, bank 34; on pio22, N2, until
+## then), its input (not connected yet) on DIP pin 21 (pio21, N1). The DIP pins have no
+## series resistors, which the coax output network needs. JA's signal pins are unused.
+set_property -dict {PACKAGE_PIN W5 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in1]
+set_property -dict {PACKAGE_PIN V5 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out1]
 set_property -dict {PACKAGE_PIN N1 IOSTANDARD LVCMOS33 PULLUP TRUE} [get_ports spdif_in2]
 set_property -dict {PACKAGE_PIN W6 IOSTANDARD LVCMOS33 DRIVE 8 SLEW SLOW} [get_ports spdif_out2]
 

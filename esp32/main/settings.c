@@ -151,7 +151,7 @@ bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY])
     if (!cJSON_IsObject(json) || !is_whole(format, SETTINGS_FORMAT, SETTINGS_FORMAT)) {
         return fail(why, "no settings of format 1");
     }
-    if (!is_whole(input, FPGA_INPUT_JA1, FPGA_INPUT_DIP21)) {
+    if (!is_whole(input, FPGA_INPUT_OPTICAL, FPGA_INPUT_COAX)) {
         return fail(why, "\"input\" must be 1 (optical) or 2 (coax)");
     }
     if (!cJSON_IsBool(bypass)) {
@@ -516,7 +516,7 @@ void settings_end(void)
 
 void settings_note_input(uint8_t input)
 {
-    if (input == FPGA_INPUT_JA1 || input == FPGA_INPUT_DIP21) {
+    if (input == FPGA_INPUT_OPTICAL || input == FPGA_INPUT_COAX) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_applied.input = input;
         xSemaphoreGive(s_lock);
@@ -720,7 +720,7 @@ void settings_start(void)
     s_op = xSemaphoreCreateMutex();
     s_lock = xSemaphoreCreateMutex();
     assert(s_op && s_lock);
-    s_applied.input = FPGA_INPUT_JA1;
+    s_applied.input = FPGA_INPUT_OPTICAL;
     s_applied.bypass = true;
     /* below the link, whose records it waits for, and the monitor */
     if (xTaskCreate(settings_task, "settings", 6144, xTaskGetCurrentTaskHandle(), 5, NULL) != pdPASS) {

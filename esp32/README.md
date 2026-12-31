@@ -120,7 +120,7 @@ part for the address.
 |---|---|
 | `GET /api/status` | everything the page shows ([fields below](#the-status)) |
 | `GET /api/events` | what happened ([fields below](#the-events)) |
-| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (the optical board on Pmod JA, `spdif_in1` on JA-1, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
+| `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (`spdif_in1` on DIP pin 36, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass. After a reset of the FPGA it can't go off until an EQ has been uploaded (**409**, with this reason) |
 | `PUT /api/mute` `{"mute": true\|false}` | silences the output or lets it sound again, faded over 1024 samples (21.3 ms); kept through a lock loss, but not through a power-down |
 | `GET /api/settings` | the applied settings, the file that Export gives: `{"format": 1, "input": 1\|2, "bypass": …, "eq": null \| {"crc", "warmup", "image"}}`. `image`: the 1,024 words of an upload (`model.eq_iir.bank_image()`) as 8,192 hex digits, little-endian (`model.eq_coef.image_hex()`), its path the delayed input; `crc`: their CRC-32 in hex; `warmup`: × 16 samples, at most 15,000 (`eq_iir.warm_code()`) |

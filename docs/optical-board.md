@@ -1,4 +1,82 @@
-# Optical daughter board
+# Optical input and output
+
+**Changed 2026-12-29 (user decision): U201 and U202 go straight onto the Cmod A7's
+breadboard, with no daughter board, no header J201 and no cable W201.** The optical input
+`spdif_in1` is on **DIP pin 36** (`pio36`, ball W5), the optical output `spdif_out1` on
+**DIP pin 39** (`pio39`, ball V5). [On the breadboard](#on-the-breadboard) is what holds now.
+The rest of this document describes the daughter board on Pmod JA planned until then: its
+module data (pins, ratings, supply, capacitors) still hold, its layout, connector, JA pins
+and resistor choices do not.
+
+## On the breadboard
+
+**Fitted 2026-12-29 (user):** both modules in breadboard rows of their own, none of their pins
+in a Cmod row; Vcc and GND from the breadboard's rails, 100 nF close to each module, the signal
+pins to DIP 36 and 39 by short jumper wires. **Since 2026-12-30** U201 is glued down, R202 (220 Ω)
+is fitted between its Vout and DIP 36, and C204 is 22 pF. R201 is not fitted.
+
+**Good for 44.1 and 48 kHz, not for 88.2 and 96 kHz** (2026-12-30, below). The user keeps this
+circuit and goes on with 48 kHz, which is what the TV sends; the Pmod and a soldered board may be
+tried again later.
+
+**Loopback** (TOSLINK from U202 to U201, 48 kHz, silence), 2026-12-29: the receiver locks. At
+first it counted 31 coding errors a second, later 1.5, always in pairs; after the user reseated
+the capacitors and wires, none, and `host/selftest.py --input 1 --no-audio --seconds 60` passes. So a
+slow trickle of coding errors here means a loose supply wire or capacitor before anything else.
+
+**Sources with their own clock, 2026-12-30** (the test bed's outputs into U201, tones; with the VT1708S
+the coax output recorded on the Juli@):
+
+| Rate | VT1708S optical out | Juli@ optical out |
+|---|---|---|
+| 44.1 kHz | no errors, THD+N about −108 dB | not tried |
+| 48 kHz | no errors, −108 to −109 dB (16 bit: −93 dB); the soak below | no errors in 60 s with C204 = 22 pF; before that about 95 errors/s, then no lock |
+| 88.2 kHz | **fails:** no lock with a tone; with silence it locks, about 450 errors/s | **fails** |
+| 96 kHz | **fails** the same way, about 510 errors/s | **fails**, no lock |
+| 192 kHz | silent output (not proof that the mute did it) | not tried |
+
+- The VT1708S's figures were taken with C204 = 10 pF, and were the same with and without R202.
+- Both sources fail at the high rates, so the cause is probably U201's side or the cable, not the
+  sources: the shortest pulses there are 80 to 90 ns. **Cause not found.**
+- After U201 was glued it did not lock at first, or only while its output was touched with a
+  multimeter or a wire. With C204 changed from 30 to 10 pF it was stable on the VT1708S; on the Juli@
+  it still failed at times while the user tried 10 to 100 pF, and was clean with 22 pF. Why is not
+  proven.
+
+**Soak, 2026-12-30, 15:58 to 21:00** (VT1708S at 48 kHz, 997 and 1,499 Hz at −3 dBFS → U201 → resampler,
+bypass → coax output → Juli@; R202 220 Ω, C204 22 pF): 5 h 1 min of audio with no click, dropout or
+lost sample; no S/PDIF unlock, coding or parity error; no loss of the PLL's lock; 848,514 status
+records, none lost. Ten seconds went over the soak's noise limit, by up to 3.2 dB. In all ten both
+channels moved together by 4 to 7 ns: the timing between the two clocks, which the limit (made for the
+box's own generator) didn't allow for, not a fault in the sound.
+
+The resistor figures below are our estimates.
+
+| Module pin (looking into the port, pins down) | U201, FCR684205R (receiver, black shutter) | U202, FCR684205T (transmitter, grey shutter) |
+|---|---|---|
+| Left (3) | Vcc → 3.3 V rail (through L201, optional) | **Vin** ← DIP pin 39 |
+| Middle (2) | **GND** | **Vcc** → 3.3 V rail |
+| Right (1) | **Vout** → DIP pin 36 | GND |
+
+- **Supply:** the breadboard's 3.3 V rail (row 15, from JA-12), never VU (5 V). GND: the
+  breadboard's GND rail. Both modules together ≤ 20 mA.
+- **R202 (220 Ω) is fitted since 2026-12-30, R201 is not.** Both are protection only; R202 made no
+  difference to the reception. The DIP pins have no series resistor of their own. Never load a
+  build that drives DIP pin 36 while U201 is connected: with R202 that would be about 14 mA. U202's low level is
+  at most about (15 + 220) Ω × 1.6 mA ≈ 0.38 V (VIL 0.8 V) even if its input is TTL-type; with
+  a direct connection about 0.02 V.
+- **Capacitors at the module pins, as in the datasheets:** C201 and C202 (100 nF, Vcc to GND)
+  and C204 (U201's Vout to GND; 30 pF in the datasheet, 22 pF fitted since 2026-12-30). In each case the two pins are neighbours. C203 is not
+  needed: the rail has 10 µF and 100 nF (C503, C504).
+- **Mechanics (to check):** each module has three 2 mm pegs made to go through a 1.6 mm board;
+  a breadboard has no holes for them, so they have to be cut off flush. Check that the pins
+  reach the breadboard's contacts, and support the body: without pegs the pins alone take the
+  force of the TOSLINK plug.
+
+Checks and tests: steps 5 and 8–11 of the
+[checklist](cmoda7-wiring.md#7-bring-up-and-test-checklist).
+
+## The daughter board planned until 2026-12-29
 
 The TOSLINK input and output of the EQ box: U201 (Cliff FCR684205R receiver) and U202
 (Cliff FCR684205T transmitter) on a small perfboard with J201, a 6-way Molex KK header.
@@ -6,7 +84,7 @@ U201's output goes to J201-1 (S/PDIF into the FPGA), U202's input comes from J20
 (S/PDIF out of the FPGA). It connects to Pmod JA's upper row on the Cmod A7 through the
 cable W201 ([daughter-board-port.md](daughter-board-port.md)), as input 1.
 
-Status: **planned, not built; both modules are in hand** (2026-12-23). They replace the
+Status: **dropped 2026-12-29, never built; both modules are in hand** (2026-12-23). They replace the
 Everlight PLR135/T9 and PLT133/T10W planned until then. The left-to-right pin order stays
 as it was drawn, but the pin rows, bodies and peg holes sit elsewhere, so an older copy
 of the layout doesn't fit.
@@ -42,6 +120,7 @@ Marks, as in the other wiring docs:
 
 ## Contents
 
+0. [On the breadboard](#on-the-breadboard) (what holds now)
 1. [Layout](#layout)
 2. [Schematic](#schematic)
    - [Shared supply](#shared-supply)

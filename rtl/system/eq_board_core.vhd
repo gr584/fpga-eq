@@ -1,19 +1,19 @@
 -- The board design that the board top (cmoda7/rtl/cmoda7_top.vhd) wraps: everything
 -- except the clock tile, the reset and the output serializers. The pin names below are
--- the Cmod A7's (cmoda7/cmoda7.xdc): input 1 = Pmod JA-1 (the optical board), input 2 =
+-- the Cmod A7's (cmoda7/cmoda7.xdc): input 1 = DIP pin 36 (the optical input), input 2 =
 -- DIP pin 21 (the coax input), the button = BTN0.
 -- Usage, commands and formats: docs/uart-link.md; host parser host/selftest_proto.py.
 --
---   spdif_in1 (JA-1)   --2FF--+                       +--> activity bits (status)
+--   spdif_in1 (DIP 36) --2FF--+                       +--> activity bits (status)
 --   spdif_in2 (DIP 21) --2FF--+--> input selector ----+--> eq_rx_asrc --> spdif_out (48 kHz,
---   internal source ----------+    (1 / 2 / 3, gap)          ^        JA-3 and DIP 43)
+--   internal source ----------+    (1 / 2 / 3, gap)          ^        DIP 39 and 43)
 --     (NCO + spdif_tx + testgen)                             | EQ A D X Y H J Z, mute M
 --                                                            |
 --   uart_rxd (USB) --> command port 1 --+                    |      status records --> txd
 --   ctl_rxd (XIAO) --> command port 2 --+--> arbiter --> command decoder        (top: both
 --                                                                               TX pins)
 --
--- Input selector: input 1 = JA-1, 2 = DIP 21, 3 = the internal source (test mode). Set by
+-- Input selector: input 1 = DIP 36, 2 = DIP 21, 3 = the internal source (test mode). Set by
 -- the 'I' command or a short press of the button (cycles 1 -> 2 -> 3 -> 1, on release;
 -- a press of about a second asks for the dry tap instead). Every switch holds the
 -- receiver's line low for 2^G_GAP_LOG2 clocks (45.2 us at 90.625 MHz), so spdif_rx's
@@ -96,7 +96,7 @@ entity eq_board_core is
     G_FS_CODE     : natural := 2;     -- internal source after reset: 0 off, 1..5 = 32 .. 96 kHz
     G_PPM         : integer := 150;   -- internal source clock offset (table rates)
     G_BAUD        : natural := 1_000_000;  -- both ports
-    G_INPUT       : natural := 1;     -- input after reset: 1 = JA-1, 2 = DIP 21, 3 = generator
+    G_INPUT       : natural := 1;     -- input after reset: 1 = DIP 36, 2 = DIP 21, 3 = generator
     G_GAP_LOG2    : natural := 12;    -- input switch: receiver line held low 2^n clocks
     G_ACT_LOG2    : natural := 16;    -- input activity window: 2^n clocks (0.72 ms)
     G_STATUS_LOG2 : natural := 10;    -- status record every 2^n outputs (21.3 ms)
@@ -122,7 +122,7 @@ entity eq_board_core is
     ctl_rxd   : in  std_logic;        -- command port 2: from the XIAO (asynchronous)
     txd       : out std_logic;        -- status records; the top drives both TX pins from it
     btn_n     : in  std_logic;        -- user button, low = pressed (asynchronous)
-    spdif_in1 : in  std_logic;        -- JA-1 (optical board), asynchronous
+    spdif_in1 : in  std_logic;        -- DIP pin 36 (optical input), asynchronous
     spdif_in2 : in  std_logic;        -- DIP pin 21 (coax input), asynchronous
     spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output, one bit per clock
     spdif_out4 : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits per

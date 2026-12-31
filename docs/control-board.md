@@ -178,8 +178,8 @@ in [cmoda7-board.md](cmoda7-board.md)).
   circuit: [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501),
   [section 4](cmoda7-wiring.md#4-the-coax-circuit-on-the-breadboard) there).
 - **Routing** (our suggestion; the breadboard layout itself is not recorded here): keep
-  the UART wires short and away from the S/PDIF lines (the optical board's cable W201
-  on JA; the coax output on DIP pin 43, across the Cmod from pins 4–6; the coax input
+  the UART wires short and away from the S/PDIF lines (the optical output on DIP
+  pin 39 and input on pin 36; the coax output on DIP pin 43, across the Cmod from pins 4–6; the coax input
   on pin 21), and the XIAO's antenna end pointing away from the Cmod and the S/PDIF
   parts.
 

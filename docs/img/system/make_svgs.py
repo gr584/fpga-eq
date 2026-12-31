@@ -113,7 +113,7 @@ def board_core():
               "eq_board_core and the Cmod A7's top level. Blue = S/PDIF, grey = control and "
               "status.")
     y1, y2, y3 = 130, 190, 262  # the three inputs
-    pin(s, 110, y1, "spdif_in1", "JA-1")
+    pin(s, 110, y1, "spdif_in1", "DIP 36")
     pin(s, 110, y2, "spdif_in2", "DIP 21")
     for y in (y1, y2):
         s.wire((115, y), (158, y), arrow=True)
@@ -137,7 +137,7 @@ def board_core():
     chip(s, 780, y2 - 28, 84, 56, "OSERDES", "one per pin")
     s.wire((864, y2 - 14), (884, y2 - 14), (884, 160), (900, 160))
     s.wire((864, y2 + 14), (884, y2 + 14), (884, 220), (900, 220))
-    pin(s, 900, 160, "spdif_out1", "JA-3", side="r")
+    pin(s, 900, 160, "spdif_out1", "DIP 39", side="r")
     pin(s, 900, 220, "spdif_out2", "DIP 43", side="r")
     # commands
     c1, c2 = 400, 460

@@ -28,7 +28,7 @@ host don't match. `seq` counts the records sent: a gap means records lost on the
 Hosts -> FPGA commands (either port): 5A cmd d0 d1 d2 d3 chk, chk = ~(cmd + d0 + d1 + d2 +
 d3) & 0xFF; d = d0 | d1 << 8 | d2 << 16 | d3 << 24. Rejected commands and checksum
 errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_p2).
-    'I' d = input: 1 Pmod JA-1 (the optical board), 2 DIP pin 21 (the coax input), 3 the
+    'I' d = input: 1 the optical input, 2 DIP pin 21 (the coax input), 3 the
         internal generator (test mode); every switch holds the receiver's line low for
         2^12 clocks (45.2 us at 90.625 MHz), so it re-acquires.
         0x13 (INPUT_GEN_BYPASS): input 3 with the resampler bypassed. The source then runs at
@@ -151,9 +151,9 @@ RATE_NAME = {0: "off", 1: "32k", 2: "44.1k", 3: "48k", 4: "88.2k", 5: "96k"}
 CS_FS = {32000: 0b0011, 44100: 0b0000, 48000: 0b0010, 88200: 0b1000, 96000: 0b1010}
 SINE_AMP = 7476354          # rtl/testgen/testgen_tables_pkg.vhd TG_SINE_AMP (-1 dBFS)
 PHASE_POINTS = 4096
-INPUT_JA1, INPUT_DIP21, INPUT_GEN = 1, 2, 3     # optical board, coax input, generator
+INPUT_OPTICAL, INPUT_COAX, INPUT_GEN = 1, 2, 3
 INPUT_GEN_BYPASS = 0x13     # 'I': the generator, resampler bypassed (input_sel 3, asrc_byp)
-INPUT_NAME = {1: "JA-1", 2: "DIP 21", 3: "gen"}
+INPUT_NAME = {1: "optical", 2: "coax", 3: "gen"}
 (WAVE_DUAL, WAVE_SINE, WAVE_SWEEP, WAVE_WHITE, WAVE_PINK, WAVE_SILENCE, WAVE_IMPULSES,
  WAVE_SEQUENCE) = range(8)
 WAVE_NAME = {0: "dual", 1: "sine", 2: "sweep", 3: "white", 4: "pink", 5: "silence",
@@ -302,9 +302,9 @@ class Status:
     cmd_bad: int           # rejected, and frames with a bad checksum
     version: int
     clk_hz: int
-    input_sel: int         # 1 = JA-1 (optical), 2 = DIP 21 (coax), 3 = generator
+    input_sel: int         # 1 = optical, 2 = coax, 3 = generator
     asrc_byp: bool         # the resampler is bypassed (input 3 only)
-    act1: bool             # an edge on JA-1 in the last 2^16 clocks (0.72 ms)
+    act1: bool             # an edge on the optical input in the last 2^16 clocks (0.72 ms)
     act2: bool             # an edge on DIP 21
     wave: int              # generator waveform (WAVE_*)
     route_a: bool          # generator channel A on

@@ -9,7 +9,7 @@
     uv run python host/selftest.py --no-eq             # skip the EQ command checks
     uv run python host/selftest.py --no-mute           # skip the mute checks
     uv run python host/selftest.py --no-audio          # status checks only (no test bed)
-    uv run python host/selftest.py --input 1           # external source on JA-1 (optical board)
+    uv run python host/selftest.py --input 1           # external source on the optical input
     uv run python host/selftest.py --input 2 --seconds 5   # external source on DIP 21 (coax input)
     uv run python host/selftest.py --monitor 10        # only print status lines
     uv run python host/selftest.py --select 2          # select input 2 and exit
@@ -81,7 +81,7 @@ Test mode starts by loading a flat EQ (identity filters, unity gain, fed by the 
 input) with bypass on, so an EQ or a FIR left loaded by an earlier run doesn't change the
 levels. This is also the commit that a board needs after a reset before it leaves the bypass.
 
---input 1 / 2 (an external S/PDIF source on the optical board, Pmod JA-1, or on the coax
+--input 1 / 2 (an external S/PDIF source on the optical input, or on the coax
 input, DIP pin 21): selects it, waits for lock, captures --seconds and checks the link,
 lock (never muted, no unlocks) and receiver errors; prints rate, channel status, tracker
 period and per-channel tone figures (information only). --rates, --ppm, --robust and
@@ -1155,7 +1155,7 @@ def gen_checks(link: Link, rec: juli.JuliRec, args, check) -> bool:
 
 
 def run_external(link: Link, rec: juli.JuliRec | None, n: int, args) -> bool:
-    """An external S/PDIF source on input n (1 JA-1, 2 DIP 21): lock, errors, tone
+    """An external S/PDIF source on input n (1 optical, 2 coax): lock, errors, tone
     figures (information)."""
     print(f"== input {n} ({pr.INPUT_NAME[n]})")
     link.send("I", n)
@@ -1441,7 +1441,7 @@ def main() -> int:
                     help="no USB: commands and status records through the XIAO (default eq.local)")
     sel = ap.add_mutually_exclusive_group()
     sel.add_argument("--input", type=int, choices=(1, 2, 3), default=3,
-                     help="test this input: 1 = JA-1 (optical board), 2 = DIP 21 (coax "
+                     help="test this input: 1 = optical, 2 = DIP 21 (coax "
                           "input), 3 = internal generator (default)")
     sel.add_argument("--select", type=int, choices=(1, 2, 3), default=None,
                      help="only select this input and leave it selected (no checks)")

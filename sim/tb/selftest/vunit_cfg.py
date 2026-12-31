@@ -292,7 +292,7 @@ def _check_robust(root: Path):
 
 
 def _check_inputs(root: Path, g: dict):
-    """'inputs': input 1 (JA-1) from reset, 'I' 2, 'I' 3, button back to input 1."""
+    """'inputs': input 1 (optical) from reset, 'I' 2, 'I' 3, button back to input 1."""
     def post(output_path: str) -> bool:
         pr, st, out, ok = _load(root, output_path)
         ms = lambda s: s.out_count / FS_OUT * 1e3   # noqa: E731  (time since reset, ms)

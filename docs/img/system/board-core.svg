@@ -10,7 +10,7 @@
 <text x="24" y="58" font-size="13" text-anchor="start" fill="#57606a">eq_board_core and the Cmod A7's top level. Blue = S/PDIF, grey = control and status.</text>
 <rect x="105" y="125" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <text x="98" y="129" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">spdif_in1</text>
-<text x="98" y="144" font-size="12" text-anchor="end" fill="#57606a">JA-1</text>
+<text x="98" y="144" font-size="12" text-anchor="end" fill="#57606a">DIP 36</text>
 <rect x="105" y="185" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <text x="98" y="189" font-size="13" text-anchor="end" fill="#1f2328" font-weight="600">spdif_in2</text>
 <text x="98" y="204" font-size="12" text-anchor="end" fill="#57606a">DIP 21</text>
@@ -47,7 +47,7 @@
 <polyline points="864,204 884,204 884,220 900,220" fill="none" stroke="#0969da" stroke-width="2.0" stroke-linejoin="round" stroke-linecap="round"/>
 <rect x="895" y="155" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <text x="912" y="159" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">spdif_out1</text>
-<text x="912" y="174" font-size="12" text-anchor="start" fill="#57606a">JA-3</text>
+<text x="912" y="174" font-size="12" text-anchor="start" fill="#57606a">DIP 39</text>
 <rect x="895" y="215" width="10" height="10" rx="1.5" fill="#1f2328" stroke="#1f2328" stroke-width="1"/>
 <text x="912" y="219" font-size="13" text-anchor="start" fill="#1f2328" font-weight="600">spdif_out2</text>
 <text x="912" y="234" font-size="12" text-anchor="start" fill="#57606a">DIP 43</text>

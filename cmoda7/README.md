@@ -1,4 +1,4 @@
-# Cmod A7-35T build: S/PDIF in (optical on JA-1, coax on DIP pin 21, or the test generator) → ASRC → EQ → S/PDIF out
+# Cmod A7-35T build: S/PDIF in (optical on DIP pin 36, coax on DIP pin 21, or the test generator) → ASRC → EQ → S/PDIF out
 
 **Status 2026-12-11: runs on the board** (loaded into SRAM): the status-only self-test
 passes at every rate, and the board sensors (supplies, temperature, the 3.3 V rail, the
@@ -46,8 +46,8 @@ checks).
 | `clk12m` | L17 | on-board | in | LVCMOS33 | 12 MHz from the FT2232HQ; only counted (sensors) |
 | `uart_rxd` | J17 | on-board | in | LVCMOS33 | USB UART, PC → FPGA (Digilent's `uart_txd_in`) |
 | `uart_txd` | J18 | on-board | out | LVCMOS33, 8 mA, slow, IOB | FPGA → PC (Digilent's `uart_rxd_out`) |
-| `spdif_in1` | G17 | JA-1 | in | LVCMOS33, pull-up | input 1: the optical board (position 1 of its cable W201) |
-| `spdif_out1` | N18 | JA-3 | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 1: the optical board (position 3 of W201) |
+| `spdif_in1` | W5 | DIP 36 (`pio36`) | in | LVCMOS33, pull-up | input 1: the optical input (U201); on JA-1 (G17) until 2026-12-29 |
+| `spdif_out1` | V5 | DIP 39 (`pio39`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 1: the optical output (U202); on JA-3 (N18) until 2026-12-29 |
 | `spdif_in2` | N1 | DIP 21 (`pio21`) | in | LVCMOS33, pull-up | input 2: the coax input (U301 through R308), not connected yet; on JA-7 until 2026-12-12 |
 | `spdif_out2` | W6 | DIP 43 (`pio43`) | out | LVCMOS33, 8 mA, slow, OSERDESE2 | output 2: the coax output (R301); on DIP 22 (N2) until 2026-12-23, on JA-9 until 2026-12-12 |
 | `ctl_txd` | K3 | DIP 4 (`pio4`) | out | LVCMOS33, 4 mA, slow, IOB | to the XIAO's D10 (R402 at the XIAO); on DIP 26 (R3) until 2026-12-14 |
@@ -65,9 +65,9 @@ Through JA's resistors the coax output would be too low (about 0.3 Vpp; see
 [docs/coax-board.md](../docs/coax-board.md#coax-output-isolated)), so the coax circuit
 uses DIP pins; since 2026-12-23 it sits on the Cmod's breadboard, its output on pin 43
 ([docs/cmoda7-wiring.md](../docs/cmoda7-wiring.md#4-the-coax-circuit-on-the-breadboard)).
-Only the optical board uses JA (its upper row); JA-2, -4 and JA's lower row (JA-7 to
-JA-10) are not in the design and stay undriven (the bitstream's default weak
-pull-down). JA-12 is the 3.3 V tap for X501 and the coax input. What the resistors
+The optical modules are on DIP pins too since 2026-12-29 (user). JA's signal pins are not
+in the design and stay undriven (the bitstream's default weak pull-down). JA-12 is the
+3.3 V tap for the breadboard: X501, the optical modules and the coax input. What the resistors
 change for each interface: [docs/cmoda7-board.md](../docs/cmoda7-board.md) and the
 interfaces' own documents ([optical](../docs/optical-board.md),
 [coax](../docs/coax-board.md)).
@@ -80,7 +80,7 @@ What the board shows ([`rtl/cmoda7_top.vhd`](rtl/cmoda7_top.vhd)):
   a reset (since 2026-12-28).
 - **LD2** = the PLL on X501 is locked: its LOCKED pin, no register, so it works with no
   clock; DONE lit and LD2 dark means X501 is missing or stopped.
-- **RGB LED LD0** = the selected input: green = input 1 (JA-1, optical), blue = input 2
+- **RGB LED LD0** = the selected input: green = input 1 (DIP pin 36, optical), blue = input 2
   (DIP pin 21, coax), red = the generator. It blinks (about 1.35 Hz: bit 25 of a
   90.625 MHz counter) while the receiver is not locked and is steady when it is, so it
   also shows that the design runs. Driven at 1/8 duty (Digilent: no more than 50 %;
@@ -413,3 +413,18 @@ first record without an EQ, 0.66 s with one whose warm-up takes 0.42 s. Written 
 the XIAO restarted while the FPGA was being written, the EQ saved before played after the boot.
 `host/selftest.py` with audio at every rate, `--fir`, `--lock-test` and `esp32/host/check_api.py
 --lock-test --flash` pass. Not tested: a real power-up, a damaged settings file.
+
+2026-12-29, **the optical pins moved to the breadboard:** `spdif_out1` on DIP pin 39 (V5) and
+`spdif_in1` on DIP pin 36 (W5), a build with uncommitted changes on commit 172df19: setup
++1.135 ns, hold +0.029 ns, 7,963 LUTs (38.3 %), 10,982 registers, 36 block RAM tiles, 49 DSPs.
+Written to the flash and verified; the board booted it. **The optical loopback works**
+([docs/optical-board.md](../docs/optical-board.md#on-the-breadboard)): `host/selftest.py --input 1
+--no-audio` passes, 48 kHz, no receiver errors. `--sensors` and `--no-audio` at every rate pass; the
+audio with this build was checked the next day, below. (Earlier builds that day had the optical pins on DIP
+10 and 20, then 39 and 29; all carry the same build identifier, `172df19-dirty`.)
+
+2026-12-30, **audio with this build, and the optical input from another clock:** the full self-test with
+audio passes at every rate on the generator (THD+N about −108 dB). Input 1 from the test bed's VT1708S
+passes at 44.1 and 48 kHz and fails at 88.2 and 96 kHz, in the optical receiver. **Five-hour soak** at
+48 kHz (15:58 to 21:00, VT1708S → input 1 → coax output → Juli@): no click, dropout, unlock, receiver
+error or PLL lock loss ([docs/optical-board.md](../docs/optical-board.md#on-the-breadboard)).

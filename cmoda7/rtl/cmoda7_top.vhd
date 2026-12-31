@@ -1,7 +1,7 @@
 -- Cmod A7-35T (xc7a35tcpg236-1) top level: clocks (cmoda7_clock) + eq_board_core +
 -- output serializers and registers (docs/cmoda7-board.md): S/PDIF in from the optical
--- board (Pmod JA-1), the coax input (DIP pin 21) or the internal test generator ->
--- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on JA-3 and DIP pin 43, plus two UART
+-- input (DIP pin 36), the coax input (DIP pin 21) or the internal test generator ->
+-- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on DIP pins 39 and 43, plus two UART
 -- command ports (USB and the XIAO ESP32C6 control port) that both receive the status
 -- records.
 --
@@ -17,8 +17,10 @@
 --   pll_lock_o H1   DIP pin 6 (pio6) -> XIAO D8 through R407 1 kohm: the PLL's LOCKED,
 --                   with no register (as LD2)
 --   btn        A18  BTN0, high when pressed: cycles the input 1 -> 2 -> 3 -> 1
---   spdif_in1  G17  JA-1 (row 1, position 1) through the board's 200 ohm; pull-up
---   spdif_out1 N18  JA-3 (row 1, position 3) through 200 ohm; OSERDESE2 in the IOB
+--   spdif_in1  W5   DIP pio36 (optical input, U201), no series resistor on the board;
+--                   pull-up (on JA-1, G17, until 2026-12-29)
+--   spdif_out1 V5   DIP pio39 (optical output, U202), the same; OSERDESE2 in the IOB
+--                   (on JA-3, N18, until 2026-12-29)
 --   spdif_in2  N1   DIP pio21 (coax input, from R308; not connected yet), no series
 --                   resistor; pull-up
 --   spdif_out2 W6   DIP pio43 (coax output, into R301), no series resistor; OSERDESE2
@@ -27,8 +29,8 @@
 --   led_r/g/b  C17, B16, B17  RGB LED LD0, on when low (common anode on 3.3 V)
 --   vauxp4/n4  G3/G2  DIP pin 15 (AIN15) through the board's divider: XADC VAUX4
 --   vauxp12/n12 H2/J2 DIP pin 16 (AIN16), the same: XADC VAUX12
--- JA-2, -4 and JA's lower row (JA-7 to JA-10) are not in the design: they stay undriven
--- (weak pull-down, the bitstream default), as the misplug analysis needs.
+-- Pmod JA's signal pins are not in the design: they stay undriven (weak pull-down, the
+-- bitstream default).
 --
 -- LEDs: LD1 = tracker locked and output unmuted. LD2 = the PLL on X501 is locked,
 -- straight from its LOCKED pin with no register, so it shows a missing or stopped
@@ -66,7 +68,7 @@ entity cmoda7_top is
     G_FS_CODE : natural := 2;           -- internal source rate after configuration: 44.1 kHz
     G_PPM     : integer := 150;         -- internal source clock offset
     G_BAUD    : natural := 1_000_000;   -- both UART ports
-    G_INPUT   : natural := 1            -- input after configuration: 1 = JA-1
+    G_INPUT   : natural := 1            -- input after configuration: 1 = optical
   );
   port (
     clk50m     : in  std_logic;         -- DIP pio18: oscillator X501
@@ -77,9 +79,9 @@ entity cmoda7_top is
     ctl_txd    : out std_logic;         -- DIP pio4
     pll_lock_o : out std_logic;         -- DIP pio6
     btn        : in  std_logic;         -- BTN0, high = pressed
-    spdif_in1  : in  std_logic;         -- JA-1
+    spdif_in1  : in  std_logic;         -- DIP pio36
     spdif_in2  : in  std_logic;         -- DIP pio21
-    spdif_out1 : out std_logic;         -- JA-3
+    spdif_out1 : out std_logic;         -- DIP pio39
     spdif_out2 : out std_logic;         -- DIP pio43
     led1       : out std_logic;
     led2       : out std_logic;

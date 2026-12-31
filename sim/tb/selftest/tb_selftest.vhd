@@ -13,7 +13,7 @@
 -- selected input. The VUnit post_check (vunit_cfg.py) parses uart.txt with the host's
 -- parser (host/selftest_proto.py) and checks the status records and the audio.
 --
--- External sources (G_EXT_ON): two spdif_tx here, on spdif_in1 (JA-1) and spdif_in2
+-- External sources (G_EXT_ON): two spdif_tx here, on spdif_in1 (optical) and spdif_in2
 -- (DIP pin 21), each with its own NCO (128 * fs * (1 + ppm), as the core's internal
 -- source) and consumer PCM channel status; channels A and B carry -1 dBFS sines with an
 -- integer phase step k per frame on 4096 points (B 90 degrees later), so the post_check
@@ -21,7 +21,7 @@
 -- G_EXT_ON = false both lines stay '0'.
 --
 -- Commands go to port 1 (uart_rxd, USB) unless a test says port 2 (ctl_rxd, XIAO).
--- Tests (the core starts with input G_INPUT; default 1 = JA-1, idle here). In all but
+-- Tests (the core starts with input G_INPUT; default 1 = optical, idle here). In all but
 -- 'inputs' 'I' 3 (the internal generator) comes at 20 us, then at G_W0_US 'W' 0, because
 -- selecting the generator silences it; these two are not repeated below:
 --   default    the dual sine at G_FS_CODE / G_PPM, no other command
@@ -240,7 +240,7 @@ begin
     end if;
   end process;
 
-  -- External S/PDIF sources on inputs 1 (JA-1) and 2 (DIP pin 21)
+  -- External S/PDIF sources on inputs 1 (optical) and 2 (coax)
   p_dist : process (clk)
     alias fr is << signal .tb_selftest.dut.u_sys.fr_valid : std_logic >>;
     alias dp is << signal .tb_selftest.dut.u_sys.t_in : std_logic >>;

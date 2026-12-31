@@ -95,8 +95,8 @@ Figures from [cmoda7/README.md](../cmoda7/README.md#results) (timing met at 90.6
   ([uart-link.md](uart-link.md), `host/`): `host/selftest.py` finds the Cmod's USB UART
   by its FTDI serial number (`--port` overrides); `host/juli.py` records the test bed's
   Juli@ ([test-rig.md](test-rig.md)).
-- **The S/PDIF interfaces**: the optical board on JA's upper row through W201, the coax
-  circuit on the breadboard, on DIP pins 43 and 21
+- **The S/PDIF interfaces**, on the breadboard: the optical modules on DIP pins 36 (in) and
+  39 (out), the coax circuit on DIP pins 21 (in) and 43 (out)
   ([S/PDIF interfaces](#spdif-interfaces-on-the-cmod-a7)).
 - **The XIAO control module** ([control-design.md](control-design.md),
   [control-board.md](control-board.md#on-the-cmod-a7)): its UART on DIP pins 4 and 5
@@ -181,7 +181,7 @@ of the memories by itself:
   **unverified**: check UG471). LVCMOS33 input thresholds are VIL ≤ 0.8 V, VIH ≥ 2.0 V
   (DS181 Table 8). The optical receiver (FCR684205R: VOL ≤ 0.4 V, VOH ≥ 2.4 V, supply
   voltage not stated, so **unverified** at 3.3 V) leaves 0.32 V and 0.4 V of datasheet
-  margin (our estimate), so crosstalk in W201 matters:
+  margin (our estimate), so crosstalk at the input matters:
   [cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk).
 - **Unpowered pins:** absolute maximum VIN is VCCO + 0.55 V (DS181 Table 1), so
   0.55 V while the board is off (manual, Table 8.1). DS181 (Table 2) also allows up to
@@ -199,8 +199,8 @@ of the memories by itself:
   mA (typical; 12–23 Ω and 16–31 Ω over its corners), a short-circuit current of about
   29–53 mA, 5.8 pF of pin capacitance, and slow-slew edges of about 3.2 ns rising but
   1.1 ns falling (20–80 % into 50 Ω): [coax-board.md](coax-board.md#coax-output-isolated).
-  It matters on the DIP pins, which have no series resistor (the coax output); on JA the
-  200 Ω series resistor dominates.
+  It matters on the DIP pins, which have no series resistor (both S/PDIF outputs); on JA
+  the 200 Ω series resistor would dominate.
 - **UART:** the USB-UART pins are named from the PC's side in the XDC: `uart_txd_in`
   is the FPGA's receive pin, `uart_rxd_out` its transmit pin. The FT2232HQ (manual)
   runs our 1 Mbaud link (on the board since 2026-12-11); the FT2232H's 12 Mbaud maximum
@@ -216,11 +216,11 @@ schematic and the XDC. Every pin is LVCMOS33.
 | `clk12m` | on-board | L17 | | 12 MHz from the FT2232HQ; only counted by the board sensors |
 | `uart_rxd` | on-board (`uart_txd_in`) | J17 | | PC → FPGA |
 | `uart_txd` | on-board (`uart_rxd_out`) | J18 | 8 mA, slow, IOB | FPGA → PC |
-| `spdif_in1` | Pmod JA-1 | G17 | pull-up | input 1, the optical board (W201 position 1) |
-| `spdif_out1` | Pmod JA-3 | N18 | 8 mA, slow, OSERDESE2 | output 1, the optical board (W201 position 3) |
+| `spdif_in1` | DIP `pio36` | W5 (bank 34) | pull-up | input 1, the optical input U201 (on JA-1, G17, until 2026-12-29) |
+| `spdif_out1` | DIP `pio39` | V5 (bank 34) | 8 mA, slow, OSERDESE2 | output 1, the optical output U202 (on JA-3, N18, until 2026-12-29) |
 | `spdif_in2` | DIP `pio21` | N1 | pull-up | input 2, the coax input (not connected yet; on JA-7, H17, until 2026-12-12) |
 | `spdif_out2` | DIP `pio43` | W6 (bank 34) | 8 mA, slow, OSERDESE2 | output 2, the coax output (on `pio22`, N2, until 2026-12-23; on JA-9, J19, until 2026-12-12) |
-| (unused) | JA-2, JA-4, JA-7 to JA-10 | G19, L18, H17, H19, J19, K18 | not in the design (the bitstream's weak pull-down) | undriven, as the misplug analysis needs ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)) |
+| (unused) | JA-1 to JA-4, JA-7 to JA-10 | G17, G19, N18, L18, H17, H19, J19, K18 | not in the design (the bitstream's weak pull-down) | undriven |
 | `ctl_txd` | DIP `pio4` (pin 4; on `pio26`, R3, until 2026-12-14) | K3 | 4 mA, slow, IOB | to the XIAO's D10 through R402 |
 | `ctl_rxd` | DIP `pio5` (pin 5; on `pio27`, T3, until 2026-12-14) | C15 | pull-up | from the XIAO's D9 through R401 |
 | `pll_lock_o` | DIP `pio6` (pin 6; since 2026-12-24) | H1 | 4 mA, slow, no register | the PLL's LOCKED, to the XIAO's D8 through R407 |
@@ -229,11 +229,11 @@ schematic and the XDC. Every pin is LVCMOS33.
 | `clk50m` | DIP `pio18` (wired 2026-12-11; was planned on `pio46`, then `pio3`) | N3 (MRCC P) | pull-down | the 50 MHz oscillator X501, the design's clock ([Clock](#clock), [cmoda7-wiring.md](cmoda7-wiring.md#3-the-50-mhz-oscillator-x501)) |
 | `vauxp4`/`vauxn4`, `vauxp12`/`vauxn12` | DIP pins 15, 16 (AIN15, AIN16) | G3/G2, H2/J2 | analog | the XADC's VAUX4 and VAUX12 through the board's dividers; pin 15 carries the 3.3 V rail on the breadboard (2026-12-11), read by the board sensors |
 
-- **JA's upper row** carries the daughter-board port's layout
-  ([daughter-board-port.md](daughter-board-port.md)): in on position 1, out on 3, GND
-  on 5, 3.3 V on 6 (JA's pins 5/11 GND and 6/12 3.3 V: manual, schematic). JA is a
-  female socket, so W201's male 1 × 6 crimp end plugs straight in. **JA's lower row is
-  unused**, except JA-12 as the 3.3 V tap for X501 and the coax input.
+- **The optical modules are on DIP pins since 2026-12-29** (user decision): the output on
+  pin 39, the input on pin 36, U201 and U202 on the breadboard instead of a daughter board on
+  JA's upper row ([optical-board.md](optical-board.md#on-the-breadboard)).
+- **JA is unused**, except JA-12 as the breadboard's 3.3 V tap (JA's pins 5/11 GND and 6/12
+  3.3 V: manual, schematic).
 - **The coax circuit is on DIP pins** (user decision, 2026-12-12), because JA's 200 Ω
   resistors would make its output too low
   ([S/PDIF interfaces](#spdif-interfaces-on-the-cmod-a7)): the output on pin 43, the
@@ -408,19 +408,14 @@ command `B` holds the PLL in reset for a set time
 
 ## S/PDIF interfaces on the Cmod A7
 
-The optical board and the coax circuit connect differently, because JA's signal pins have **200 Ω
-series resistors** (schematic, R14–R22; manual section 9) and the DIP pins have none.
+Both are on DIP pins, which have no series resistors; JA's signal pins have **200 Ω** each
+(schematic, R14–R22; manual section 9).
 
-- **Optical board** ([optical-board.md](optical-board.md)): on JA's upper row through
-  W201 (JA-1 `spdif_in1`, JA-3 `spdif_out1`, JA-5 GND, JA-6 3.3 V). The 200 Ω adds
-  source resistance on the input (with the pin's 5.8 pF about 1.2 ns, harmless at
-  3 Mb/s; our estimate), slows the output edge into the cable and removes U202's
-  input overshoot (the source, about 224 Ω, is above the cable's 108 Ω). U202's
-  input current (≤ 1.6 mA if TTL-type, **unverified**) drops at most about 0.3 V across
-  it, which with R201 (220 Ω) puts U202's low level at about 0.70 V against its 0.8 V
-  VIL: measure that current before fitting R201
-  ([optical-board.md](optical-board.md#r201-on-the-cmod-a7); our estimate). Not tested
-  on the Cmod yet.
+- **Optical modules** ([optical-board.md](optical-board.md#on-the-breadboard)): since
+  2026-12-29 on the breadboard, the output `spdif_out1` on pin 39 and the input `spdif_in1`
+  on pin 36 (until then planned as a daughter board on JA's upper row). They are
+  wired with short jumpers, R202 (220 Ω) fitted since 2026-12-30, R201 not. 44.1 and 48 kHz work
+  (five-hour soak at 48 kHz, 2026-12-30), 88.2 and 96 kHz don't.
 - **Coax circuit** ([coax-board.md](coax-board.md)): on the same breadboard as the Cmod,
   wired straight to its DIP pins since 2026-12-23 (before that a daughter board on a
   cable): the output on pin 43 (`spdif_out2`), the input, not connected yet, on pin 21
@@ -435,12 +430,11 @@ series resistors** (schematic, R14–R22; manual section 9) and the DIP pins hav
   through the breadboard row of DIP pin 15. GND from DIP pin 25. The output is verified
   with audio on DIP 43 (2026-12-23) and, as a daughter board, on DIP 22 (2026-12-12);
   input 2 is not tested.
-- **Misplugging and crosstalk:** on JA every signal pin's current is limited by its
-  200 Ω; the DIP pins have no such limit, so check the breadboard rows before power-up
-  (keep pin 23's row, next to VU, empty). The inputs have no hysteresis
+- **Misplugging and crosstalk:** nothing limits a DIP pin's current, so check the
+  breadboard rows before power-up (keep pin 23's row, next to VU, empty). The inputs have no hysteresis
   ([4.4](#44-io-behaviour)). The analysis for both layouts:
   [cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk).
-- **3.3 V budget:** the optical board, the coax input and X501 draw from the 0.6 A VCC3V3 regulator that also
+- **3.3 V budget:** the optical modules, the coax input and X501 draw from the 0.6 A VCC3V3 regulator that also
   feeds the SRAM, the FTDI chip and the FPGA's I/O (manual):
   [cmoda7-wiring.md](cmoda7-wiring.md#6-33-v-power-budget).
 - **Unpowered pins:** both circuits are powered from the Cmod's 3.3 V, so they are off
@@ -448,7 +442,8 @@ series resistors** (schematic, R14–R22; manual section 9) and the DIP pins hav
   [4.4](#44-io-behaviour)). The coax input's far side (the Juli@) is behind T302.
 - **Flash image first:** the image in the configuration flash is what first drives the
   pins at power-up. This project's image is in the flash since 2026-12-12 (with the coax
-  output on DIP 43 since 2026-12-23); after any pin change, write the new image.
+  output on DIP 43 since 2026-12-23, the optical pins on DIP 39 and 36 since 2026-12-29);
+  after any pin change, write the new image.
 
 ## 8. Work plan
 
@@ -475,20 +470,16 @@ series resistors** (schematic, R14–R22; manual section 9) and the DIP pins hav
 
 ### Open
 
-- Input 2 (DIP pin 21): build and connect the coax input, J305 included; the optical board
-  on JA (loopback, the VT1708S optical input): [test-rig.md](test-rig.md).
+- Input 2 (DIP pin 21): build and connect the coax input, J305 included. The optical input at 88.2
+  and 96 kHz ([optical-board.md](optical-board.md#on-the-breadboard)); not needed for the TV (48 kHz).
 - Not checked on the board yet: the RGB's blue, the button, LD2 with X501 unplugged.
 - The misplug and crosstalk figures for JA and for the DIP pins are hand
   estimates ([cmoda7-wiring.md](cmoda7-wiring.md#5-misplugging-and-crosstalk)); the
   models behind them are not in the repo (to rebuild under `model/` if a figure becomes
   decisive). The Artix-7 pin's IBIS values were read on 2026-12-22
   ([coax-board.md](coax-board.md#coax-output-isolated)).
-- Two resistor decisions for the S/PDIF interfaces (recommendations, not decided): R201
-  on the optical board ([optical-board.md](optical-board.md#r201-on-the-cmod-a7):
-  measure U202's input current first) and R308 in the coax input
-  ([coax-board.md](coax-board.md#r308-on-the-cmod-a7): 150 Ω recommended).
-- JA mechanics: whether W201's 1 × 6 Pololu housing sits in JA's upper row beside the
-  wire on JA-12, and pin 1's position on the real board (only the 3.3 V corner, pin 12, is checked).
+- One resistor decision for the S/PDIF interfaces (a recommendation, not decided): R308 in the coax
+  input ([coax-board.md](coax-board.md#r308-on-the-cmod-a7): 150 Ω recommended).
 - A carrier for the Cmod (48-pin DIP in sockets on perfboard; 0.7 × 2.75 inch, 100 mil
   pitch, manual); the DIP row spacing is still to be measured.
 - The FIR: [eq-fir-design.md](eq-fir-design.md) (specification) and

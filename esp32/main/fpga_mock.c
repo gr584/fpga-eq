@@ -185,7 +185,7 @@ static void reset_core(void)
     s_st.clk_hz = CLK_HZ_A7;
     s_st.eq_kind = FPGA_EQ_KIND_A7;
     s_st.eq_stage_log2 = 5;
-    s_st.input_sel = FPGA_INPUT_JA1;
+    s_st.input_sel = FPGA_INPUT_OPTICAL;
     set_rate(3);
     s_st.route_a = s_st.route_b = true;
     s_st.tap = FPGA_TAP_DRY;
