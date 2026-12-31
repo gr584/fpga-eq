@@ -558,7 +558,7 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
   has loaded the filters again. So the output is muted after every reset until a host unmutes it,
   and the XIAO does that last, once a record shows the settings
   ([control-design.md](control-design.md#apply-save-restore-and-mute)).
-- **The pre-ringing limit** ([plan, 3.5](fir-plan.md#35-pre-ringing-mask-project-rule-to-be-validated-by-listening))
+- **The pre-ringing limit** (settled 2026-12-30: [filter-design.md](filter-design.md#pre-ringing)) ([plan, 3.5](fir-plan.md#35-pre-ringing-mask-project-rule-to-be-validated-by-listening))
   was to be fixed here, but the plan's metric does not work: tried on ten filters
   (2026-12-26), it ignores the analysis filter's own delay, and with that corrected it
   fails even a minimum-phase filter, which has no pre-ringing. It concerns only the PC's
