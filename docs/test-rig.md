@@ -28,8 +28,9 @@ Marks: **unverified** (no primary source read, or our own design or calculation)
 4. [Host tools: selftest.py, soak.py and juli.py](#host-tools-selftestpy-soakpy-and-julipy)
 5. [Input selection and test signals](#input-selection-and-test-signals)
 6. [Recording checks](#recording-checks)
-7. [Grounds](#grounds)
-8. [Sources](#sources)
+7. [Latency](#latency)
+8. [Grounds](#grounds)
+9. [Sources](#sources)
 
 ## Overview
 
@@ -229,6 +230,30 @@ Results:
 - **(1): open,** it needs the coax input (J305). Planned command: `host/selftest.py --input 2
   --seconds 5` while the Juli@ plays 48 kHz on its coax out (its clock follows the FPGA
   while it records).
+
+## Latency
+
+**Changes of the latency** (2026-12-30, passed): `uv run python host/latency.py`, with the wiring of now
+(VT1708S optical out → input 1, J304 → Juli@). Known noise plays without a break while the box's path
+changes; the output is computed from the noise with each path's own response, and what is left must
+be one straight line, the drift of the two crystals (20 ppm). A step in it would be a change of the
+latency that the path doesn't account for. Results, limit 0.1 samples:
+
+| Source | Changes | Largest step |
+|---|---|---|
+| 48 kHz | bypass, EQ, FIR in both banks, FIR alone, delays 0 to 8,191, ten relocks | 0.0013 samples (27 ns) |
+| 44.1 kHz | the same, six relocks | 0.0007 samples (15 ns) |
+
+Switching the input can count one coding error (the switch cuts a pulse short); in steady
+operation there were none.
+
+**The absolute latency** can't be measured this way: the two cards have no common start. Planned
+(2026-12-30, not tried), with one TOSLINK cable from U202 to U201 instead of the VT1708S's: set
+a long delay (4,096 samples, 85 ms), let the generator play a burst, and switch to input 1 while the burst
+is still in the delay. The box then hears its own output, the burst goes round, and the time between two
+repeats in the Juli@'s recording is the latency from input to output, with no sound card's
+offset in it. The receiver and the tracker must lock before the burst has left the delay: about 10 to
+15 ms (our estimate). Expected with the default delay: 1,066 samples plus at most two frames.
 
 ## Grounds
 

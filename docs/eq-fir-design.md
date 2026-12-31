@@ -515,9 +515,12 @@ The plan's [section 9](fir-plan.md#9-verification) holds, with these points fixe
   - an hour of random changes (`--soak 1`).
 
   **Latency:** no sample is lost or repeated in any change, so every tap, source and preset has the
-  same latency apart from its D, and a change of D moves it by exactly that. Not measured yet: the
-  time from the box's input to its output, and that it is the same after every relock and power-up.
-  That needs input 2 (step F1).
+  same latency apart from its D, and a change of D moves it by exactly that. **Through the resampler
+  too** (2026-12-30, [host/latency.py](../host/latency.py), noise from the VT1708S into input 1, whose
+  clock is 20 ppm off): over taps, EQs, both FIR banks, delays from 0 to 8,191 and up to ten relocks
+  of the input, at 44.1 and 48 kHz, no change moved the latency by more than 0.0013 samples (27 ns)
+  beyond its D. Not measured yet: the time from the box's input to its output, and that it is the same
+  after a power-up ([test-rig.md](test-rig.md#latency)).
 
 ## 11. Differences from the plan
 

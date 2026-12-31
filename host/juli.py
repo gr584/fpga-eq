@@ -22,6 +22,14 @@ own clock and the ak4114 driver stops the capture) and back to 48000 when arecor
 which it does when this end closes the connection (SIGPIPE) or after max_seconds.
 A long recording frees what it has checked with rec.drop(f) (host/soak.py).
 
+    src = VtPlay(samples)           # plays on the test bed's VT1708S optical out -> input 1
+    ...
+    src.close()                     # or it ends by itself; src.problem() says why it stopped early
+    src = VtPlay(one_second, loop=True)     # the same samples over and over, without a seam
+
+The VT1708S has a crystal of its own, so input 1 is truly asynchronous to the output. Its `IEC958`
+switch must be on (it is, since 2026-12-30).
+
 Timing: samples arrive here about one ALSA period (10 ms) plus the network delay after
 they were recorded, so frames() at time t covers the output up to roughly t - 20 ms.
 Callers wait a few hundred milliseconds after a command before they mark a capture.
@@ -141,6 +149,85 @@ class JuliRec:
     def problems(self) -> list[str]:
         """arecord's complaints so far (overruns, errors); empty while all is well."""
         return [ln for ln in self.stderr().splitlines() if ln.strip()]
+
+    def close(self) -> None:
+        if self.p.poll() is None:
+            self.p.terminate()
+            try:
+                self.p.wait(5)
+            except subprocess.TimeoutExpired:
+                self.p.kill()
+
+
+VT_CARD, VT_DEVICE = 0, 3
+
+PLAY_FILE = """\
+exec aplay -q -D hw:{card},{device} -f S32_LE -r {fs} -c 2 -t raw --buffer-size=16384 -
+"""
+# the samples come once and are repeated on the test bed, so a loop needs no network
+PLAY_LOOP = """\
+exec python3 -c '
+import subprocess, sys
+d = sys.stdin.buffer.read({size})
+p = subprocess.Popen("aplay -q -D hw:{card},{device} -f S32_LE -r {fs} -c 2 -t raw --buffer-size=16384 -"
+                     .split(), stdin=subprocess.PIPE)
+sys.stdout.write("ready\\n"); sys.stdout.flush()
+import threading, os
+def watch():                    # the connection closed: stop
+    sys.stdin.buffer.read(1)
+    p.kill(); os._exit(0)
+threading.Thread(target=watch, daemon=True).start()
+try:
+    while p.poll() is None:
+        p.stdin.write(d)
+except BrokenPipeError:
+    pass
+sys.exit(p.wait())
+'
+"""
+
+
+class VtPlay:
+    """Plays 24-bit samples (int32 array [frames, 2]) on the test bed's VT1708S optical output."""
+
+    def __init__(self, x: np.ndarray, fs: int = FS, loop: bool = False, host: str = HOST,
+                 user: str = USER):
+        x = np.asarray(x)
+        if x.ndim != 2 or x.shape[1] != 2 or np.abs(x).max(initial=0) >= 1 << 23:
+            raise ValueError("two channels of 24-bit samples")
+        data = (x.astype("<i4") << 8).tobytes()
+        cmd = (PLAY_LOOP if loop else PLAY_FILE).format(card=VT_CARD, device=VT_DEVICE, fs=fs,
+                                                        size=len(data))
+        self.p = subprocess.Popen(
+            ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
+             "-l", user, host, cmd],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        self.loop, self.err = loop, bytearray()
+        threading.Thread(target=self._feed, args=(data,), daemon=True).start()
+        threading.Thread(target=self._read_err, daemon=True).start()
+
+    def _feed(self, data: bytes) -> None:
+        try:
+            self.p.stdin.write(data)
+            self.p.stdin.flush()
+            if not self.loop:
+                self.p.stdin.close()
+        except (OSError, ValueError):       # it stopped early: problem() tells
+            pass
+
+    def _read_err(self) -> None:
+        for line in self.p.stderr:
+            self.err += line
+
+    def problem(self) -> str:
+        """Why it does not play as it should; empty: it does (or has ended by itself)."""
+        code = self.p.poll()
+        text = self.err.decode(errors="replace").strip()
+        if text:
+            return text
+        if code is None or (code == 0 and not self.loop):
+            return ""
+        return f"the player ended with code {code}"
 
     def close(self) -> None:
         if self.p.poll() is None:
