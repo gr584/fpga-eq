@@ -10,6 +10,8 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests; the bypass
   can't go off before the first upload after a reset;
 - the settings: import, export, the EQ alone, what is refused, what the FPGA has otherwise;
+- the stored FIRs: store, read back, use in the settings with the FPGA's bank chosen by the XIAO,
+  what is refused (too large, too short, one that is used), delete;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
@@ -24,7 +26,7 @@ applied settings, the input, bypass and mute are set back. An EQ that was not ap
 the API is lost (the FPGA can't be asked for it), and a FIR that played is switched out.
 --lock-test also drops the PLL's lock on purpose (three times), which stops the audio and resets the
 FPGA: it must be muted then until the XIAO has restored the settings.
---flash also saves settings, restores and deletes them; the ones saved before are saved again.
+--flash also saves settings (with a FIR), restores and deletes them; the ones saved before are saved again.
 """
 
 from __future__ import annotations
@@ -38,13 +40,18 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT / "host"), str(ROOT)]
+
+import numpy as np  # noqa: E402
+
 import selftest_proto as sp  # noqa: E402
 from model import eq_coef, eq_iir  # noqa: E402
-from model.eq_fir import D_RESET  # noqa: E402
+from model import fir_coef  # noqa: E402
+from model.eq_fir import D_RESET, N_TAPS  # noqa: E402
 
 failures = 0
 
@@ -94,6 +101,11 @@ def compare_record(api: Api) -> None:
                     "tracker_unlocks": s.track_unlocks}, d["errors"]),
         "commands": ({"accepted": s.cmd_ok, "rejected": s.cmd_bad, "frames_usb": s.frames_p1,
                       "frames_xiao": s.frames_p2}, d["commands"]),
+        "path": ({"tap": ("chain", "dry", "fir", "unknown")[s.tap],
+                  "source": ("unknown", "f0", "f1", "delay")[s.src], "delay": [s.d_a, s.d_b]}, d["path"]),
+        "fir": ({"taps": s.fir_taps, "banks": [f"{c:08x}" if v else None
+                                               for v, c in zip(s.fir_valid, s.fir_crc)],
+                 "upload_open": s.fir_open}, d["fir"]),
         "eq": ({"kind": "Cmod A7" if s.eq_kind == sp.EQ_KIND_A7 else "unknown",
                 "biquads": 1 << s.eq_stage_log2,
                 "bank_words": sp.eq_bank_words(s.eq_kind, s.eq_stage_log2),
@@ -199,9 +211,10 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     if not a["fpga_sensors"]["watchdog_clock_hz"]:
         time.sleep(2.0)
         a = api.call("GET", "/api/status")[1]
-    want = example(3.0)
+    code, ref = store(api, TESTS[0], test_fir(1))
+    want = example(3.0, fir={k: ref[k] for k in ("name", "crc")})
     code, _ = api.call("PUT", "/api/settings", want)                    # something to lose
-    check(code == 200, "settings with an EQ before the lock test")
+    check(code == 200, "settings with a FIR and an EQ before the lock test")
     code, _ = api.call("PUT", "/api/mute", {"mute": mute})
     check(code == 200, f"mute {'on' if mute else 'off'} before the lock test")
     api.call("PUT", "/api/settings/pause", {"seconds": 60 if paused else 0})
@@ -331,20 +344,144 @@ def flat_eq(n: int) -> tuple[list, str]:
     return [("A", 1)] + [("D", w) for w in img] + [("X", crc)], f"{crc:08x}"
 
 
-def example(gain_db: float, bypass: bool = False, input_: int = 1) -> dict:
-    """Settings with a small EQ of its own (gain_db: a peak at 1 kHz, below a preamp)."""
+def example(gain_db: float, bypass: bool = False, input_: int = 1, fir: dict | None = None) -> dict:
+    """Settings with a small EQ of its own (gain_db: a peak at 1 kHz, below a preamp). fir: {"name",
+    "crc"} of a stored one, whose scaled peak gain is 1."""
     ch = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(1000.0, 1.0, gain_db)),
                            eq_iir.stage_words(eq_iir.peak(45.0, 8.0, -6.0))],
                           eq_iir.gain_word_db(-abs(gain_db) - 1.0))
-    img = eq_iir.bank_image(ch, ch, path=(sp.SRC_DLY, D_RESET, D_RESET))
-    return {"format": 1, "input": input_, "bypass": bypass,
+    img = eq_iir.bank_image(ch, ch, path=(sp.SRC_F0 if fir else sp.SRC_DLY, D_RESET, D_RESET))
+    return {"format": 2, "input": input_, "bypass": bypass, "fir": fir,
             "eq": {"crc": f"{sp.eq_crc(img):08x}", "warmup": eq_iir.warm_code(ch.stages, db=90.0),
                    "image": eq_coef.image_hex(img)}}
 
 
+FIRS: dict[str, list[int]] = {}      # the words of the filters this run has stored, by checksum
+
+
 def plays(fpga: dict, s: dict) -> bool:
-    return (fpga["input"] == s["input"] and fpga["eq"]["bypass"] == s["bypass"]
-            and (s["eq"] is None or fpga["eq"]["crc"] == s["eq"]["crc"]))
+    if fpga["input"] != s["input"] or fpga["eq"]["bypass"] != s["bypass"]:
+        return False
+    if s["eq"] is None:                     # the plain input: as after a reset, or a flat EQ
+        return (fpga["path"] == {"tap": "dry", "source": "delay", "delay": [D_RESET, D_RESET]}
+                and fpga["eq"]["crc"] in ("00000000", flat_eq(1024)[1]))
+    if s["fir"] is None:
+        return fpga["path"]["source"] == "delay" and fpga["eq"]["crc"] == s["eq"]["crc"]
+    # the XIAO chooses the bank, and changes the EQ's source to match
+    if fpga["path"]["source"] not in ("f0", "f1"):
+        return False
+    k = int(fpga["path"]["source"][1])
+    img = eq_coef.image_from_hex(s["eq"]["image"])
+    img[12] = img[12] & ~(3 << 16) | (sp.SRC_F0 + k) << 16
+    words = FIRS.get(s["fir"]["crc"])       # None: stored before, so its bank's checksum is not known
+    return (fpga["eq"]["crc"] == f"{sp.eq_crc(img):08x}" and fpga["fir"]["banks"][k] is not None
+            and (words is None or fpga["fir"]["banks"][k] == f"{fir_coef.fir_crc(k, words):08x}"))
+
+
+def test_fir(seed: int) -> bytes:
+    """The words of a harmless filter: a unit tap at 1,024 and small random ones behind it."""
+    h = [np.concatenate([np.zeros(D_RESET), [1.0], 1e-4 * np.random.default_rng(seed + c).normal(size=3000)])
+         for c in (0, 1)]
+    words = fir_coef.fir_image(*(fir_coef.quantize(x, fir_coef.scale(x)) for x in h))
+    FIRS[f"{fir_coef.words_crc(words):08x}"] = words
+    return b"".join(w.to_bytes(4, "little") for w in words)
+
+
+def store(api: "Api", name: str, data: bytes) -> tuple[int, dict]:
+    return api.call("PUT", f"/api/firs/{name}", raw=data)
+
+
+TESTS = ("check-api-1", "check-api-2")
+
+
+def forget_tests(api: "Api") -> None:
+    for name in (*TESTS, "check-api-3"):
+        why = ""
+        for _ in range(5):
+            try:
+                code, ans = api.call("DELETE", f"/api/firs/{name}")
+                if code in (200, 404):
+                    break
+                why = f"HTTP {code}: {ans.get('error')}"
+            except (OSError, ValueError) as e:
+                why = f"{type(e).__name__}: {e}"
+            time.sleep(1.0)
+        else:
+            check(False, f"the test filter {name} is still in the XIAO: {why}")
+
+
+def check_firs(api: "Api") -> None:
+    names = lambda: [x["name"] for x in api.call("GET", "/api/firs")[1]["firs"]]    # noqa: E731
+    code, ans = api.call("GET", "/api/firs")
+    check(code == 200, f"GET /api/firs: {len(ans['firs'])} of {ans['max']} stored: {ans['firs']}")
+    if len(ans["firs"]) + 3 > ans["max"]:
+        check(False, "not tested: no room for three more")
+        return
+    forget_tests(api)
+    one, two = test_fir(1), test_fir(2)
+    refs = []
+    for name, data in zip(TESTS, (one, two)):
+        t = time.monotonic()
+        code, ans = store(api, name, data)
+        crc = f"{zlib.crc32(data):08x}"
+        check(code == 200 and ans == {"name": name, "crc": crc, "in_use": False},
+              f"PUT /api/firs/{name} in {time.monotonic() - t:.1f} s: {ans}")
+        refs.append({"name": name, "crc": crc})
+    check(set(TESTS) <= set(names()), "  both are in the list")
+    with urllib.request.urlopen(f"{api.base}/api/firs/{TESTS[0]}", timeout=api.timeout) as r:
+        check(r.read() == one, "  GET gives the same bytes back")
+
+    a, b = example(3.0, fir=refs[0]), example(-4.0, fir=refs[1])
+    code, st = api.call("PUT", "/api/settings", a)
+    check(code == 200 and plays(st["fpga"], a) and st["settings"]["fir"] == TESTS[0]
+          and st["settings"]["fpga_differs"] == [], f"settings with a FIR: {code} {st.get('error', '')}")
+    if code != 200:
+        return
+    check(api.call("GET", "/api/settings")[1] == a, "  GET /api/settings gives the same file")
+    first = st["fpga"]["path"]["source"]
+    code, st = api.call("PUT", "/api/settings", b)
+    check(code == 200 and plays(st["fpga"], b) and st["fpga"]["path"]["source"] != first,
+          "another FIR goes into the other bank")
+    seals = st["fpga"]["commands"]["accepted"]
+    code, st = api.call("PUT", "/api/settings", a)
+    sent = st["fpga"]["commands"]["accepted"] - seals
+    check(code == 200 and plays(st["fpga"], a) and sent < 2000, f"back to the first, which is still there: {sent} commands")
+    code, st = api.call("PUT", "/api/eq", example(-2.0, fir=refs[0])["eq"])
+    check(code == 200 and plays(st["fpga"], example(-2.0, fir=refs[0])), "PUT /api/eq keeps the FIR")
+    code, ans = api.call("PUT", "/api/eq", example(-2.0)["eq"])
+    check(code == 409, f"  and refuses an EQ made without one (409): {ans.get('error')}")
+    code, ans = api.call("DELETE", f"/api/firs/{TESTS[0]}")
+    check(code == 409, f"  it can't be deleted while it is used (409): {ans.get('error')}")
+    code, ans = store(api, TESTS[0], two)
+    check(code == 409, f"  nor replaced by another one (409): {ans.get('error')}")
+    check(store(api, TESTS[0], one)[0] == 200, "  the same one again is no change")
+
+    loud = fir_coef.pack(([fir_coef.M_MAX] * 17 + [0] * (N_TAPS - 17)) * 2)
+    for what, name, data in (("a word too short", "check-api-3", one[:-4]), ("empty", "check-api-3", b""),
+                             ("a word too long", "check-api-3", one + b"\0" * 4),
+                             ("taps too large", "check-api-3", b"".join(w.to_bytes(4, "little") for w in loud)),
+                             ("a name with a dot", "a.b", one), ("a name too long", "x" * 25, one)):
+        code, ans = store(api, name, data)
+        check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
+    check("check-api-3" not in names(), "  and nothing of them is stored")
+    for what, body in {"a FIR that is not there": a | {"fir": {"name": "check-api-3", "crc": refs[0]["crc"]}},
+                       "a FIR with another checksum": a | {"fir": refs[0] | {"crc": refs[1]["crc"]}},
+                       "a FIR without an EQ": a | {"eq": None, "bypass": True},
+                       "a FIR and an EQ made without one": a | {"eq": example(3.0)["eq"]},
+                       "an EQ made for a FIR, without it": a | {"fir": None},
+                       "no fir": {k: v for k, v in a.items() if k != "fir"}}.items():
+        code, ans = api.call("PUT", "/api/settings", body)
+        check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
+    none = {"format": 2, "input": 1, "bypass": True, "fir": None, "eq": None}
+    code, st = api.call("PUT", "/api/settings", none)
+    check(code == 200 and plays(st["fpga"], none) and st["fpga"]["eq"]["crc"] == flat_eq(1024)[1]
+          and st["settings"]["fpga_differs"] == [], "settings without an EQ: the plain input, nothing left of the filter")
+    code, st = api.call("PUT", "/api/settings", example(3.0))
+    check(code == 200 and plays(st["fpga"], example(3.0)) and st["settings"]["fir"] is None, "settings without a FIR again")
+    code, ans = api.call("DELETE", f"/api/firs/{TESTS[1]}")
+    check(code == 200 and TESTS[1] not in names(), "deleted, now that it is not used")
+    code, _ = api.call("GET", f"/api/firs/{TESTS[1]}")
+    check(code == 404, "  and gone (404)")
 
 
 def check_settings(api: Api) -> None:
@@ -369,7 +506,7 @@ def check_settings(api: Api) -> None:
     def eq(image: str, **kw) -> dict:                                       # with the right CRC
         return two | {"eq": two["eq"] | {"image": image, "crc": f"{sp.eq_crc(eq_coef.image_from_hex(image)):08x}"} | kw}
     pole = 2 * eq_iir.coef_addr(0, 1, 3, 4) + 1         # channel B, stage 3, -a2: the high word
-    bad = {"format 2": two | {"format": 2}, "input 3": two | {"input": 3}, "input true": two | {"input": True},
+    bad = {"format 1": two | {"format": 1}, "input 3": two | {"input": 3}, "input true": two | {"input": True},
            "bypass 1": two | {"bypass": 1}, "no eq": {k: v for k, v in two.items() if k != "eq"},
            "the bypass off without an EQ": two | {"eq": None},
            "a wrong CRC": two | {"eq": two["eq"] | {"crc": "12345678"}},
@@ -418,13 +555,18 @@ def check_flash(api: Api) -> None:
             return
         kept = api.call("GET", "/api/settings")[1]
         backup.write_text(json.dumps(kept))
-    one, two = example(3.0, input_=2), example(-4.0)
+    data = test_fir(1)
+    code, ref = store(api, TESTS[0], data)
+    check(code == 200, "a FIR for the settings to be saved")
+    one, two = example(3.0, input_=2, fir={k: ref[k] for k in ("name", "crc")}), example(-4.0)
     try:
         api.call("PUT", "/api/settings", one)
         code, st = api.call("POST", "/api/settings/save")
         check(code == 200 and st["settings"]["saved"] and not st["settings"]["unsaved_changes"], "saved")
         code, st = api.call("PUT", "/api/settings", two)
         check(code == 200 and st["settings"]["unsaved_changes"], "other settings: unsaved changes")
+        code, ans = api.call("DELETE", f"/api/firs/{TESTS[0]}")
+        check(code == 409, "the saved settings' FIR can't be deleted either (409)")
         code, st = api.call("POST", "/api/settings/restore")
         check(code == 200 and plays(st["fpga"], one) and not st["settings"]["unsaved_changes"]
               and api.call("GET", "/api/settings")[1] == one, "restored, whole")
@@ -433,19 +575,20 @@ def check_flash(api: Api) -> None:
         code, ans = api.call("POST", "/api/settings/restore")
         check(code == 409, f"nothing to restore then (409): {ans.get('error')}")
     finally:
-        if had:
-            done = False
-            for _ in range(6):
-                try:
-                    done = (api.call("PUT", "/api/settings", kept)[0] == 200
-                            and api.call("POST", "/api/settings/save")[0] == 200)
-                except (OSError, ValueError):
-                    pass
-                if done:
-                    break
-                time.sleep(2.0)
-            check(done, "the settings saved before are saved again" if done else
-                  f"the settings saved before are NOT saved again; they are in {backup}")
+        done = False
+        for _ in range(6):
+            try:
+                done = (api.call("PUT", "/api/settings", kept)[0] == 200
+                        and api.call("POST", "/api/settings/save")[0] == 200) if had else \
+                    api.call("DELETE", "/api/settings")[0] == 200
+            except (OSError, ValueError):
+                pass
+            if done:
+                break
+            time.sleep(2.0)
+        check(done, ("the settings saved before are saved again" if had else "nothing is saved, as before") if done
+              else f"the settings saved before are NOT saved again; they are in {backup}" if had else
+              "the test's settings are still saved in the XIAO")
 
 
 def settle(api: Api) -> dict:
@@ -627,6 +770,7 @@ def main() -> int:
         check_upload(api)
         compare_record(api)   # again, with non-zero counters, CRC and bank
         check_settings(api)
+        check_firs(api)
         if args.flash:
             check_flash(api)
         if args.lock_test:
@@ -636,6 +780,7 @@ def main() -> int:
             check_events(api)
     finally:
         restore(api, st["fpga"], applied)
+        forget_tests(api)
     print(f"\n{'all checks passed' if not failures else f'{failures} check(s) FAILED'}")
     return 1 if failures else 0
 

@@ -50,3 +50,10 @@ typedef bool (*fpga_check_fn)(const fpga_status_t *st, void *arg);
 esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
                          fpga_check_fn check, void *arg, uint32_t timeout_ms,
                          fpga_status_t *out);
+
+/* The same with commands made one by one, for uploads too long for the memory: next() gives the
+ * next one, or false at the end. No other command goes out meanwhile. */
+typedef bool (*fpga_next_fn)(char *cmd, uint32_t *value, void *ctx);
+esp_err_t fpga_link_exec_from(fpga_next_fn next, void *ctx,
+                              fpga_check_fn check, void *arg, uint32_t timeout_ms,
+                              fpga_status_t *out);

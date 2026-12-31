@@ -162,19 +162,24 @@ class JuliRec:
 VT_CARD, VT_DEVICE = 0, 3
 
 PLAY_FILE = """\
-exec aplay -q -D hw:{card},{device} -f S32_LE -r {fs} -c 2 -t raw --buffer-size=16384 -
+exec timeout {seconds} aplay -q -D hw:{card},{device} -f S32_LE -r {fs} -c 2 -t raw --buffer-size=16384 -
 """
 # the samples come once and are repeated on the test bed, so a loop needs no network
 PLAY_LOOP = """\
 exec python3 -c '
-import subprocess, sys
-d = sys.stdin.buffer.read({size})
+import os, select, subprocess, sys, threading
+d = b""
+while len(d) < {size}:
+    x = os.read(0, {size} - len(d))
+    if not x:
+        sys.exit(1)
+    d += x
 p = subprocess.Popen("aplay -q -D hw:{card},{device} -f S32_LE -r {fs} -c 2 -t raw --buffer-size=16384 -"
                      .split(), stdin=subprocess.PIPE)
 sys.stdout.write("ready\\n"); sys.stdout.flush()
-import threading, os
-def watch():                    # the connection closed: stop
-    sys.stdin.buffer.read(1)
+def watch():                    # a byte comes every few seconds; the connection closed or lost: stop
+    while select.select([0], [], [], 40)[0] and os.read(0, 100):
+        pass
     p.kill(); os._exit(0)
 threading.Thread(target=watch, daemon=True).start()
 try:
@@ -197,7 +202,7 @@ class VtPlay:
             raise ValueError("two channels of 24-bit samples")
         data = (x.astype("<i4") << 8).tobytes()
         cmd = (PLAY_LOOP if loop else PLAY_FILE).format(card=VT_CARD, device=VT_DEVICE, fs=fs,
-                                                        size=len(data))
+                                                        size=len(data), seconds=len(x) // fs + 30)
         self.p = subprocess.Popen(
             ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", "-o", "ServerAliveInterval=15",
              "-l", user, host, cmd],
@@ -212,6 +217,10 @@ class VtPlay:
             self.p.stdin.flush()
             if not self.loop:
                 self.p.stdin.close()
+            while self.loop and self.p.poll() is None:      # so that the other end knows we are there
+                time.sleep(5.0)
+                self.p.stdin.write(b".")
+                self.p.stdin.flush()
         except (OSError, ValueError):       # it stopped early: problem() tells
             pass
 

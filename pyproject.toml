@@ -17,5 +17,5 @@ dependencies = [
 package = false
 
 [tool.pytest.ini_options]
-testpaths = ["model/tests", "host"]
+testpaths = ["model/tests", "host", "esp32/test"]
 pythonpath = ["."]

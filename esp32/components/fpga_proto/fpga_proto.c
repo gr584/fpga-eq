@@ -42,6 +42,22 @@ uint32_t fpga_crc32(uint32_t crc, const uint8_t *data, size_t len)
     return ~crc;
 }
 
+bool fpga_crc_from_hex(const char *text, uint32_t *crc)
+{
+    uint32_t v = 0;
+    for (int i = 0; i < 8; i++) {
+        const char c = text[i];
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10
+                    : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d < 0) {
+            return false;           /* also the end of a short text */
+        }
+        v = v << 4 | (uint32_t)d;
+    }
+    *crc = v;
+    return text[8] == '\0';
+}
+
 uint32_t fpga_eq_crc(const uint32_t *words, size_t n)
 {
     uint32_t crc = 0;
@@ -51,6 +67,48 @@ uint32_t fpga_eq_crc(const uint32_t *words, size_t n)
         crc = fpga_crc32(crc, b, sizeof b);
     }
     return crc;
+}
+
+void fpga_fir_scan_init(fpga_fir_scan_t *s)
+{
+    memset(s, 0, sizeof *s);
+    for (uint32_t bank = 0; bank < 2; bank++) {
+        s->bank_crc[bank] = fpga_eq_crc(&bank, 1);
+    }
+}
+
+void fpga_fir_scan_add(fpga_fir_scan_t *s, const uint32_t *words, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        uint8_t b[4];
+        put32(b, words[i]);
+        s->crc = fpga_crc32(s->crc, b, sizeof b);
+        s->bank_crc[0] = fpga_crc32(s->bank_crc[0], b, sizeof b);
+        s->bank_crc[1] = fpga_crc32(s->bank_crc[1], b, sizeof b);
+        s->acc |= (uint64_t)words[i] << s->bits;
+        s->bits += 32;
+        while (s->bits >= 18) {
+            const int32_t m = (int32_t)((uint32_t)(s->acc & 0x3FFFF) << 14) >> 14;
+            if (s->tap < 2 * FPGA_FIR_TAPS) {       /* more are refused by their number */
+                s->sum[s->tap / FPGA_FIR_TAPS] += (uint32_t)(m < 0 ? -m : m);
+            }
+            s->tap++;
+            s->acc >>= 18;
+            s->bits -= 18;
+        }
+    }
+    s->words += n;
+}
+
+const char *fpga_fir_scan_problem(const fpga_fir_scan_t *s)
+{
+    if (s->words != FPGA_FIR_WORDS) {
+        return "a FIR has 9216 words (36864 bytes)";
+    }
+    if (s->sum[0] >= 1u << 21 || s->sum[1] >= 1u << 21) {
+        return "the FIR's taps are too large: their absolute sum is 16 or more";
+    }
+    return NULL;
 }
 
 size_t fpga_eq_bank_words(uint8_t kind, uint8_t stage_log2)

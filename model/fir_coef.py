@@ -134,6 +134,11 @@ def fir_crc(bank: int, words: Sequence[int]) -> int:
     return iir.bank_crc([bank, *words])
 
 
+def words_crc(words: Sequence[int]) -> int:
+    """CRC-32 of the J words alone: how the XIAO knows a stored filter, whatever its bank."""
+    return iir.bank_crc(words)
+
+
 def tap_data(tap: int, fade: int = 0) -> int:
     """'Y': tap 0 chain, 1 dry, 2 FIR only; crossfade over 2^fade samples."""
     if not (tap in (CHAIN, DRY, FIR_ONLY) and 0 <= fade <= iir.FADE_MAX):

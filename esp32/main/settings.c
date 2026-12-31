@@ -23,7 +23,7 @@
 #define CMD_MS      300         /* as web.c: a 'T' answer takes 2.4 to 4.7 ms */
 #define IDLE_MS     6500        /* the longest change: the warm-up's 5 s, a fade of 0.7 s */
 #define FADE        10          /* 1024 samples: the EQ's and the mute's */
-#define MOUNT       "/store"
+#define MOUNT       SETTINGS_MOUNT
 #define PARTITION   "storage"
 #define FILE_NAME   MOUNT "/settings.json"
 #define FILE_NEW    MOUNT "/settings.new"
@@ -35,6 +35,7 @@
 #define STAGE_WORDS 16
 #define PATH_WORD   12
 #define DELAY_MAX   8191
+#define DELAY_RESET 1024        /* of both channels after a reset (eq_fir.D_RESET) */
 
 static const char *TAG = "settings";
 
@@ -48,6 +49,10 @@ static uint32_t s_restores, s_restore_ms;
 static int64_t s_pause_until;
 static bool s_pending;              /* the FPGA was reset, and does not have its settings back */
 static bool s_user_mute;            /* the mute as last set by somebody, not by a reset */
+static bool s_hold;                 /* the saved settings can't be used: after a reset the box stays
+                                     * muted until somebody unmutes it or applies others */
+static uint32_t s_flat_crc;         /* of make_flat() */
+static bool s_unsure;               /* the FPGA may have been unmuted without its settings */
 
 /* ---- checks and JSON ------------------------------------------------------------------ */
 
@@ -62,16 +67,40 @@ static int64_t coef(const uint32_t *w)      /* 48 bits; the rest of the high wor
     return (int64_t)((uint64_t)(w[1] & 0xFFFF) << 48 | (uint64_t)w[0] << 16) >> 16;
 }
 
-/* An EQ that the FPGA takes and that can stand alone: its path is the delayed input, because after
- * a reset there is no FIR; and no filter runs away. */
-static bool check_eq(const settings_eq_t *eq, char *why)
+/* The EQ's path word with another source. */
+static uint32_t path_word(const settings_eq_t *eq, uint8_t src)
+{
+    return (eq->words[PATH_WORD] & ~(3u << 16)) | (uint32_t)src << 16;
+}
+
+static uint8_t source_of(const settings_eq_t *eq)
+{
+    return (eq->words[PATH_WORD] >> 16) & 3;
+}
+
+/* The EQ belongs to the settings' FIR, or to none. */
+static bool check_source(const settings_eq_t *eq, bool has_fir, char *why)
+{
+    if (source_of(eq) == (has_fir ? FPGA_SRC_F0 : FPGA_SRC_DLY)) {
+        return true;
+    }
+    return fail(why, has_fir ? "with a FIR the EQ's source must be F0 (1)"
+                             : "without a FIR the EQ's source must be the delayed input (3)");
+}
+
+/* An EQ that the FPGA takes: whole, with a possible path, and no filter runs away. */
+static bool check_eq(settings_eq_t *eq, char *why)
 {
     if (fpga_eq_crc(eq->words, SETTINGS_EQ_WORDS) != eq->crc) {
         return fail(why, "the EQ's \"crc\" is not the one of its image");
     }
-    if (((eq->words[PATH_WORD] >> 16) & 3) != FPGA_SRC_DLY) {
-        return fail(why, "the EQ's source must be the delayed input (3): FIRs can't be stored yet");
+    if (source_of(eq) != FPGA_SRC_DLY && source_of(eq) != FPGA_SRC_F0) {
+        return fail(why, "the EQ's source must be the delayed input (3), or with a FIR F0 (1)");
     }
+    const uint32_t path = eq->words[PATH_WORD];
+    eq->words[PATH_WORD] = path_word(eq, FPGA_SRC_F1);
+    eq->crc_f1 = fpga_eq_crc(eq->words, SETTINGS_EQ_WORDS);
+    eq->words[PATH_WORD] = path;
     for (int ch = 0; ch < 2; ch++) {
         const uint32_t *w = &eq->words[ch * CH_WORDS];
         if ((w[PATH_WORD] & 0xFFFF) > DELAY_MAX) {
@@ -126,9 +155,7 @@ bool settings_parse_eq(const cJSON *json, settings_eq_t *out, char why[SETTINGS_
     const cJSON *crc = cJSON_GetObjectItemCaseSensitive(json, "crc");
     const cJSON *warm = cJSON_GetObjectItemCaseSensitive(json, "warmup");
     const cJSON *image = cJSON_GetObjectItemCaseSensitive(json, "image");
-    char *end = NULL;
-    if (!cJSON_IsString(crc) || strlen(crc->valuestring) != 8 || nibble(crc->valuestring[0]) < 0 ||
-        (out->crc = strtoul(crc->valuestring, &end, 16), *end)) {
+    if (!cJSON_IsString(crc) || !fpga_crc_from_hex(crc->valuestring, &out->crc)) {
         return fail(why, "the EQ's \"crc\" must be 8 hex digits");
     }
     if (!is_whole(warm, 0, SETTINGS_WARM_MAX)) {
@@ -141,15 +168,36 @@ bool settings_parse_eq(const cJSON *json, settings_eq_t *out, char why[SETTINGS_
     return check_eq(out, why);
 }
 
+/* A stored FIR, by its name and the checksum of its words. */
+static bool parse_fir(const cJSON *json, fir_info_t *out, char *why)
+{
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(json, "name");
+    const cJSON *crc = cJSON_GetObjectItemCaseSensitive(json, "crc");
+    uint32_t want;
+    if (!cJSON_IsString(name) || !cJSON_IsString(crc) || !fpga_crc_from_hex(crc->valuestring, &want)) {
+        return fail(why, "the FIR needs its \"name\", and as \"crc\" 8 hex digits");
+    }
+    if (!firs_find(name->valuestring, out, why)) {
+        return false;
+    }
+    if (out->crc != want) {
+        snprintf(why, SETTINGS_WHY, "the stored FIR \"%s\" is another one: its crc is %08lx", out->name,
+                 (unsigned long)out->crc);
+        return false;
+    }
+    return true;
+}
+
 bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY])
 {
     memset(out, 0, sizeof *out);
     const cJSON *format = cJSON_GetObjectItemCaseSensitive(json, "format");
     const cJSON *input = cJSON_GetObjectItemCaseSensitive(json, "input");
     const cJSON *bypass = cJSON_GetObjectItemCaseSensitive(json, "bypass");
+    const cJSON *fir = cJSON_GetObjectItemCaseSensitive(json, "fir");
     const cJSON *eq = cJSON_GetObjectItemCaseSensitive(json, "eq");
     if (!cJSON_IsObject(json) || !is_whole(format, SETTINGS_FORMAT, SETTINGS_FORMAT)) {
-        return fail(why, "no settings of format 1");
+        return fail(why, "no settings of format 2");
     }
     if (!is_whole(input, FPGA_INPUT_OPTICAL, FPGA_INPUT_COAX)) {
         return fail(why, "\"input\" must be 1 (optical) or 2 (coax)");
@@ -160,13 +208,23 @@ bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY])
     if (!cJSON_IsObject(eq) && !cJSON_IsNull(eq)) {
         return fail(why, "\"eq\" must be an object or null");
     }
+    if (!cJSON_IsObject(fir) && !cJSON_IsNull(fir)) {
+        return fail(why, "\"fir\" must be an object or null");
+    }
     out->input = (uint8_t)input->valuedouble;
     out->bypass = cJSON_IsTrue(bypass);
     out->has_eq = cJSON_IsObject(eq);
     if (!out->has_eq && !out->bypass) {
         return fail(why, "without an EQ the bypass must be on");
     }
-    return !out->has_eq || settings_parse_eq(eq, &out->eq, why);
+    out->has_fir = cJSON_IsObject(fir);
+    if (out->has_fir && !out->has_eq) {
+        return fail(why, "a FIR needs an EQ: its gain and its delay are there");
+    }
+    if (out->has_eq && (!settings_parse_eq(eq, &out->eq, why) || !check_source(&out->eq, out->has_fir, why))) {
+        return false;
+    }
+    return !out->has_fir || parse_fir(fir, &out->fir, why);
 }
 
 static cJSON *to_json(const settings_t *s)
@@ -175,11 +233,19 @@ static cJSON *to_json(const settings_t *s)
     cJSON_AddNumberToObject(o, "format", SETTINGS_FORMAT);
     cJSON_AddNumberToObject(o, "input", s->input);
     cJSON_AddBoolToObject(o, "bypass", s->bypass);
+    char crc[9];
+    if (s->has_fir) {
+        snprintf(crc, sizeof crc, "%08lx", (unsigned long)s->fir.crc);
+        cJSON *fir = cJSON_AddObjectToObject(o, "fir");
+        cJSON_AddStringToObject(fir, "name", s->fir.name);
+        cJSON_AddStringToObject(fir, "crc", crc);
+    } else {
+        cJSON_AddNullToObject(o, "fir");
+    }
     if (!s->has_eq) {
         cJSON_AddNullToObject(o, "eq");
         return o;
     }
-    char crc[9];
     snprintf(crc, sizeof crc, "%08lx", (unsigned long)s->eq.crc);
     char *image = malloc(8 * SETTINGS_EQ_WORDS + 1);
     if (!image) {
@@ -207,6 +273,8 @@ static cJSON *to_json(const settings_t *s)
 static bool same(const settings_t *a, const settings_t *b)
 {
     return a->input == b->input && a->bypass == b->bypass && a->has_eq == b->has_eq &&
+           a->has_fir == b->has_fir &&
+           (!a->has_fir || (a->fir.crc == b->fir.crc && !strcmp(a->fir.name, b->fir.name))) &&
            (!a->has_eq || (a->eq.crc == b->eq.crc && a->eq.warm == b->eq.warm &&
                            !memcmp(a->eq.words, b->eq.words, sizeof a->eq.words)));
 }
@@ -319,8 +387,126 @@ static bool crc_is(const fpga_status_t *st, void *arg)
     return st->eq_crc == *(const uint32_t *)arg;
 }
 
-static esp_err_t send_eq(const settings_eq_t *eq)
+/* The bank that holds this FIR, or -1. */
+static int bank_with(const fpga_status_t *st, const fir_info_t *fir)
 {
+    for (int k = 0; k < 2; k++) {
+        if (st->fir_valid[k] && st->fir_crc[k] == fir->bank_crc[k]) {
+            return k;
+        }
+    }
+    return -1;
+}
+
+/* The FPGA's EQ has the FIR of s, or none as s, as its source. */
+static bool has_fir(const fpga_status_t *st, const settings_t *s)
+{
+    if (!s->has_fir) {
+        return st->src == FPGA_SRC_DLY;
+    }
+    const int k = st->src - FPGA_SRC_F0;
+    return (k == 0 || k == 1) && st->fir_valid[k] && st->fir_crc[k] == s->fir.bank_crc[k];
+}
+
+/* Its EQ is the one of s, whichever bank the FIR is in. */
+static bool has_eq(const fpga_status_t *st, const settings_t *s)
+{
+    return st->eq_crc == s->eq.crc || (s->has_fir && st->eq_crc == s->eq.crc_f1);
+}
+
+/* An upload of a stored FIR, word by word from its file. */
+typedef struct {
+    FILE *f;
+    uint32_t bank, seal;            /* 'H', 'Z' */
+    size_t n;                       /* commands made */
+    uint32_t buf[64];
+} fir_upload_t;
+
+static bool next_of_fir(char *cmd, uint32_t *value, void *ctx)
+{
+    fir_upload_t *u = ctx;
+    const size_t i = u->n++;
+    if (i == 0) {
+        *cmd = 'H';
+        *value = u->bank;
+        return true;
+    }
+    if (i > FPGA_FIR_WORDS) {
+        *cmd = 'Z';
+        *value = u->seal;
+        return i == FPGA_FIR_WORDS + 1;
+    }
+    const size_t k = (i - 1) % 64;
+    if (k == 0 && !firs_read(u->f, u->buf, 64)) {
+        return false;               /* no 'Z': the bank stays invalid, and that shows */
+    }
+    *cmd = 'J';
+    *value = u->buf[k];
+    return true;
+}
+
+typedef struct {
+    int bank;
+    uint32_t crc;
+} sealed_t;
+
+static bool is_sealed(const fpga_status_t *st, void *arg)
+{
+    const sealed_t *w = arg;
+    return st->fir_valid[w->bank] && st->fir_crc[w->bank] == w->crc;
+}
+
+/* The stored FIR into a bank that is not in use: nothing to hear. 0.65 s. */
+static esp_err_t send_fir(const fir_info_t *fir, int bank, fpga_status_t *st)
+{
+    char why[SETTINGS_WHY];
+    fir_info_t now;
+    fir_upload_t *u = calloc(1, sizeof *u);
+    if (!u) {
+        return ESP_ERR_NO_MEM;
+    }
+    esp_err_t res = ESP_FAIL;
+    u->f = firs_open(fir->name, &now, why);
+    if (u->f && now.crc == fir->crc) {
+        sealed_t want = {bank, fir->bank_crc[bank]};
+        u->bank = (uint32_t)bank;
+        u->seal = want.crc;
+        res = fpga_link_exec_from(next_of_fir, u, is_sealed, &want, CMD_MS, st);
+    }
+    if (u->f) {
+        fclose(u->f);
+    }
+    free(u);
+    return res;
+}
+
+/* The EQ of settings that have none: identity filters at unity gain, the delayed input. As
+ * model.eq_iir.bank_image(ChannelEq(), ChannelEq(), path=(DLY, 1024, 1024)). */
+static void make_flat(settings_eq_t *eq)
+{
+    memset(eq, 0, sizeof *eq);
+    for (int i = 0; i < SETTINGS_EQ_WORDS; i += STAGE_WORDS) {
+        eq->words[i + 1] = (uint32_t)(COEF_ONE >> 32);          /* b0 = 1 */
+    }
+    for (int ch = 0; ch < 2; ch++) {
+        uint32_t *w = &eq->words[ch * CH_WORDS];
+        w[11] = w[15] = (uint32_t)(COEF_ONE >> 32);             /* the gain, and the bypass's */
+        w[PATH_WORD] = DELAY_RESET | (ch ? 0 : (uint32_t)FPGA_SRC_DLY << 16);
+    }
+    eq->crc = fpga_eq_crc(eq->words, SETTINGS_EQ_WORDS);
+}
+
+/* The plain input: as after a reset, or with the flat EQ. */
+static bool is_plain(const fpga_status_t *st)
+{
+    return st->src == FPGA_SRC_DLY && st->d_a == DELAY_RESET && st->d_b == DELAY_RESET &&
+           (!st->eq_crc || st->eq_crc == s_flat_crc);
+}
+
+/* bank: of the FIR, if there is one. */
+static esp_err_t send_eq(const settings_t *s, int bank)
+{
+    const settings_eq_t *eq = &s->eq;
     const size_t n = SETTINGS_EQ_WORDS + 2;
     char *cmds = malloc(n);
     uint32_t *values = malloc(n * sizeof *values);
@@ -330,9 +516,13 @@ static esp_err_t send_eq(const settings_eq_t *eq)
         cmds[0] = 'A';
         values[0] = 1 | FADE << 4 | (uint32_t)eq->warm << 16;       /* 1: with fresh filters */
         memcpy(&values[1], eq->words, sizeof eq->words);
-        cmds[n - 1] = 'X';
-        values[n - 1] = eq->crc;
         uint32_t crc = eq->crc;
+        if (s->has_fir && bank == 1) {
+            values[1 + PATH_WORD] = path_word(eq, FPGA_SRC_F1);
+            crc = eq->crc_f1;
+        }
+        cmds[n - 1] = 'X';
+        values[n - 1] = crc;
         res = fpga_link_exec(cmds, values, n, crc_is, &crc, CMD_MS, NULL);
     }
     free(cmds);
@@ -348,7 +538,8 @@ static uint8_t tap_of(const settings_t *s)
 /* The FPGA plays s: the test of a whole record. */
 static bool plays(const fpga_status_t *st, const settings_t *s, bool with_input)
 {
-    return (!with_input || st->input_sel == s->input) && st->tap == tap_of(s) && (!s->has_eq || st->eq_crc == s->eq.crc);
+    return (!with_input || st->input_sel == s->input) && st->tap == tap_of(s) &&
+           (s->has_eq ? has_eq(st, s) && has_fir(st, s) : is_plain(st));
 }
 
 /* Set the tap if it is another one, and wait for its fade. */
@@ -373,6 +564,10 @@ static esp_err_t send_settings(const settings_t *s, bool with_input, char *why)
         fail(why, "the FPGA's EQ has another size");
         return ESP_FAIL;
     }
+    if (res == ESP_OK && s->has_fir && st.fir_taps != FPGA_FIR_TAPS) {
+        fail(why, "the FPGA's build has no FIR of 8192 taps");
+        return ESP_FAIL;
+    }
     if (res == ESP_OK && with_input && st.input_sel != s->input) {
         step = "take over the input";
         const uint32_t value = s->input;
@@ -383,9 +578,29 @@ static esp_err_t send_settings(const settings_t *s, bool with_input, char *why)
         step = "take over the bypass";
         res = set_tap(tap, &st);
     }
-    if (res == ESP_OK && s->has_eq && st.eq_crc != s->eq.crc) {
-        step = "take over the EQ";
-        res = send_eq(&s->eq);
+    if (res == ESP_OK && !s->has_eq && !is_plain(&st)) {
+        step = "take over the flat EQ";
+        settings_t *flat = calloc(1, sizeof *flat);
+        res = flat ? ESP_OK : ESP_ERR_NO_MEM;
+        if (flat) {
+            make_flat(&flat->eq);
+            res = send_eq(flat, 0);
+            free(flat);
+        }
+        if (res == ESP_OK) {
+            res = wait_idle(&st);
+        }
+    } else if (res == ESP_OK && s->has_eq && !(has_eq(&st, s) && has_fir(&st, s))) {
+        int bank = 0;
+        if (s->has_fir && (bank = bank_with(&st, &s->fir)) < 0) {
+            bank = st.src == FPGA_SRC_F0;       /* the one that is not in use */
+            step = "take over the FIR";
+            res = send_fir(&s->fir, bank, &st);
+        }
+        if (res == ESP_OK) {
+            step = "take over the EQ";
+            res = send_eq(s, bank);
+        }
         if (res == ESP_OK) {
             res = wait_idle(&st);
         }
@@ -415,6 +630,11 @@ static bool sounds(const fpga_status_t *st, void *arg)
     return !st->mute_reset && st->mute == w->mute && plays(st, w->s, true);
 }
 
+static bool is_muted(const fpga_status_t *st, void *arg)
+{
+    return st->mute;
+}
+
 /* After a reset: the applied settings, then the mute as it was. With s_op held. */
 static esp_err_t restore_after_reset(char *why)
 {
@@ -423,17 +643,27 @@ static esp_err_t restore_after_reset(char *why)
         fail(why, "no memory");
         return ESP_ERR_NO_MEM;
     }
-    esp_err_t res = send_settings(s, true, why);
+    esp_err_t res = ESP_OK;
+    if (s_unsure) {                 /* silence first: what follows takes a second or more */
+        const uint32_t on = 1;
+        res = fpga_link_exec("M", &on, 1, is_muted, NULL, CMD_MS, NULL);
+        if (res != ESP_OK) {
+            free(s);
+            fail(why, "the FPGA did not take the mute");
+            return res;
+        }
+        s_unsure = false;
+    }
+    res = send_settings(s, true, why);
     if (res == ESP_OK) {
-        sounding_t want = {.s = s, .mute = s_user_mute};     /* changed only with s_op held */
+        sounding_t want = {.s = s, .mute = s_user_mute || s_hold};  /* changed only with s_op held */
         uint32_t value = want.mute | FADE << 4;
         res = fpga_link_exec("M", &value, 1, sounds, &want, CMD_MS, NULL);
         if (res != ESP_OK) {
             /* Another reset just before the 'M' would leave the box sounding without its
-             * settings. Silence, then: the next try starts from there. */
+             * settings, and right now it takes no commands: the next try mutes it first. */
             fail(why, "the FPGA lost its settings again");
-            value = 1;
-            fpga_link_exec("M", &value, 1, NULL, NULL, CMD_MS, NULL);
+            s_unsure = !want.mute;
         }
     }
     free(s);
@@ -534,6 +764,7 @@ void settings_note_mute(bool on)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     s_user_mute = on;
+    s_hold = s_hold && on;
     xSemaphoreGive(s_lock);
 }
 
@@ -544,6 +775,7 @@ static esp_err_t apply(const settings_t *s, bool with_input, char *why)
     if (res == ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_applied = *s;
+        s_hold = false;
         xSemaphoreGive(s_lock);
     }
     return res;
@@ -562,7 +794,10 @@ esp_err_t settings_apply_eq(const settings_eq_t *eq, char why[SETTINGS_WHY])
     settings_begin();
     settings_t *s = copy_applied();
     esp_err_t res = ESP_ERR_NO_MEM;
-    if (s) {
+    if (s && !check_source(eq, s->has_fir, why)) {
+        res = ESP_FAIL;
+        free(s);
+    } else if (s) {
         s->has_eq = true;
         s->eq = *eq;
         res = apply(s, false, why);
@@ -578,7 +813,24 @@ esp_err_t settings_restore(char why[SETTINGS_WHY])
 {
     settings_begin();
     esp_err_t res = ESP_ERR_NOT_FOUND;
-    if (!s_have_saved) {
+    if (!s_have_saved && s_load_error[0]) {         /* perhaps its FIR has been stored again */
+        settings_t *s = malloc(sizeof *s);
+        if (!s) {
+            fail(why, "no memory");
+        } else if (s_storage_ok && read_file(FILE_NAME, s, why)) {
+            xSemaphoreTake(s_lock, portMAX_DELAY);
+            s_saved = *s;
+            s_have_saved = true;
+            s_load_error[0] = '\0';
+            xSemaphoreGive(s_lock);
+        } else if (!why[0]) {
+            fail(why, "the storage can't be read");
+        }
+        free(s);
+    }
+    if (!s_have_saved && s_load_error[0]) {
+        /* the reason is there */
+    } else if (!s_have_saved) {
         fail(why, "no settings have been saved");
     } else {
         res = apply(&s_saved, true, why);     /* only changed with s_op held */
@@ -624,12 +876,32 @@ esp_err_t settings_forget(char why[SETTINGS_WHY])
     } else {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_storage_ok = true;
-        s_have_saved = false;
+        s_have_saved = s_hold = false;
         s_load_error[0] = '\0';
         xSemaphoreGive(s_lock);
     }
     settings_end();
     return res;
+}
+
+bool settings_uses_fir(const char *name, const uint32_t *crc)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const settings_t *const all[] = {&s_applied, s_have_saved ? &s_saved : &s_applied};
+    bool uses = false;
+    for (int i = 0; i < 2; i++) {
+        uses |= all[i]->has_fir && !strcmp(all[i]->fir.name, name) && (!crc || all[i]->fir.crc != *crc);
+    }
+    xSemaphoreGive(s_lock);
+    return uses;
+}
+
+bool settings_storage_ok(void)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = s_storage_ok;
+    xSemaphoreGive(s_lock);
+    return ok;
 }
 
 void settings_pause(uint32_t seconds)
@@ -659,10 +931,13 @@ void settings_info(settings_info_t *out)
     out->bypass = s_applied.bypass;
     out->has_eq = s_applied.has_eq;
     out->eq_crc = s_applied.has_eq ? s_applied.eq.crc : 0;
+    out->has_fir = s_applied.has_fir;
+    out->fir = s_applied.fir;
     if (have) {
         out->diff_input = st.input_sel != s_applied.input;
         out->diff_path = st.tap != tap_of(&s_applied);
-        out->diff_eq = s_applied.has_eq && st.eq_crc != s_applied.eq.crc;
+        out->diff_fir = !has_fir(&st, &s_applied);
+        out->diff_eq = s_applied.has_eq ? !has_eq(&st, &s_applied) : !is_plain(&st);
     }
     xSemaphoreGive(s_lock);
 }
@@ -705,12 +980,12 @@ static void load(void)
         s_applied = s_saved;
         s_have_saved = true;
         ESP_LOGI(TAG, "saved settings: input %u, bypass %s, %s", s_saved.input,
-                 s_saved.bypass ? "on" : "off", s_saved.has_eq ? "an EQ" : "no EQ");
+                 s_saved.bypass ? "on" : "off", s_saved.has_fir ? "a FIR and an EQ" : s_saved.has_eq ? "an EQ" : "no EQ");
     }
     if (why[0]) {
         /* There may have been an EQ with a preamp: silence until the user decides. */
         strcpy(s_load_error, why);
-        s_user_mute = true;
+        s_hold = true;
         ESP_LOGE(TAG, "the saved settings can't be used: %s", why);
     }
 }
@@ -720,6 +995,11 @@ void settings_start(void)
     s_op = xSemaphoreCreateMutex();
     s_lock = xSemaphoreCreateMutex();
     assert(s_op && s_lock);
+    settings_eq_t *flat = malloc(sizeof *flat);
+    assert(flat);
+    make_flat(flat);
+    s_flat_crc = flat->crc;
+    free(flat);
     s_applied.input = FPGA_INPUT_OPTICAL;
     s_applied.bypass = true;
     /* below the link, whose records it waits for, and the monitor */

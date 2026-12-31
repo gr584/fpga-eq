@@ -194,12 +194,33 @@ uint16_t fpga_crc16(const uint8_t *data, size_t len, uint16_t crc);
 /* zlib's CRC-32, chainable as zlib's crc32(): start with crc = 0. */
 uint32_t fpga_crc32(uint32_t crc, const uint8_t *data, size_t len);
 
+/* A checksum written as 8 hex digits; false: it is not that. */
+bool fpga_crc_from_hex(const char *text, uint32_t *crc);
+
 /* The 'X' value of an EQ upload: CRC-32 of the words as little-endian bytes. */
 uint32_t fpga_eq_crc(const uint32_t *words, size_t n);
 
 /* Words in one EQ upload: 2^(stage_log2 + 5) for FPGA_EQ_KIND_A7 (two words per 48-bit
  * coefficient); 0 for any other kind, which no upload may go to. */
 size_t fpga_eq_bank_words(uint8_t kind, uint8_t stage_log2);
+
+/* The words of a FIR upload ('J') as they pass by: their checksums and the taps' absolute sums
+ * (docs/eq-fir-design.md section 7: 18-bit taps, LSB first, channel A's 8,192, then B's). */
+#define FPGA_FIR_TAPS  8192             /* per channel */
+#define FPGA_FIR_WORDS 9216
+typedef struct {
+    size_t words;
+    uint32_t crc;               /* of the words alone */
+    uint32_t bank_crc[2];       /* with the 'H' word of bank F0, F1 first: the 'Z' value */
+    uint64_t acc;               /* bits not used yet */
+    int bits;
+    uint32_t tap;               /* taps complete */
+    uint32_t sum[2];            /* of |tap|, per channel */
+} fpga_fir_scan_t;
+void fpga_fir_scan_init(fpga_fir_scan_t *s);
+void fpga_fir_scan_add(fpga_fir_scan_t *s, const uint32_t *words, size_t n);
+/* Why the FPGA would refuse to seal them; NULL: it takes them. */
+const char *fpga_fir_scan_problem(const fpga_fir_scan_t *s);
 
 /* Build a command frame. */
 void fpga_cmd_frame(uint8_t out[FPGA_CMD_LEN], char cmd, uint32_t value);

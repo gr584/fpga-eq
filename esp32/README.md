@@ -39,8 +39,9 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/wifi.c` | Wi-Fi station |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
-| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ uploads (whole bank, CRC-32, clear for the first one after a reset); has no FIR and rejects its commands |
-| `main/settings.c` | the input, bypass and EQ: applied, saved in `storage`, and sent to the FPGA again after its every reset, before it unmutes ([control-design.md](../docs/control-design.md#apply-save-restore-and-mute)) |
+| `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
+| `main/firs.c` | the stored FIR filters: one file each, checked and read back ([control-design.md](../docs/control-design.md#stored-firs)) |
+| `main/settings.c` | the input, bypass, FIR and EQ: applied, saved in `storage`, and sent to the FPGA again after its every reset, before it unmutes ([control-design.md](../docs/control-design.md#apply-save-restore-and-mute)) |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
@@ -123,9 +124,12 @@ part for the address.
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (`spdif_in1` on DIP pin 36, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass. After a reset of the FPGA it can't go off until an EQ has been uploaded (**409**, with this reason) |
 | `PUT /api/mute` `{"mute": true\|false}` | silences the output or lets it sound again, faded over 1024 samples (21.3 ms); kept through a lock loss, but not through a power-down |
-| `GET /api/settings` | the applied settings, the file that Export gives: `{"format": 1, "input": 1\|2, "bypass": …, "eq": null \| {"crc", "warmup", "image"}}`. `image`: the 1,024 words of an upload (`model.eq_iir.bank_image()`) as 8,192 hex digits, little-endian (`model.eq_coef.image_hex()`), its path the delayed input; `crc`: their CRC-32 in hex; `warmup`: × 16 samples, at most 15,000 (`eq_iir.warm_code()`) |
+| `GET /api/settings` | the applied settings, the file that Export gives: `{"format": 2, "input": 1\|2, "bypass": …, "fir": null \| {"name", "crc"}, "eq": null \| {"crc", "warmup", "image"}}`. `image`: the 1,024 words of an upload (`model.eq_iir.bank_image()`) as 8,192 hex digits, little-endian (`model.eq_coef.image_hex()`), its source the delayed input, or F0 with a FIR; `crc`: their CRC-32 in hex; `warmup`: × 16 samples, at most 15,000 (`eq_iir.warm_code()`) |
 | `PUT /api/settings`, such a file | checked whole (**400** with the reason, nothing changed), then applied; answers when the crossfades are over. Without an EQ the bypass must be on |
-| `PUT /api/eq`, its `eq` object | the EQ alone |
+| `PUT /api/eq`, its `eq` object | the EQ alone; the FIR stays, and the EQ must be made for it (**409**) |
+| `GET /api/firs` | the stored FIRs: `{"firs": [{"name", "crc", "in_use"}], "max": 16}`; `in_use`: by the applied or saved settings |
+| `PUT /api/firs/<name>`, body: 36,864 bytes | stores one: the 9,216 words of its upload (`model.fir_coef.fir_image()`), little-endian; `host/fir_load.py --store` does it. **400** with the reason; **409** if the settings use another one of this name, or 16 are stored |
+| `GET /api/firs/<name>`, `DELETE /api/firs/<name>` | its words back; delete it (**409**: in use) |
 | `POST /api/settings/save` | writes the applied settings to the flash, if it has others |
 | `POST /api/settings/restore` | applies the saved ones (**409**: there are none) |
 | `DELETE /api/settings` | forgets the saved ones |
@@ -152,17 +156,20 @@ It uploads random numbers as an EQ (with the bypass on), so at the end, also aft
 it loads a flat EQ and puts the applied settings, the input, bypass and mute back. An EQ that was not
 applied through the API is gone. `--flash` also checks Save, Restore and Delete.
 
+`uv run pytest esp32/test` checks the C code's reading of a FIR upload against the model's golden vectors
+(with gcc, here through WSL).
+
 ### The status
 
 | Field | What |
 |---|---|
 | `firmware`, `app` | version; running slot, version, build time, ELF SHA-256, `on_trial` |
 | `wifi` | address, signal |
-| `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
+| `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `heap`: free memory now and at its lowest, bytes; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total`: the XIAO's own [events](#the-events) since its start |
-| `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `saved`, `unsaved_changes`, `storage_ok`; the applied `input`, `bypass`, `eq_crc` (`null`: no EQ); `fpga_differs`: which of `input`, `bypass`, `eq` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
+| `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `saved`, `unsaved_changes`, `storage_ok`; the applied `input`, `bypass`, `fir` (its name, or `null`), `eq_crc` (`null`: no EQ); `fpga_differs`: which of `input`, `bypass`, `eq`, `fir` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
 | `link` | transport, records, CRC errors, `records_lost` (gaps in the sequence numbers), `age_ms` of the last record; **`stale`: true if that is more than 0.5 s old: `fpga` and `fpga_sensors` are then the last known values, not the present ones** |
-| `fpga` | the latest record: input, lock and rate, `muted` (by itself: no valid input), `mute` (`on`, `fading` while its fade runs, `by_reset`: it is the FPGA's own after a reset, until the settings are back), errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
+| `fpga` | the latest record: input, lock and rate, `muted` (by itself: no valid input), `mute` (`on`, `fading` while its fade runs, `by_reset`: it is the FPGA's own after a reset, until the settings are back), errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), `path` (`tap`: `chain`, `dry` or `fir`; `source`: `f0`, `f1` or `delay`; `delay` of each channel), `fir` (`taps`; `banks`: the checksums of F0 and F1, `null`: no filter; `upload_open`), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
 | `fpga_sensors` | `build`: the git commit of the FPGA's bitstream, written like the firmware's version (`"0ec0e0e"`, `"0ec0e0e-dirty"`), `null` if it has none; `uptime_s` since configuration, `since_reset_s` since the last lock loss; `temperature_c`; `dip15_v` (the 3.3 V rail), `vccint_v`, `vccaux_v`, `vccbram_v` as `{min, avg, max}` over the last second, from about 5,000 readings; `dip15_full_scale`: a reading reached the end of the range (3.32 V), so `avg` and `max` may be too low; `dip16_v`; `ref_12mhz_hz`, `ref_12mhz_ppm`: the USB chip's 12 MHz measured against the 50 MHz oscillator X501, which is the reference (0 Hz: it does not run); `watchdog_clock_hz`; `pll_lock_losses`, `watchdog_resets`, `lock_tests`, `longest_outage_cycles`; `null` before the first record or without sensors |
 
 ### The events
@@ -229,7 +236,7 @@ to the previous app; an update into the slot it had left then worked.
 | otadata | 0xF000 | 8 KB | which app slot boots |
 | phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
 | ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app (with the web page), two slots for updates over Wi-Fi |
-| storage | 0x320000 | 832 KB | LittleFS: the saved settings (`settings.json`; presets and FIR taps later); a USB flash does not touch it |
+| storage | 0x320000 | 832 KB | LittleFS: the saved settings (`settings.json`) and the stored FIRs (`<name>.fir`; presets later); a USB flash does not touch it |
 | coredump | 0x3F0000 | 64 KB | the last crash (`idf.py coredump-info`) |
 
 The web page is in the app, not in `storage`: an OTA update replaces firmware and page

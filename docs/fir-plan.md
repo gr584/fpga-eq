@@ -790,7 +790,7 @@ The core's decoder ([eq_board_core.vhd](../rtl/system/eq_board_core.vhd)) routes
 - **Corrections to existing docs:**
   - [control-design.md](control-design.md) §3 assumed packed taps ("about 24 KB as data, 42 KB of commands, 0.4 s" for 4,096 × 24-bit taps). That stays right in kind; this plan's 8k × 18-bit bank is 64.5 KB and 0.645 s.
   - Its baud ceiling (corrected there on 2026-12-22): `selftest_uart` asserts 32·G_BAUD ≤ G_CLK_HZ, so G_BAUD ≤ 90.625e6/32 = 2.83 Mbaud. 2 Mbaud would work and is not needed.
-  - The figures assume no gaps between frames. Whether the XIAO streams 9,218 frames back to back from LittleFS is **unverified** (measured in F11).
+  - The figures assume no gaps between frames. Whether the XIAO streams 9,218 frames quite without gaps from LittleFS was not measured by itself; a restore with FIR, EQ and warm-up takes 0.9 s in all (2026-12-30).
 
 ### 8.2 Atomic IIR + FIR changes
 
@@ -970,7 +970,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 - F0 → F1, F2, F4, F7.
 - F2 → F3; F3 + F4 → F5 → F6.
 - F7 → F8 → F9 → F10 → F11; F9 also needs F2 (status format 9), and F10 needs F2's impulses, the resampler bypass and, for its latency check, F1.
-- F12 needs F6 and F10. F11 is optional for F12: the PC can drive the box over USB.
+- F12 needs F6, F10 and F11: in the room the XIAO is the only connection (since 2026-12-28).
 - F7–F10 run alongside F3–F6. Proposed order (2026-12-26): F0, F7, F8, F2, F9, F10. None of them needs the optical board (F4), only F10's latency check needs F1's wiring.
 
 | Step | Deliverables | Acceptance | User |
@@ -986,7 +986,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 | **F8 FIR engine RTL** (done 2026-12-27; results in [eq-fir-design.md](eq-fir-design.md#resources)) | RAM-inference probe; NVC run-time estimate; `rtl/eq/eq_fir.vhd`; `tb_eq_fir` | bit-exact on NVC; OOC slack ≥ +1 ns at 90.625 MHz; 27 tiles, 32 DSP | no |
 | **F9 Integration** (done 2026-12-27, first test on the board passed; [eq-fir-design.md](eq-fir-design.md)) | `eq_iir` (per-bank node 0, sources, delay taps, D registers, node-saturation counter); `eq_ctl` (H/J/Z with unpacking and its own CRC, A, X, Y); `eq_fir` inside `eq_block`; separate component declarations with a `G_FIR` generate in `eq_rx_asrc`; 2-period pipeline; decoder routing of H/J/Z; reset clear; button long-press → dry; `tb_eq_iir`, `tb_eq_block`, `tb_eq_system`, `tb_selftest fir` | full NVC suite passes; board build meets setup and hold; resources and power in README | no |
 | **F10 Host tools and HIL** (done 2026-12-27, except the absolute latency, which needs F1's wiring, and `abx.py`, which needs F11's presets) | `selftest_proto` (frames, packed `fir_upload`), `selftest.py --fir` and [`fir_bench.py`](../host/fir_bench.py), upload CLI ([`fir_load.py`](../host/fir_load.py)), `abx.py` | bench §9.4 steps 3–6 pass; 1 h soak bit-exact; §9.5 relative latency acceptance for every tap, source and preset | Juli@ rig as now |
-| **F11 XIAO** | `fpga_proto` C (status 9, packing, CRC, WAV, quantization, preamp check) against the golden vectors on the Linux target; mock; LittleFS calibrations and presets; API (§8.4); page plot; `check_api.py` | golden vectors exact; `check_api` passes against the mock, then the FPGA; frame streaming measured gap-free (or the times corrected); preset apply time = predicted (upload + warm-up + fade) +10 %; plot matches the model within 0.01 dB | flash the XIAO; its wiring per [control-board.md](control-board.md), only on request |
+| **F11 XIAO** (first part done 2026-12-30: stored FIRs, named by the settings and restored after a reset, [control-design.md](control-design.md#stored-firs); open: presets, level check on the XIAO, plot) | `fpga_proto` C (status 9, packing, CRC, WAV, quantization, preamp check) against the golden vectors on the Linux target; mock; LittleFS calibrations and presets; API (§8.4); page plot; `check_api.py` | golden vectors exact; `check_api` passes against the mock, then the FPGA; frame streaming measured gap-free (or the times corrected); preset apply time = predicted (upload + warm-up + fade) +10 %; plot matches the model within 0.01 dB | flash the XIAO; its wiring per [control-board.md](control-board.md), only on request |
 | **F12 Room end to end** | upload the F6 designs; re-measure (same session as dry); blind A/B of options A, B, magnitude-only and alignment-only; lip-sync check incl. Wireless Audio Sync; AVR delay set if audio is early | measured improvement vs predicted within §7.3; no audible artefact on preset switches; E_el 0 to +30 ms; latency change matches the bench within ±10 ms; **latency class confirmed or lowered** | **yes** |
 | **F13 Refinements (only if F12 asks)** | 10,240 taps; per-segment exponent; multirate LF band; A/V probe (G11); default preset in the Cmod's QSPI flash; 2 Mbaud | each with its own measured benefit | decide |
 

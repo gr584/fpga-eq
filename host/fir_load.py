@@ -6,6 +6,10 @@
     uv run python host/fir_load.py both.wav --dry-run               # only check the filters
     uv run python host/fir_load.py --tap dry                        # switch: chain, dry (bypass), fir
     uv run python host/fir_load.py both.wav --wifi                  # through the XIAO, without USB
+    uv run python host/fir_load.py both.wav --store room-1          # kept by the XIAO, and played
+    uv run python host/fir_load.py both.wav --store room-1 --save   # also after a power-up
+    uv run python host/fir_load.py --stored                         # the filters the XIAO keeps
+    uv run python host/fir_load.py --forget room-1
 
 Files: 48 kHz WAV (float, or integer with full scale = 1.0), .npy, or text with one tap per line;
 one channel (one file for both sides, or one for each) or two. At most 8,192 taps; shorter filters
@@ -20,7 +24,11 @@ EQ's gain word; loads the FIR bank that is not in use; then commits an EQ with t
 warmed up by 90 dB and faded in over 1,024 samples, and switches the bypass off. The bypass is the
 input, delayed by --delay (default: where each filter has its largest tap), with the preamp.
 
-The FPGA keeps nothing: a reset or a lock loss brings back the bypass.
+The FPGA keeps nothing: after a reset or a lock loss it is muted, with the bypass on and no filter.
+Loaded without --store, a filter is gone then. --store puts it into the XIAO's flash under a name
+and applies it with its EQ as the box's settings (docs/control-design.md, "Stored FIRs"): the XIAO
+brings them back after every lock loss, and with --save after a power-up too. A name that the
+settings use can't be given to another filter: take a new name, and forget the old one afterwards.
 """
 
 from __future__ import annotations
@@ -29,6 +37,8 @@ import argparse
 import http.client
 import json
 import sys
+import urllib.error
+import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -200,6 +210,48 @@ def switch(link: stt.Link, tap: int) -> pr.Status:
     return st
 
 
+# --- filters kept by the XIAO ---------------------------------------------------------------------
+
+def xiao(host: str, method: str, path: str, body=None, timeout: float = 20.0) -> dict:
+    """A request to the XIAO's API; LoadError with its reason if it refuses."""
+    raw = isinstance(body, bytes)
+    data = body if raw or body is None else json.dumps(body).encode()
+    rq = urllib.request.Request(f"http://{host}{path}", data=data, method=method, headers={
+        "Content-Type": "application/octet-stream" if raw else "application/json"})
+    try:
+        with urllib.request.urlopen(rq, timeout=timeout) as r:
+            return json.load(r)
+    except urllib.error.HTTPError as e:
+        try:
+            why = json.load(e)["error"]
+        except (ValueError, KeyError, TypeError):
+            why = f"HTTP {e.code}"
+        raise LoadError(f"the XIAO refused: {why}") from None
+
+
+def stored_settings(p: Plan, fir: dict, input_: int, bypass: bool = False) -> dict:
+    """The box's settings (the API's format 2) for a plan whose filter is stored as fir {"name",
+    "crc"}. The source is F0 there; the XIAO changes it to the bank it takes."""
+    img = iir.bank_image(*p.eq, path=(F0, *p.delays))
+    return {"format": 2, "input": input_, "bypass": bypass, "fir": {k: fir[k] for k in ("name", "crc")},
+            "eq": {"crc": f"{iir.bank_crc(img):08x}", "image": eq_coef.image_hex(img),
+                   "warmup": iir.warm_code(p.eq[0].stages, p.eq[1].stages, WARM_DB)}}
+
+
+def store(host: str, name: str, p: Plan, bypass: bool = False, save: bool = False) -> dict:
+    """Store a plan's filter in the XIAO, apply it with its EQ, and save the settings. Returns the
+    XIAO's status."""
+    words = fc.fir_image(*p.taps)
+    fir = xiao(host, "PUT", f"/api/firs/{name}", b"".join(w.to_bytes(4, "little") for w in words))
+    if fir["crc"] != f"{fc.words_crc(words):08x}":
+        raise LoadError("the XIAO stored something else")
+    st = xiao(host, "PUT", "/api/settings",
+              stored_settings(p, fir, xiao(host, "GET", "/api/settings")["input"], bypass))
+    if st["settings"]["fpga_differs"]:
+        raise LoadError(f"the FPGA plays something else: {st['settings']['fpga_differs']}")
+    return xiao(host, "POST", "/api/settings/save") if save else st
+
+
 def _delays(text: str) -> tuple:
     v = [int(x) for x in text.split(",")]
     if len(v) not in (1, 2):
@@ -219,10 +271,32 @@ def main(argv=None) -> int:
     ap.add_argument("--port", default=None, help="serial port (default: found by the board's number)")
     ap.add_argument("--wifi", nargs="?", const="eq.local", default=None, metavar="HOST",
                     help="through the XIAO (default eq.local) instead of USB")
+    ap.add_argument("--store", metavar="NAME", help="keep the filter in the XIAO and play it from there")
+    ap.add_argument("--save", action="store_true", help="with --store: save the settings, for the next power-up")
+    ap.add_argument("--stored", action="store_true", help="list the filters the XIAO keeps")
+    ap.add_argument("--forget", metavar="NAME", help="delete one of them")
     args = ap.parse_args(argv)
     if len(args.files) > 2:
         ap.error("at most two files")
+    if "" in (args.store, args.forget):
+        ap.error("the filter's name is empty")
+    if (args.stored or args.forget) and (args.files or args.store or args.dry_run or args.eq):
+        ap.error("--stored and --forget go alone")
+    if args.store and (not args.files or args.tap == "fir" or args.port):
+        ap.error("--store needs a filter, goes over Wi-Fi, and plays the chain or the bypass")
+    if args.save and not args.store:
+        ap.error("--save needs --store")
+    host = args.wifi or "eq.local"
     try:
+        if args.forget:
+            xiao(host, "DELETE", f"/api/firs/{args.forget}")
+            print(f"{args.forget} is deleted")
+        if args.stored or args.forget:
+            a = xiao(host, "GET", "/api/firs")
+            for x in a["firs"]:
+                print(f"{x['name']:<24} {x['crc']}{'  in use' if x['in_use'] else ''}")
+            print(f"{len(a['firs'])} of {a['max']} stored")
+            return 0
         p = None
         if args.files:
             p = plan(filters(args.files), json.loads(args.eq.read_text("utf-8")) if args.eq else None,
@@ -231,6 +305,13 @@ def main(argv=None) -> int:
         elif args.eq or args.preamp is not None or args.delay or args.dry_run:
             ap.error("--eq, --preamp, --delay and --dry-run need a filter")
         if args.dry_run:
+            return 0
+        if args.store:
+            st = store(host, args.store, p, args.tap == "dry", args.save)
+            print(f"plays: {st['settings']['fir']}, {'bypassed' if st['settings']['bypass'] else 'with its EQ'}; "
+                  + ("saved" if not st["settings"]["unsaved_changes"] else "not saved (--save): lost at a power-down"))
+            if st["fpga"]["mute"]["on"]:
+                print("note: the box is muted")
             return 0
         link = (stt.WifiLink(args.wifi, verbose=False) if args.wifi else
                 stt.Link(args.port or stt.find_port(), pr.BAUD, verbose=False))

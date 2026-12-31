@@ -170,9 +170,35 @@ static void send(char cmd, uint32_t value)
     xSemaphoreGive(s_lock);
 }
 
+typedef struct {
+    const char *cmds;
+    const uint32_t *values;
+    size_t left;
+} list_t;
+
+static bool next_of_list(char *cmd, uint32_t *value, void *ctx)
+{
+    list_t *l = ctx;
+    if (!l->left) {
+        return false;
+    }
+    l->left--;
+    *cmd = *l->cmds++;
+    *value = *l->values++;
+    return true;
+}
+
 esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
                          fpga_check_fn check, void *arg, uint32_t timeout_ms,
                          fpga_status_t *out)
+{
+    list_t l = {cmds, values, n};
+    return fpga_link_exec_from(next_of_list, &l, check, arg, timeout_ms, out);
+}
+
+esp_err_t fpga_link_exec_from(fpga_next_fn next, void *ctx,
+                              fpga_check_fn check, void *arg, uint32_t timeout_ms,
+                              fpga_status_t *out)
 {
     xSemaphoreTake(s_cmd_lock, portMAX_DELAY);
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -183,8 +209,10 @@ esp_err_t fpga_link_exec(const char *cmds, const uint32_t *values, size_t n,
         xSemaphoreGive(s_cmd_lock);
         return FPGA_ERR_NOT_READY;
     }
-    for (size_t i = 0; i < n && tx_still_on(offs); i++) {
-        send(cmds[i], values[i]);
+    char cmd;
+    uint32_t value;
+    while (tx_still_on(offs) && next(&cmd, &value, ctx)) {
+        send(cmd, value);
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const uint32_t start = s_count;

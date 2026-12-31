@@ -11,8 +11,8 @@
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'; the first one after a reset must clear,
  * and only then can the bypass (the dry tap) go off. After a reset the output is muted until the
- * first 'M', as the FPGA's. There is no FIR (0 taps): H, J and Z are
- * rejected, and so is an EQ that names a source. The board sensors in the records
+ * first 'M', as the FPGA's. FIR uploads (H, J, Z) are checked as the FPGA checks them, and an EQ
+ * can name a valid bank as its source. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
  * settings; the records do not pause. Each record carries one of the last 32
@@ -56,6 +56,12 @@ static struct {
     uint8_t src;                    /* the image's path */
     uint16_t d[2];
 } s_up;
+static struct {
+    bool open;
+    uint8_t bank;
+    fpga_fir_scan_t scan;
+} s_fir;
+static uint8_t s_src_before;         /* the path before the change that runs */
 static int64_t s_change_until;
 static int64_t s_reset_us;           /* the last reset */
 static int64_t s_seq_until;          /* the end of the measurement sequence */
@@ -190,10 +196,12 @@ static void reset_core(void)
     s_st.route_a = s_st.route_b = true;
     s_st.tap = FPGA_TAP_DRY;
     s_st.src = FPGA_SRC_DLY;
-    s_st.latency = 1;
+    s_st.latency = 2;
     s_st.gen_gap = 1500;
     s_st.seq_pattern = 0x79;
-    s_up.open = false;
+    s_st.fir_taps = FPGA_FIR_TAPS;
+    s_st.d_a = s_st.d_b = 1024;
+    s_up.open = s_fir.open = false;
     s_change_until = 0;
     s_reset_us = esp_timer_get_time();
 }
@@ -306,16 +314,52 @@ static bool exec(char c, uint32_t d)
         s_up.ptr++;
         return true;
     }
+    case 'H':
+        s_fir.open = s_st.fir_open = false;
+        if (d > 1 || s_st.src == FPGA_SRC_F0 + d || (changing() && s_src_before == FPGA_SRC_F0 + d)) {
+            return false;
+        }
+        s_up.open = s_st.eq_open = false;
+        s_fir.open = s_st.fir_open = true;
+        s_fir.bank = s_st.fir_bank = (uint8_t)d;
+        s_st.fir_valid[d] = false;
+        s_st.fir_crc[d] = 0;
+        fpga_fir_scan_init(&s_fir.scan);
+        return true;
+    case 'J':
+        if (!s_fir.open || s_fir.scan.words >= FPGA_FIR_WORDS) {
+            s_fir.open = s_st.fir_open = false;
+            return false;
+        }
+        fpga_fir_scan_add(&s_fir.scan, &d, 1);
+        return true;
+    case 'Z': {
+        const uint8_t b = s_fir.bank;
+        const bool ok = s_fir.open && !fpga_fir_scan_problem(&s_fir.scan) && d == s_fir.scan.bank_crc[b];
+        s_fir.open = s_st.fir_open = false;
+        if (ok) {
+            s_st.fir_valid[b] = true;
+            s_st.fir_crc[b] = d;
+            s_st.fir_seals++;
+        }
+        return ok;
+    }
     case 'X': {
+        const bool fir = s_up.src == FPGA_SRC_F0 || s_up.src == FPGA_SRC_F1;
         const bool ok = !changing() && s_up.open && s_up.ptr == s_bank_words && d == s_up.crc &&
-                        (s_up.src == 0 || (s_up.src == FPGA_SRC_DLY && s_up.clear)) &&
+                        (s_up.src == 0 || s_up.clear ||
+                         (s_up.src == s_st.src && s_up.d[0] == s_st.d_a && s_up.d[1] == s_st.d_b)) &&
+                        (!fir || s_st.fir_valid[s_up.src - FPGA_SRC_F0]) &&
+                        (s_up.src == 0 || (s_up.d[0] < FPGA_FIR_TAPS && s_up.d[1] < FPGA_FIR_TAPS)) &&
                         (s_up.clear || s_st.eq_commits);
         s_up.open = s_st.eq_open = false;
         if (ok) {
             s_st.eq_crc = s_up.crc;
             s_st.eq_bank ^= 1;
             s_st.eq_commits++;
+            s_src_before = s_st.src;
             if (s_up.src) {
+                s_st.src = s_up.src;
                 s_st.d_a = s_up.d[0];
                 s_st.d_b = s_up.d[1];
             }
@@ -327,6 +371,7 @@ static bool exec(char c, uint32_t d)
         d &= 3;
         if (changing() || d > FPGA_TAP_FIR || (d != FPGA_TAP_DRY && !s_st.eq_commits)) return false;
         if (d != s_st.tap) {
+            s_src_before = s_st.src;
             s_change_until = esp_timer_get_time() + CHANGE_US;
         }
         s_st.tap = (uint8_t)d;

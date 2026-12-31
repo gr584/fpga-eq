@@ -153,7 +153,7 @@ class Run:
         self.pred = [signal.fftconvolve(self.x[:, c], p.h)[:len(self.x)] for c, p in enumerate(path)]
 
     def lags(self, f0: int, f1: int) -> tuple[np.ndarray, np.ndarray, float]:
-        """(frames, lags, the worst unexplained share in dB) of the recording's frames f0 .. f1."""
+        """(frames, lags of A and B [frames, 2], the worst unexplained share in dB) of the recording's frames f0 .. f1."""
         y = [v.astype(float) for v in self.rec.get(f0, f1)]
         if self.shift is None:
             i = find(self.pred[0], y[0][:FS // 2])
@@ -168,9 +168,9 @@ class Run:
             both = [lag(p[i:i + WINDOW], v[k:k + WINDOW]) for p, v in zip(self.pred, y)]
             for (v, r), p in zip(both, self.path):
                 left = max(left, r)
-                t.append(mid)
                 d.append(v + off + self.drift * p.delay)    # (docstring: two clocks)
-        return np.array(t), np.array(d), left
+            t.append(mid)
+        return np.array(t), np.reshape(d, (-1, 2)), left
 
     def stretch(self) -> tuple[np.ndarray, np.ndarray, float]:
         """SPAN_S of lags from now on."""
@@ -191,8 +191,8 @@ class Run:
         self.set_path(path)
         t, d, _ = self.stretch()
         # the drift, from the first stretch; the first lags may be off by a few samples of it
-        self.drift = float(np.polyfit(t, d, 1)[0])
-        self.shift, self.at = int(round(np.polyval(np.polyfit(t, d, 1), t[0]))), t[0]
+        line = np.polyfit(t, d.mean(axis=1), 1)
+        self.drift, self.shift, self.at = float(line[0]), int(round(np.polyval(line, t[0]))), t[0]
         self.last = self.stretch()
 
     def change(self, what: str, do, path: list[PathModel] | None = None) -> None:
@@ -206,11 +206,13 @@ class Run:
         if path is not None:
             self.set_path(path)
         t1, d1, left = self.stretch()
-        j, s, slope = step(t0, d0, t1, d1)
-        ok = bool(abs(j) <= LIMIT and left < -30.0)
+        both = [step(t0, d0[:, c], t1, d1[:, c]) for c in (0, 1)]       # each channel by itself
+        j, s, slope = max(both, key=lambda x: abs(x[0]))
+        s = max(x[1] for x in both)
+        ok = bool(abs(j) <= LIMIT and s <= LIMIT / 10 and left < -30.0)
         self.results.append((what, j, s, left, ok))
         self.drift = slope
-        self.shift, self.at = int(round(np.polyval(np.polyfit(t1, d1, 1), t1[-1]))), t1[-1]
+        self.shift, self.at = int(round(np.polyval(np.polyfit(t1, d1.mean(axis=1), 1), t1[-1]))), t1[-1]
         print(f"  {'ok  ' if ok else 'FAIL'} {what:<52} {j:+9.4f} +- {s:.4f} samples, "
               f"drift {slope * 1e6:+.2f} ppm, rest {left:.0f} dB", flush=True)
         self.last = t1, d1, left
@@ -239,6 +241,7 @@ def run(link: stt.Link, rate: int, relocks: int) -> list[tuple]:
         return lambda: send([("Y", fc.tap_data(t, 10))])
 
     def relock():
+        clean("before a relock")
         link.send("I", pr.INPUT_GEN)
         if link.wait_status(lambda s: s.input_sel == pr.INPUT_GEN, 2.0) is None:
             raise Failed("the input did not change")
@@ -246,12 +249,11 @@ def run(link: stt.Link, rate: int, relocks: int) -> list[tuple]:
         link.send("I", ON_IN)
         if link.wait_status(lambda s: s.input_sel == ON_IN and s.track_locked and not s.muted, 3.0) is None:
             raise Failed("no lock on input 1 again")
-        clean("before a relock")
         link.send("C")          # the switch itself may cut a pulse short: a coding error
 
     def clean(what):
         st = link.request()
-        if st is None or st.late:
+        if st is None or st.late or any((st.parity_err, st.frame_err, st.rx_unlocks, st.track_unlocks)):
             faults.append(f"{what}: {st and st.line()}")
 
     faults: list[str] = []
@@ -291,9 +293,7 @@ def run(link: stt.Link, rate: int, relocks: int) -> list[tuple]:
             r.change(f"no FIR, delay {d[0]} / {d[1]}", commit(flats, DLY, d), model(CHAIN, DLY, d, flats))
         for i in range(relocks):
             r.change(f"input 3 and back, relock {i + 1}", relock)
-        st = link.request()
-        if st is None or st.late or st.parity_err or st.frame_err:
-            faults.append(f"at the end: {st and st.line()}")
+        clean("at the end")
         for f in faults:
             print("  FAIL " + f)
         r.results.append(("late samples or receiver errors", 0.0, 0.0, 0.0, not faults))

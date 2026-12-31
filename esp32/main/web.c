@@ -12,7 +12,12 @@
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
- *   GET  /api/settings         the applied input, bypass and EQ (settings.h): the export file
+ *   GET  /api/firs             the stored FIR filters (firs.h): names, checksums, whether in use
+ *   PUT  /api/firs/<name>      stores one; body: the 9,216 words of its upload, little-endian.
+ *                              409 if the settings use another one of this name
+ *   GET  /api/firs/<name>      its words back
+ *   DELETE /api/firs/<name>    409 if the settings use it
+ *   GET  /api/settings         the applied input, bypass, FIR and EQ (settings.h): the export file
  *   PUT  /api/settings         such a file: checked whole, then applied
  *   PUT  /api/eq               its "eq" object alone
  *   DELETE /api/settings       forgets the saved settings
@@ -45,8 +50,10 @@
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_ota_ops.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "board.h"
+#include "firs.h"
 #include "fpga_link.h"
 #include "mdns.h"
 #include "monitor.h"
@@ -68,6 +75,7 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
 #define BODY_MAX       512
 #define SETTINGS_BODY_MAX 10000 /* the EQ's image is 8192 digits */
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
+#define FIR_CHUNK      256   /* words */
 #define OTA_CHUNK      4096
 #define OTA_IDLE_MAX   6     /* receive timeouts (5 s each) in a row before giving up */
 #define OTA_DRAIN_MAX  (2u << 20) /* a refused body up to this size is read and dropped */
@@ -180,6 +188,24 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddNumberToObject(cmd, "rejected", st->cmd_bad);
     cJSON_AddNumberToObject(cmd, "frames_usb", st->frames_p1);
     cJSON_AddNumberToObject(cmd, "frames_xiao", st->frames_p2);
+
+    static const char *const TAP[] = {"chain", "dry", "fir", "unknown"};
+    static const char *const SOURCE[] = {"unknown", "f0", "f1", "delay"};
+    cJSON *path = cJSON_AddObjectToObject(o, "path");
+    cJSON_AddStringToObject(path, "tap", TAP[st->tap & 3]);
+    cJSON_AddStringToObject(path, "source", SOURCE[st->src & 3]);
+    cJSON *delay = cJSON_AddArrayToObject(path, "delay");
+    cJSON_AddItemToArray(delay, cJSON_CreateNumber(st->d_a));
+    cJSON_AddItemToArray(delay, cJSON_CreateNumber(st->d_b));
+
+    cJSON *fir = cJSON_AddObjectToObject(o, "fir");
+    cJSON_AddNumberToObject(fir, "taps", st->fir_taps);
+    cJSON *banks = cJSON_AddArrayToObject(fir, "banks");    /* the checksums; null: no filter */
+    for (int i = 0; i < 2; i++) {
+        snprintf(crc, sizeof crc, "%08lx", (unsigned long)st->fir_crc[i]);
+        cJSON_AddItemToArray(banks, st->fir_valid[i] ? cJSON_CreateString(crc) : cJSON_CreateNull());
+    }
+    cJSON_AddBoolToObject(fir, "upload_open", st->fir_open);
 
     cJSON *eq = cJSON_AddObjectToObject(o, "eq");
     cJSON_AddStringToObject(eq, "kind", st->eq_kind == FPGA_EQ_KIND_A7 ? "Cmod A7" : "unknown");
@@ -313,10 +339,16 @@ static cJSON *settings_status_json(void)
     } else {
         cJSON_AddNullToObject(o, "eq_crc");
     }
+    if (s.has_fir) {
+        cJSON_AddStringToObject(o, "fir", s.fir.name);
+    } else {
+        cJSON_AddNullToObject(o, "fir");
+    }
     cJSON *d = cJSON_AddArrayToObject(o, "fpga_differs");
     if (s.diff_input) cJSON_AddItemToArray(d, cJSON_CreateString("input"));
     if (s.diff_path) cJSON_AddItemToArray(d, cJSON_CreateString("bypass"));
     if (s.diff_eq) cJSON_AddItemToArray(d, cJSON_CreateString("eq"));
+    if (s.diff_fir) cJSON_AddItemToArray(d, cJSON_CreateString("fir"));
     cJSON_AddNumberToObject(o, "restores", s.restores);
     add_number_or_null(o, "last_restore_ms", s.restores > 0, s.restore_ms);
     cJSON_AddNumberToObject(o, "pause_s", s.pause_s);
@@ -352,6 +384,9 @@ static cJSON *status_json(void)
     add_number_or_null(x, "temperature_c", temp_ok, temp);
     cJSON_AddStringToObject(x, "last_reset", board_reset_reason());
     cJSON_AddNumberToObject(x, "adc_restarts", board_adc_restarts());
+    cJSON *heap = cJSON_AddObjectToObject(x, "heap");       /* bytes */
+    cJSON_AddNumberToObject(heap, "free", esp_get_free_heap_size());
+    cJSON_AddNumberToObject(heap, "lowest", esp_get_minimum_free_heap_size());
     static const struct { board_rail_t rail; const char *name, *lowest; } RAIL[] = {
         {BOARD_RAIL_5V, "rail_5v_v", "rail_5v_lowest_v"},
         {BOARD_RAIL_3V3, "rail_3v3_v", "rail_3v3_lowest_v"}};
@@ -942,6 +977,185 @@ static bool drain(httpd_req_t *req, size_t left)
     return true;
 }
 
+/* An error answer before the rest of the body has been read. */
+static esp_err_t refuse(httpd_req_t *req, size_t left, const char *status, const char *why)
+{
+    if (left > OTA_DRAIN_MAX) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        send_error(req, status, why);
+        return ESP_FAIL; /* closes the connection: too much to read */
+    }
+    return drain(req, left) ? send_error(req, status, why) : ESP_FAIL;
+}
+
+/* ---- stored FIRs ------------------------------------------------------------------------ */
+
+static cJSON *fir_json(const fir_info_t *fir)
+{
+    char crc[9];
+    snprintf(crc, sizeof crc, "%08lx", (unsigned long)fir->crc);
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "name", fir->name);
+    cJSON_AddStringToObject(o, "crc", crc);
+    settings_begin();
+    cJSON_AddBoolToObject(o, "in_use", settings_uses_fir(fir->name, NULL));
+    settings_end();
+    return o;
+}
+
+static esp_err_t get_firs(httpd_req_t *req)
+{
+    fir_info_t *all = malloc(FIRS_MAX * sizeof *all);
+    if (!all) {
+        return httpd_resp_send_500(req);
+    }
+    const int n = firs_list(all);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *list = cJSON_AddArrayToObject(o, "firs");
+    for (int i = 0; i < n; i++) {
+        cJSON_AddItemToArray(list, fir_json(&all[i]));
+    }
+    free(all);
+    cJSON_AddNumberToObject(o, "max", FIRS_MAX);
+    return send_json(req, "200 OK", o);
+}
+
+/* The name in /api/firs/<name>. */
+static const char *fir_name(const httpd_req_t *req)
+{
+    return req->uri + strlen("/api/firs/");
+}
+
+/* Room for this one: it replaces one, or there are fewer than FIRS_MAX. */
+static bool fir_fits(const char *name)
+{
+    fir_info_t *all = malloc(FIRS_MAX * sizeof *all);
+    const int n = all ? firs_list(all) : FIRS_MAX;
+    bool fits = n < FIRS_MAX;
+    for (int i = 0; all && i < n; i++) {
+        fits |= !strcmp(all[i].name, name);
+    }
+    free(all);
+    return fits;
+}
+
+static esp_err_t put_fir(httpd_req_t *req)
+{
+    const char *name = fir_name(req);
+    char why[FIRS_WHY] = "";
+    size_t left = req->content_len;
+    if (!firs_name_ok(name)) {
+        return refuse(req, left, "400 Bad Request", "a FIR's name has 1 to 24 letters, digits, '-' or '_'");
+    }
+    if (left != 4 * FPGA_FIR_WORDS) {
+        return refuse(req, left, "400 Bad Request", "the body must be a FIR's 9216 words (36864 bytes)");
+    }
+    if (!settings_storage_ok()) {
+        return refuse(req, left, "409 Conflict", "the storage partition could not be opened");
+    }
+    if (!fir_fits(name)) {
+        return refuse(req, left, "409 Conflict", "16 FIRs are stored already: delete one first");
+    }
+    firs_writer_t *w = malloc(sizeof *w);
+    uint32_t *buf = malloc(4 * FIR_CHUNK);
+    if (!w || !buf) {
+        free(w);
+        free(buf);
+        return refuse(req, left, "500 Internal Server Error", "out of memory");
+    }
+    bool ok = firs_begin(w, why);
+    int idle = 0;
+    size_t have = 0;                                /* bytes in buf */
+    while (ok && left > 0) {
+        const size_t room = 4 * FIR_CHUNK - have;
+        const int n = httpd_req_recv(req, (char *)buf + have, left < room ? left : room);
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < OTA_IDLE_MAX) {
+            continue;
+        }
+        if (n <= 0) {
+            firs_drop(w);
+            free(w);
+            free(buf);
+            return ESP_FAIL;                        /* closes the connection */
+        }
+        idle = 0;
+        left -= (size_t)n;
+        have += (size_t)n;
+        if (have == 4 * FIR_CHUNK) {                /* FPGA_FIR_WORDS is a multiple of it */
+            ok = firs_add(w, buf, FIR_CHUNK, why);
+            have = 0;
+        }
+    }
+    free(buf);
+    fir_info_t info;
+    const char *status = "400 Bad Request";
+    if (ok && firs_finish(w, name, &info, why)) {
+        settings_begin();                           /* nobody starts to use it meanwhile */
+        if (settings_uses_fir(name, &info.crc)) {
+            ok = false;
+            status = "409 Conflict";
+            snprintf(why, sizeof why, "the applied or saved settings use another \"%s\": store it under a new name", name);
+        } else {
+            ok = firs_keep(&info, why);
+        }
+        settings_end();
+    } else {
+        ok = false;
+    }
+    if (!ok) {
+        firs_drop(w);
+        free(w);
+        ESP_LOGW(TAG, "FIR refused: %s", why);
+        return refuse(req, left, status, why);
+    }
+    free(w);
+    ESP_LOGI(TAG, "FIR \"%s\" stored", name);
+    return send_json(req, "200 OK", fir_json(&info));
+}
+
+static esp_err_t get_fir(httpd_req_t *req)
+{
+    char why[FIRS_WHY];
+    fir_info_t info;
+    FILE *f = firs_open(fir_name(req), &info, why);
+    uint32_t *buf = malloc(4 * FIR_CHUNK);
+    if (!f || !buf) {
+        if (f) {
+            fclose(f);
+        }
+        free(buf);
+        return send_error(req, "404 Not Found", f ? "out of memory" : why);
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    esp_err_t err = ESP_OK;
+    for (size_t i = 0; err == ESP_OK && i < FPGA_FIR_WORDS; i += FIR_CHUNK) {
+        err = firs_read(f, buf, FIR_CHUNK) ? httpd_resp_send_chunk(req, (const char *)buf, 4 * FIR_CHUNK)
+                                           : ESP_FAIL;
+    }
+    fclose(f);
+    free(buf);
+    return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
+}
+
+static esp_err_t delete_fir(httpd_req_t *req)
+{
+    const char *name = fir_name(req);
+    char why[FIRS_WHY];
+    if (!firs_name_ok(name)) {
+        return send_error(req, "404 Not Found", "there is no such FIR");
+    }
+    settings_begin();
+    const bool used = settings_uses_fir(name, NULL);
+    const bool ok = !used && firs_delete(name, why);
+    settings_end();
+    if (used) {
+        return send_error(req, "409 Conflict", "the applied or saved settings use this FIR");
+    }
+    return ok ? get_firs(req) : send_error(req, "404 Not Found", why);
+}
+
+/* ---- firmware update, continued ----------------------------------------------------------- */
+
 static const char *ota_status(esp_err_t err)
 {
     switch (err) {
@@ -1012,15 +1226,7 @@ static esp_err_t post_ota(httpd_req_t *req)
 
     if (status) {
         ESP_LOGW(TAG, "update refused: %s", why);
-        if (left > OTA_DRAIN_MAX) {
-            httpd_resp_set_hdr(req, "Connection", "close");
-            send_error(req, status, why);
-            return ESP_FAIL; /* closes the connection: too much to read */
-        }
-        if (!drain(req, left)) {
-            return ESP_FAIL;
-        }
-        return send_error(req, status, why);
+        return refuse(req, left, status, why);
     }
     cJSON *o = cJSON_CreateObject();
     cJSON_AddItemToObject(o, "installed", app_json(&info));
@@ -1108,6 +1314,10 @@ void web_start(void)
         {.uri = "/api/settings/restore", .method = HTTP_POST, .handler = post_restore},
         {.uri = "/api/settings/pause", .method = HTTP_PUT, .handler = put_pause},
         {.uri = "/api/eq", .method = HTTP_PUT, .handler = put_eq},
+        {.uri = "/api/firs", .method = HTTP_GET, .handler = get_firs},
+        {.uri = "/api/firs/*", .method = HTTP_PUT, .handler = put_fir},
+        {.uri = "/api/firs/*", .method = HTTP_GET, .handler = get_fir},
+        {.uri = "/api/firs/*", .method = HTTP_DELETE, .handler = delete_fir},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},

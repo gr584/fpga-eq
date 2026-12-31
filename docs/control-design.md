@@ -342,8 +342,7 @@ the bypass one.
   and the status record shows it in a bit of its own (its "muted" means no valid input).
 - **First version:** the EQ comes ready-made from the PC (`PUT /api/eq`, the image as hex digits).
   Band editing on the page comes later and uses the same actions. The XIAO checks the image's CRC, that
-  every filter is stable, and that its path is the delayed input: a FIR would not be there after a
-  reset (storing FIRs is step F11).
+  every filter is stable, and that its path is the delayed input, or the settings' [stored FIR](#stored-firs).
 
 **Where the settings are kept:** flash (a file on LittleFS, written beside the old one, read back,
 then renamed) for the saved set (100,000 erase cycles per sector, 20
@@ -354,6 +353,42 @@ by itself after checking them against their CRC (about 0.4 ms, our estimate). Th
 the box is silent for 0.09 s without an EQ, and for 0.66 s with an EQ whose warm-up takes 0.42 s
 (measured 2026-12-28, from the FPGA's first record to the unmuting; the PLL's relock and the record
 add about 25 ms).
+
+### Stored FIRs
+
+**Built** 2026-12-30 (`esp32/main/firs.c`; step F11 of the [plan](fir-plan.md#10-work-plan), its first part). In the
+room the XIAO is the only connection, so it must keep the FIR too.
+
+- **A file per filter** on LittleFS, with a name (letters, digits, `-`, `_`; at most 24): the 9,216 words
+  of an upload as the PC made them, 36 KB; at most 16 filters (832 KB would hold 21). The PC quantizes; the
+  XIAO checks the number of words and the rule for the taps' sum, as the FPGA will, and reads the file back
+  before it takes its place. Taps are never in the settings' JSON.
+- **The flash is written when a filter arrives** (user decision, 2026-12-30), not at Save: choosing a stored
+  filter is an Apply like any other and writes nothing.
+- **The settings name it** (format 2): `"fir": {"name", "crc"}`, with the CRC-32 of its words, so settings
+  never get another filter than the one they were made with. A filter that the applied or the saved
+  settings use can't be deleted, nor replaced by another one under its name: store the new one
+  under a new name.
+- **The EQ belongs to the filter:** its gain word undoes the filter's scale and its path has the delay. So
+  a FIR needs an EQ, and an EQ made with a FIR is refused without one, and the other way round. `PUT /api/eq`
+  keeps the filter.
+- **The FPGA's bank is the XIAO's business.** The image names F0; the XIAO takes the bank that holds the
+  filter already, else the one that is not in use, uploads the filter there and
+  changes the source and the checksum of the EQ to match. Two filters in turn are then both in the
+  FPGA, and switching between them needs only the EQ (72 ms and its warm-up).
+- **Settings without an EQ** mean the plain input: the bypass at full level, 1,024 samples later. The bypass
+  takes its delay and level from the EQ in use, so after a filter the XIAO loads a flat EQ for them.
+- **After a reset** both banks are empty: the filter first (0.65 s), then the EQ, then the tap, a check of a
+  whole record, and only then the unmuting.
+  Measured: silent for 0.9 to 1.3 s, depending on the EQ's warm-up. If the saved filter is missing or
+  damaged, the box starts muted and says why; it stays muted after every reset until somebody unmutes
+  it or applies other settings. Once the filter is stored again, Restore works (this case was reviewed,
+  not tried on the board).
+- **Tested** on the board: `esp32/host/check_api.py --flash --lock-test`, and
+  [host/fir_store_bench.py](../host/fir_store_bench.py): after a lock loss the sound through the restored FIR, EQ and gain
+  equals the model bit for bit, for both banks.
+- **Not built** of the plan's F11: named presets, the level check on the XIAO (the PC tool does it), WAV files sent to
+  the XIAO, the response plot. The page shows the filter's name, but has no list of them yet.
 
 ## 6. HTTP API
 
@@ -366,7 +401,8 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | `GET /api/status` | lock, input rate, selected input, muted, bypass, preamp, active preset and checksum, error counters, firmware version, Wi-Fi signal |
 | `PUT /api/input` | `{"input": 1}`: 1 = optical (`spdif_in1` on DIP pin 36, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
 | `GET`, `PUT /api/eq` | the parametric settings (below); `PUT` designs, uploads and commits them |
-| `GET`, `PUT /api/settings`, `POST /api/settings/save`, `/restore` | input, bypass and the EQ's ready-made image (from the PC): export, import, Save, Restore; `PUT /api/eq` the EQ alone (built 2026-12-28, [esp32/README.md](../esp32/README.md#api)). When the parametric `PUT /api/eq` above comes, the two share the path |
+| `GET /api/firs`, `PUT`, `GET`, `DELETE /api/firs/{name}` | the [stored FIRs](#stored-firs) (built 2026-12-30) |
+| `GET`, `PUT /api/settings`, `POST /api/settings/save`, `/restore` | input, bypass, the FIR's name and the EQ's ready-made image (from the PC): export, import, Save, Restore; `PUT /api/eq` the EQ alone (built 2026-12-28, [esp32/README.md](../esp32/README.md#api)). When the parametric `PUT /api/eq` above comes, the two share the path |
 | `POST /api/eq/import/rew?ch=L\|R\|both&fs=48000` | a REW coefficient file in miniDSP format, as text ([9](#9-measurement-and-rew)); answers with the `biquad` bands it read, or the reason it refused the file. Uploads nothing: the page adds the bands to the settings and sends `PUT /api/eq` |
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
 | `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off (after an FPGA reset, off only once an EQ has been uploaded); gain in dB |
@@ -458,7 +494,7 @@ the other cores are.
   "Export filter settings as text"), but its **coefficient** file is the better way
   in (below): it needs no filter design on the XIAO, and REW's own filter types (which
   are not all RBJ's) arrive exactly.
-- FIR correction later: designed on the PC (Python), uploaded as taps.
+- FIR correction: designed on the PC (Python), quantized there and [stored](#stored-firs) on the XIAO.
 
 **REW import, miniDSP coefficient format** (planned, 2026-12-07). REW's EQ window has
 "Save filter coefficients to file", which writes the biquad coefficients of the current

@@ -90,10 +90,11 @@ class Src:
         return ""
 
 
-@pytest.mark.parametrize("extra, ok", [(0.0, True), (0.5, False)])
+@pytest.mark.parametrize("extra, ok", [((0.0, 0.0), True), ((0.5, 0.5), False), ((0.15, 0.0), False),
+                                       ((1.0, -1.0), False)])
 def test_run_on_two_clocks(monkeypatch, extra, ok):
-    """A source 20 ppm fast; the box goes from a delay of 100 to 8,000 of its own samples, with a
-    fault of `extra` samples."""
+    """A source 20 ppm fast; the box goes from a delay of 100 to 8,000 of its own samples, with
+    faults of `extra` samples in A and B."""
     ppm, n = 20e-6, 6 * lt.FS
     x = lt.noise(8, 48000)
     change = 3 * lt.FS
@@ -108,7 +109,7 @@ def test_run_on_two_clocks(monkeypatch, extra, ok):
         return out
     y = np.empty((n, 2))
     for c in (0, 1):
-        d = np.where(k < change, 100.0, 8000.0 + extra)
+        d = np.where(k < change, 100.0, 8000.0 + extra[c])
         y[:, c] = at(9000.0 + (k - d) * (1 + ppm), c)
     rec = Rec(y)
     monkeypatch.setattr(lt, "SETTLE_S", 0.2)
@@ -119,4 +120,4 @@ def test_run_on_two_clocks(monkeypatch, extra, ok):
     monkeypatch.setattr(rec, "n", change)
     r.change("delay", lambda: None, [lt.PathModel(DRY, DLY, 8000, flat)] * 2)
     _, jump, _, _, good = r.results[0]
-    assert jump == pytest.approx(extra, abs=0.01) and good is ok
+    assert abs(jump) == pytest.approx(max(map(abs, extra)), abs=0.01) and good is ok

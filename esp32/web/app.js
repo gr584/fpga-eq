@@ -261,12 +261,12 @@ function renderSensors(s) {
 
 // The settings: what was last applied, whether it is saved, and whether the FPGA plays it. What the
 // FPGA has is unknown while its records are old.
-const DIFFERENCES = { input: "input", bypass: "bypass", eq: "EQ" };
+const DIFFERENCES = { input: "input", bypass: "bypass", eq: "EQ", fir: "FIR" };
 
 function renderSettings(s) {
   const n = s.settings, known = s.fpga !== null && !s.link.stale;
   setText("set-applied", `${n.input === 2 ? "coax" : "optical"}, ` +
-          (n.eq_crc === null ? "no EQ" : `EQ ${n.eq_crc}, bypass ${n.bypass ? "on" : "off"}`));
+          (n.fir === null ? "" : `FIR ${n.fir}, `) + (n.eq_crc === null ? "no EQ" : `EQ ${n.eq_crc}, bypass ${n.bypass ? "on" : "off"}`));
   if (n.load_error !== null) setText("set-saved", `can't be used, so the box started muted: ${n.load_error}`, "bad");
   else if (!n.saved) setText("set-saved", "nothing saved yet", "warn");
   else setText("set-saved", n.unsaved_changes ? "other settings: unsaved changes" : "yes", n.unsaved_changes ? "warn" : "ok");
@@ -321,7 +321,7 @@ function render(s) {
     b.classList.toggle("on", f !== null && Number(b.dataset.input) === f.input);
   }
   if (!f) {
-    for (const id of ["rx", "muted", "activity", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
+    for (const id of ["rx", "muted", "activity", "fir", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
                       "frames", "commands", "errors"]) setText(id, "unknown");
     setSwitch("bypass", "Bypass", null);
     setSwitch("mute", "Mute", null);
@@ -341,6 +341,10 @@ function render(s) {
 
   setSwitch("bypass", "Bypass", f.eq.bypass);
   setSwitch("mute", "Mute", f.mute.on);
+  // the filter ahead of the EQ, whether or not the bypass is on; its name only if the settings know it
+  const known = s.settings.fir !== null && !s.settings.fpga_differs.includes("fir");
+  setText("fir", !f.fir.taps ? "this FPGA build has none" : f.path.source === "delay" ? "none"
+          : known ? s.settings.fir : `not from the settings (bank ${f.path.source.toUpperCase()})`);
   setText("eq-kind", `${f.eq.biquads} biquads per channel` +
           (f.eq.change_running ? ", change running" : ""));
   setText("eq-bank", `${f.eq.bank}` + (f.eq.upload_open ? " (upload open)" : ""));

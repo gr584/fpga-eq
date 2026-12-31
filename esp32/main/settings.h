@@ -1,4 +1,4 @@
-/* The box's settings: the input, the bypass and the EQ (docs/control-design.md, "Apply, Save,
+/* The box's settings: the input, the bypass, the EQ and the FIR ahead of it (docs/control-design.md, "Apply, Save,
  * Restore and Mute").
  *
  * There are three copies. The FPGA has the one in use and loses it with every reset (power,
@@ -13,6 +13,15 @@
  * stays muted until the user unmutes it: without its EQ it could be too loud. Anything else that changes the FPGA (a test on its USB port, the debug API) is
  * left alone and shows as a difference.
  *
+ * The FIR itself is a file of its own (firs.h), written when it arrives; the settings have its name
+ * and checksum. Its EQ belongs to it: the gain word undoes the filter's scale, the path word has the
+ * delay. In the settings the EQ's source is then F0, whichever bank the filter goes to: here the
+ * free one is chosen, and the source and the checksum are changed to match.
+ *
+ * Settings without an EQ mean the plain input: the bypass at full level, 1,024 samples later. If the
+ * FPGA has another EQ then, a flat one goes there, because the bypass takes its delay and its level from
+ * the EQ in use.
+ *
  * The test generator (input 3) is no setting: it is neither saved nor restored. */
 #pragma once
 
@@ -21,8 +30,10 @@
 
 #include "cJSON.h"
 #include "esp_err.h"
+#include "firs.h"
 
-#define SETTINGS_FORMAT    1
+#define SETTINGS_MOUNT     "/store"     /* the storage partition */
+#define SETTINGS_FORMAT    2
 #define SETTINGS_EQ_WORDS  1024     /* one upload of the Cmod A7's EQ */
 #define SETTINGS_WARM_MAX  15000    /* x 16 samples: 5 s */
 #define SETTINGS_WHY       128      /* length of a reason */
@@ -30,6 +41,7 @@
 
 typedef struct {
     uint32_t crc;                   /* of the words, as 'X' takes it */
+    uint32_t crc_f1;                /* with a FIR: the same with F1 as the source instead of F0 */
     uint16_t warm;                  /* the filters' warm-up before the fade, x 16 samples */
     uint32_t words[SETTINGS_EQ_WORDS];
 } settings_eq_t;
@@ -38,7 +50,9 @@ typedef struct {
     uint8_t input;                  /* 1 optical, 2 coax */
     bool bypass;                    /* always true without an EQ */
     bool has_eq;
+    bool has_fir;                   /* only with an EQ */
     settings_eq_t eq;
+    fir_info_t fir;
 } settings_t;
 
 typedef enum {
@@ -61,7 +75,9 @@ typedef struct {
     uint8_t input;                  /* the applied settings */
     bool bypass, has_eq;
     uint32_t eq_crc;
-    bool diff_input, diff_path, diff_eq;    /* what the FPGA has otherwise, by its last record */
+    bool has_fir;
+    fir_info_t fir;
+    bool diff_input, diff_path, diff_eq, diff_fir;  /* what the FPGA has otherwise, by its last record */
 } settings_info_t;
 
 /* Reads the saved settings and starts the task. After the link's and the monitor's start. */
@@ -82,7 +98,7 @@ void settings_note_mute(bool on);
 
 /* Send all of s to the FPGA; it becomes the applied settings. */
 esp_err_t settings_apply(const settings_t *s, char why[SETTINGS_WHY]);
-/* Only its EQ: the FPGA's input stays, also the test source. */
+/* Only its EQ: the FPGA's input stays, also the test source, and the FIR. */
 esp_err_t settings_apply_eq(const settings_eq_t *eq, char why[SETTINGS_WHY]);
 /* The saved settings; ESP_ERR_NOT_FOUND if there are none. */
 esp_err_t settings_restore(char why[SETTINGS_WHY]);
@@ -90,6 +106,12 @@ esp_err_t settings_restore(char why[SETTINGS_WHY]);
 esp_err_t settings_save(char why[SETTINGS_WHY]);
 /* Forget the saved settings, also damaged ones; the applied ones stay. */
 esp_err_t settings_forget(char why[SETTINGS_WHY]);
+
+/* The applied or the saved settings need the stored FIR `name` as it is: it must not be deleted, nor
+ * replaced by one with another checksum (crc; NULL: by none). Between settings_begin() and _end(). */
+bool settings_uses_fir(const char *name, const uint32_t *crc);
+/* The storage partition can be used. */
+bool settings_storage_ok(void);
 
 /* Leave the FPGA alone after a reset for so long (0: no longer), for tests. */
 void settings_pause(uint32_t seconds);
