@@ -238,15 +238,16 @@ def stored_settings(p: Plan, fir: dict, input_: int, bypass: bool = False) -> di
                    "warmup": iir.warm_code(p.eq[0].stages, p.eq[1].stages, WARM_DB)}}
 
 
-def store(host: str, name: str, p: Plan, bypass: bool = False, save: bool = False) -> dict:
-    """Store a plan's filter in the XIAO, apply it with its EQ, and save the settings. Returns the
-    XIAO's status."""
+def store(host: str, name: str, p: Plan, bypass: bool = False, save: bool = False,
+          input_: int | None = None) -> dict:
+    """Store a plan's filter in the XIAO, apply it with its EQ, and save the settings. input_:
+    None keeps the box's. Returns the XIAO's status."""
     words = fc.fir_image(*p.taps)
     fir = xiao(host, "PUT", f"/api/firs/{name}", b"".join(w.to_bytes(4, "little") for w in words))
     if fir["crc"] != f"{fc.words_crc(words):08x}":
         raise LoadError("the XIAO stored something else")
     st = xiao(host, "PUT", "/api/settings",
-              stored_settings(p, fir, xiao(host, "GET", "/api/settings")["input"], bypass))
+              stored_settings(p, fir, input_ or xiao(host, "GET", "/api/settings")["input"], bypass))
     if st["settings"]["fpga_differs"]:
         raise LoadError(f"the FPGA plays something else: {st['settings']['fpga_differs']}")
     return xiao(host, "POST", "/api/settings/save") if save else st

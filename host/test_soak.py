@@ -350,3 +350,77 @@ def test_wifi_commands_wait_for_the_lock(monkeypatch):
     with pytest.raises(RuntimeError):
         ln.send_raw(pr.command("I", 3))
     assert not codes
+
+
+# --- --optical ---------------------------------------------------------------------------------------
+
+def _free(f, seconds, ppm=20.0, amp=0.4, jump_at=None, jump=0.0, seed=1):
+    """A tone from a clock `ppm` off, with 24-bit rounding; from sample jump_at on `jump` samples late."""
+    n = np.arange(int(seconds * soak.FS), dtype=float)
+    if jump_at is not None:
+        n[jump_at:] -= jump
+    return np.rint(2 ** 23 * amp * np.sin(2 * np.pi * f * (1 + ppm * 1e-6) * n / soak.FS + 0.3)).astype(np.int32)
+
+
+def test_free_tone():
+    level = 20 * np.log10(0.4)
+    for f in (997.0, 1499.0):
+        t, x = soak.FreeTone(f, level), _free(f, 15)
+        for i in range(3):
+            m = t.block(x[i * 5 * soak.FS:(i + 1) * 5 * soak.FS])
+            assert not soak.bad_block(m, soak.OPTICAL) and m["rms_db"] < -140 and abs(m["shift"]) < 1e-3
+        assert abs(t.ppm - 20.0) < 0.01
+        assert t.good_until(x[:soak.FS]) < 100 or f != 997.0      # not the continuation
+        assert t.good_until(_free(f, 16)[15 * soak.FS:]) == soak.FS
+
+
+@pytest.mark.parametrize("fault", ["lost sample", "click", "level", "seam"])
+def test_free_tone_finds(fault):
+    level, x = 20 * np.log10(0.4), _free(997.0, 10)
+    k = 7 * soak.FS + 1000
+    if fault == "lost sample":
+        x = np.r_[x[:k], x[k + 1:], x[:1]]
+    elif fault == "click":
+        x[k] += 500                                             # -84.5 dBFS, -76.5 dB re the tone
+    elif fault == "level":
+        x[5 * soak.FS:] = np.rint(x[5 * soak.FS:] * 1.01)
+    else:                                                       # lost exactly between two seconds
+        x = _free(997.0, 10, jump_at=7 * soak.FS, jump=1.0)
+    t = soak.FreeTone(997.0, level)
+    assert not soak.bad_block(t.block(x[:5 * soak.FS]), soak.OPTICAL)
+    assert soak.bad_block(t.block(x[5 * soak.FS:]), soak.OPTICAL)
+
+
+def test_optical_filter_is_a_full_one():
+    p = soak.optical_plan()
+    assert all(len(e.stages) == 32 for e in p.eq) and all(np.count_nonzero(t) > 7500 for t in p.taps)
+    x = soak.optical_tones()
+    assert x.shape == (soak.FS, 2) and abs(int(x[0, 0])) == 0 and not any("warning" in t for t in p.text)
+    assert all(-40 < v < 0 for v in soak.optical_levels(p))
+
+
+def test_optical_asks_the_xiao_only_when_needed(monkeypatch):
+    """A gap in the recording must not wait for the Wi-Fi; a muted box is unmuted; a wrong filter replaced."""
+    s = soak.Soak.__new__(soak.Soak)
+    s.args, s.optical = types.SimpleNamespace(host="h"), True
+    s.log, s.n_blocks, s.plan = soak.Log(), 3, soak.optical_plan()
+    s.crcs = [(1, 2), (3, 4)]
+    good = dict(input_sel=1, tap=soak.CHAIN, mute=False, src=soak.F0 + 1, fir_valid=(False, True), fir_crc=(0, 3),
+                eq_crc=4, rx_locked=True, track_locked=True, muted=False, line=lambda: "")
+    now = types.SimpleNamespace(**good)
+    s.last, s.link = now, types.SimpleNamespace(wait_status=lambda pred, _: now if pred(now) else None)
+    s.src = types.SimpleNamespace(problem=lambda: "", p=types.SimpleNamespace(poll=lambda: None))
+    s.pump, s.start_audio, asked = lambda _: None, lambda tones: True, []
+
+    def xiao(host, method, path, body=None, timeout=20.0):
+        asked.append((method, path))
+        if path == "/api/mute":
+            now.mute = False
+        return {"settings": {"state": "idle", "restores": 1, "last_restore_ms": 9}, "firs": []}
+    monkeypatch.setattr(soak.fl, "xiao", xiao)
+    monkeypatch.setattr(soak.fl, "store", lambda *a, **k: (asked.append("store"), now.__dict__.update(good)))
+    assert s.configure_optical() and asked == [] and not s.log.problems
+    now.mute = True
+    assert s.configure_optical() and ("PUT", "/api/mute") in asked and "store" not in asked
+    now.eq_crc = 5
+    assert s.configure_optical() and asked[-1] == "store" and s.log.problems == {"settings": 1}

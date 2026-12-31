@@ -41,6 +41,13 @@ watched (the FPGA's state and events, the rails, the 12 MHz) and nothing is chan
 --alternate H: steady and load in turn, H hours each, instead of the two halves, so that the
 load is not mixed up with the time of day.
 
+--optical: as in use. The test bed's VT1708S plays into input 1, on a clock of its own, through a FIR of
+8,192 taps and 32 biquads per channel. The filter is stored in the XIAO and applied as its settings, and
+after a lock loss the XIAO restores them: the soak only waits for that. The tones' frequency and phase
+are measured second by second, because the two clocks drift. The timing between them also moves a
+little, up to 7 ns, which is no fault but shows as noise: the limits are wider (OPTICAL). The load is only
+the web pages, without EQ uploads.
+
 --data DIR: every reading with this PC's time (seconds since 1970), to look for connections
 between them afterwards: log.txt (what is printed), records.csv (every status record),
 api.csv (every poll of the XIAO), audio.csv (every block and channel) and audio_*.npz (the
@@ -58,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import csv
 import ctypes
 import datetime
@@ -76,9 +84,13 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
+import fir_load as fl  # noqa: E402
 import juli  # noqa: E402
 import selftest as stt  # noqa: E402
 import selftest_proto as pr  # noqa: E402
+from model import fir_coef as fc  # noqa: E402
+from model import eq_iir as iir  # noqa: E402
+from model.eq_fir import CHAIN, F0  # noqa: E402
 
 FS = juli.FS
 BLOCK_S = 5
@@ -162,9 +174,105 @@ class ToneCheck:
             "shift": d / self.cyc}
 
 
-def bad_block(m: dict) -> bool:
-    return (m["err_db"] > MAX_ERR_DB or m["rms_db"] > MAX_RMS_DB
-            or abs(m["level"]) > MAX_LEVEL_DB or abs(m["shift"]) > MAX_SHIFT)
+class FreeTone:
+    """Consecutive blocks of a tone whose source has a clock of its own: `f` Hz there, expected at
+    level_db. Each second is fitted by itself: amplitude and phase may move slowly within it. shift: how
+    far the phase of a second is from where the one before was heading, the largest of the block."""
+
+    def __init__(self, f: float, level_db: float):
+        self.f, self.level_db = f, level_db
+        self.ppm = 0.0
+        self.last: tuple | None = None          # (phase at a second's middle, its change per second)
+        self.wave: np.ndarray | None = None     # the last second's fit, going on
+
+    def _base(self) -> None:
+        n = (np.arange(FS) - FS / 2) / FS
+        self.w = 2 * np.pi * self.f * (1 + self.ppm * 1e-6)         # per second
+        c, s = np.cos(self.w * n), np.sin(self.w * n)
+        self.m = np.column_stack([c, s, n * c, n * s, n * n * c, n * n * s, np.ones(FS)])
+        self.inv = np.linalg.pinv(self.m)
+
+    def _fit(self, x: np.ndarray) -> tuple:
+        """(residual, amplitude, phase in the middle, its change per second against self.w)"""
+        k = self.inv @ x
+        z, dz = k[0] - 1j * k[1], k[2] - 1j * k[3]
+        return x - self.m @ k, abs(z), float(np.angle(z)), float((dz / z).imag) if z else 0.0
+
+    def block(self, x: np.ndarray) -> dict:
+        x = x.astype(float)
+        out = {"err_db": -200.0, "err_at": 0, "rms_db": -200.0, "level": 0.0, "shift": 0.0,
+               "tone_db": self.level_db}
+        for i in range(0, len(x) - FS + 1, FS):
+            y = x[i:i + FS]
+            if self.last is None:               # how far apart the clocks are
+                for _ in range(3):
+                    self._base()
+                    self.ppm += self._fit(y)[3] / self.w * 1e6
+                self._base()
+            r, amp, ph, dev = self._fit(y)
+            if self.last is not None:
+                p0, d0 = self.last
+                d = (ph - p0 - self.w - (d0 + dev) / 2 + np.pi) % (2 * np.pi) - np.pi
+                d *= FS / self.w
+                out["shift"] = max(out["shift"], d, key=abs)
+            self.last = ph, dev
+            db = lambda v: 20 * np.log10(max(float(v), 1e-3) / 2 ** 23)             # noqa: E731
+            j = int(np.argmax(np.abs(r)))
+            if db(abs(r[j])) > out["err_db"]:
+                out["err_db"], out["err_at"] = db(abs(r[j])), i + j
+            out["rms_db"] = max(out["rms_db"], db(np.sqrt(np.mean(r * r))))
+            out["level"] = max(out["level"], db(amp) - self.level_db, key=abs)
+        self.amp = amp
+        return out
+
+    def good_until(self, x: np.ndarray) -> int:
+        """Samples of x, which follows the last block, that still continue its tone (within -60 dBFS)."""
+        if self.last is None:
+            return 0
+        t = 0.5 + np.arange(len(x)) / FS
+        want = self.amp * np.cos((self.w + self.last[1]) * t + self.last[0])
+        bad = np.nonzero(np.abs(x - want) > 2 ** 23 * 1e-3)[0]
+        return int(bad[0]) if len(bad) else len(x)
+
+
+NORMAL = (MAX_ERR_DB, MAX_RMS_DB, MAX_LEVEL_DB, MAX_SHIFT)
+# With a source on another clock the first two are relative to the tone, because it is the timing that
+# makes them. 2026-12-30, five hours: at worst -91.9 and -101.8 dB, 0.0066 dB and 0.0011 samples (our
+# choice above that)
+OPTICAL = (-87.0, -98.0, 0.05, 0.02)
+OPT_TONES = ((997.0, -3.0), (1499.0, -3.0))     # A, B; whole numbers of periods in a second
+OPT_FIR = "soak"                                # the filter's name in the XIAO
+PLAIN = {"format": 2, "input": 1, "bypass": True, "fir": None, "eq": None}
+
+
+def bad_block(m: dict, limits: tuple = NORMAL) -> bool:
+    tone = m.get("tone_db", 0.0)
+    return (m["err_db"] > limits[0] + tone or m["rms_db"] > limits[1] + tone
+            or abs(m["level"]) > limits[2] or abs(m["shift"]) > limits[3])
+
+
+def optical_tones() -> np.ndarray:
+    """One second of the played signal; it repeats without a seam."""
+    n = np.arange(FS)
+    return np.rint(np.stack([2 ** 23 * 10 ** (db / 20) * np.sin(2 * np.pi * f * n / FS) for f, db in OPT_TONES],
+                            axis=1)).astype(np.int32)
+
+
+def optical_plan() -> fl.Plan:
+    """The filter of --optical: 8,192 taps and 32 biquads on each channel, all different."""
+    def bands(k: int) -> list[dict]:
+        f = 30.0 * (15000 / 30.0) ** (np.arange(32) / 31)
+        return [{"type": "peak", "f": round(float(x), 1), "q": 2.0 + (i + k) % 3, "gain_db": (-1) ** (i + k) * 2.0}
+                for i, x in enumerate(f)]
+    g = np.random.default_rng(1)                # small taps all along, so that none is idle
+    return fl.plan([fc.example_filter(8192, d) + g.normal(0, 2e-4, 8192) for d in (1024, 1000)],
+                   {"link": False, "channels": {"L": bands(0), "R": bands(1)}}, delays=(1024, 1000))
+
+
+def optical_levels(p: fl.Plan) -> list[float]:
+    """The tones' expected levels at the output, dBFS."""
+    return [db + 20 * float(np.log10(np.abs(fc.chain_response(fc.fir_response(t, [f]), e.stages, e.gain, [f]))[0]))
+            for (f, db), t, e in zip(OPT_TONES, p.taps, p.eq)]
 
 
 class Range:
@@ -334,6 +442,9 @@ class Load:
 
 class Soak:
     data: Data | None = None
+    optical, limits = False, NORMAL
+    src: juli.VtPlay | None = None          # --optical
+    restores: int | None = None             # the XIAO's count, when last asked
     load: Load | None = None
     usb_down = False                        # the serial port failed and is not open again yet
     usb_gap = False                         # it was: the next record does not follow the last
@@ -346,6 +457,8 @@ class Soak:
         self.offline = False                # --wifi: the last fetch failed
         self.xiao = Xiao(args.host, self.data)
         self.rec: juli.JuliRec | None = None
+        self.optical = args.optical
+        self.limits = OPTICAL if args.optical else NORMAL
         self.last: pr.Status | None = None
         self.last_t = 0.0
         self.crc = self.garbage = 0
@@ -429,6 +542,8 @@ class Soak:
         if self.expect_ok:
             if s.muted or not (s.rx_locked and s.track_locked):
                 self.log.problem("muted or unlocked", s.line())
+            if self.optical and not self.plays_filter(s):
+                self.log.problem("path", s.line())
             for f in ("parity_err", "frame_err", "rx_unlocks", "track_unlocks", "cmd_bad", "late",
                       "out_sat", "node_sat"):
                 if getattr(s, f) != getattr(p, f):
@@ -588,8 +703,71 @@ class Soak:
             self.ref_runs = runs
 
     # --- set-up --------------------------------------------------------------------------
+    def plays_filter(self, s: pr.Status) -> bool:
+        """--optical: the record shows input 1, sounding, through the soak's own FIR and EQ."""
+        k = s.src - F0
+        return (s.input_sel == 1 and s.tap == CHAIN and not s.mute and k in (0, 1) and s.fir_valid[k]
+                and (s.fir_crc[k], s.eq_crc) == self.crcs[k])
+
+    def apply_filter(self) -> bool:
+        """Wait until the XIAO has restored its settings, and set what is not as it should be."""
+        host, get = self.args.host, lambda path: fl.xiao(self.args.host, "GET", path, timeout=5.0)
+        try:
+            for _ in range(20):
+                s = get("/api/status")["settings"]
+                if s["state"] == "idle":
+                    break
+                self.pump(0.5)
+            self.pump(0.1)
+            st = self.link.wait_status(lambda s: True, 1.0)
+            if s["restores"] != self.restores:
+                if self.restores is not None:
+                    self.log.line(f"  the XIAO has restored its settings, {s['last_restore_ms']} ms")
+                self.restores = s["restores"]
+            if st and st.mute:
+                self.log.line("  the box is muted: unmuted for the soak")
+                fl.xiao(host, "PUT", "/api/mute", {"mute": False}, 5.0)
+                self.pump(0.2)
+                st = self.link.wait_status(lambda s: True, 1.0)
+            if st is None or not self.plays_filter(st):
+                if self.n_blocks:
+                    self.log.problem("settings", f"not what they were: {s}")
+                have = {f["name"]: f["crc"] for f in get("/api/firs")["firs"]}
+                if have.get(OPT_FIR) not in (None, f"{fc.words_crc(fc.fir_image(*self.plan.taps)):08x}"):
+                    fl.xiao(host, "PUT", "/api/settings", PLAIN)            # an older soak's filter
+                    fl.xiao(host, "DELETE", f"/api/firs/{OPT_FIR}")
+                fl.store(host, OPT_FIR, self.plan, input_=1)
+        except (fl.LoadError, *NET_ERRORS, ValueError) as e:
+            self.log.problem("set-up", f"through the XIAO: {type(e).__name__}: {e}")
+            return False
+        return True
+
+    def configure_optical(self) -> bool:
+        """--optical: the source plays, and the XIAO has its settings with the filter in the FPGA."""
+        self.expect_ok = self.reset_seen = False
+        ln = self.link
+        if self.src is None or self.src.problem() or self.src.p.poll() is not None:
+            if self.src is not None:
+                self.src.close()
+                self.log.line("  the source is started again")
+            self.src = juli.VtPlay(optical_tones(), loop=True)
+        # The XIAO is asked only if the FPGA does not play the filter already: a gap in the recording must
+        # not wait for the Wi-Fi.
+        st = None if self.usb_down else ln.wait_status(lambda s: True, 1.0)
+        if not self.usb_down and not (st and self.plays_filter(st)) and not self.apply_filter():
+            return False
+        if not self.usb_down:
+            st = ln.wait_status(lambda s: self.plays_filter(s) and s.rx_locked and s.track_locked
+                                and not s.muted, 8.0)
+            if st is None:
+                self.log.problem("set-up", f"it does not play: {self.last.line()}; source: {self.src.problem() or 'plays'}")
+                return False
+        return self.start_audio([FreeTone(f, lv) for (f, _), lv in zip(OPT_TONES, optical_levels(self.plan))])
+
     def configure(self) -> bool:
         """Generator, EQ and a fresh start of the audio checks; False if it failed."""
+        if self.optical:
+            return self.configure_optical()
         self.expect_ok = self.reset_seen = False
         ln = self.link
         for c, v in (("I", 3), ("R", RATE), ("W", pr.WAVE_DUAL), ("L", 0), ("K", 3),
@@ -617,8 +795,13 @@ class Soak:
             self.log.problem("set-up", "the EQ upload was not taken")
             return False
         levels = [stt._eq_db(self.eq, c, f) for c, f in zip(self.ch, (f_a, f_b))]
+        return self.start_audio([ToneCheck(n, lv) for n, lv in zip(num, levels)])
+
+    def start_audio(self, tones: list) -> bool:
+        """The recording and the checks from here on."""
         self.pump(2.0)                          # the tracker's narrow gears, the EQ's tail
-        ln.send("C")
+        if not self.usb_down:
+            self.link.send("C")
         self.pump(0.3)
         if self.rec is None or self.rec.eof:
             if self.rec is not None:
@@ -635,7 +818,7 @@ class Soak:
         self.rec.drop(self.pos)
         self.seen, self.seen_t = self.pos, time.monotonic()
         self.prev = None                        # the last whole block, for the saved audio
-        self.tone = [ToneCheck(n, lv) for n, lv in zip(num, levels)]
+        self.tone = tones
         self.expect_ok = not self.reset_seen
         return self.expect_ok
 
@@ -652,6 +835,9 @@ class Soak:
             self.rec.close()
             self.rec.eof = True
             return False
+        if self.src is not None and self.src.p.poll() is not None:
+            self.log.problem("source", self.src.problem() or "it ended")
+            return False
         good = True
         while n - self.pos >= BLOCK_S * FS:
             a, b = self.rec.get(self.pos, self.pos + BLOCK_S * FS)
@@ -667,12 +853,12 @@ class Soak:
             for name, x, tone in (("A", a, self.tone[0]), ("B", b, self.tone[1])):
                 m = tone.block(x)
                 if self.data:
-                    self.data.row("audio", t=f"{at:.3f}", channel=name, bad=int(bad_block(m)),
+                    self.data.row("audio", t=f"{at:.3f}", channel=name, bad=int(bad_block(m, self.limits)),
                                   err_db=f"{m['err_db']:.2f}", err_t=f"{at + m['err_at'] / FS:.4f}",
                                   rms_db=f"{m['rms_db']:.2f}", level_db=f"{m['level']:.6f}",
                                   shift=f"{m['shift']:.6f}", zeros=z,
                                   load=int(self.load is not None))
-                if bad_block(m):
+                if bad_block(m, self.limits):
                     self.log.problem("audio", f"{name}, block started {t}: largest error "
                                      f"{m['err_db']:.1f} dBFS at sample {m['err_at']}, residual "
                                      f"{m['rms_db']:.1f} dBFS, level {m['level']:+.4f} dB, shift "
@@ -711,6 +897,8 @@ class Soak:
         """The level again, which changes nothing: without a command the generator goes to
         silence after 5.8 minutes. Without USB through the XIAO. False: not sent, to be tried
         again."""
+        if self.optical:
+            return True
         try:
             if self.usb_down:
                 self.xiao.get("/api/debug/commands", {"commands": [["L", 0]]})
@@ -795,6 +983,21 @@ class Soak:
                                     else "PASS: no problem"))
         return 1 if self.log.problems else 0
 
+    def end_optical(self, before: dict, mute: bool) -> None:
+        """The settings and the mute from before, and the test's filter deleted."""
+        for method, path, body in (("PUT", "/api/settings", before), ("PUT", "/api/mute", {"mute": mute}),
+                                   ("DELETE", f"/api/firs/{OPT_FIR}", None)):
+            end = time.monotonic() + 90
+            while True:
+                try:
+                    fl.xiao(self.args.host, method, path, body)
+                    break
+                except (fl.LoadError, *NET_ERRORS, ValueError) as e:
+                    if time.monotonic() > end:
+                        self.log.problem("clean-up", f"{method} {path}: {type(e).__name__}: {e}")
+                        return              # what follows would fail too
+                    time.sleep(3.0)
+
     def run(self) -> int:
         if self.link is None:
             return self.run_xiao_only()
@@ -806,7 +1009,28 @@ class Soak:
             print("no status records with board sensors: is the board's bitstream current?")
             return 1
         total = self.args.hours * 3600
-        pause = stt.NoRestoring(self.args.host, self.log.line)      # the soak sets up by itself
+        # the soak sets up by itself, except with --optical
+        pause = contextlib.nullcontext() if self.optical else stt.NoRestoring(self.args.host, self.log.line)
+        if self.optical:
+            self.plan = optical_plan()
+            w = fc.fir_image(*self.plan.taps)
+            self.crcs = [(fc.fir_crc(k, w), iir.bank_crc(iir.bank_image(*self.plan.eq, path=(F0 + k, *self.plan.delays))))
+                         for k in (0, 1)]
+            for i in range(10):
+                try:
+                    before = fl.xiao(self.args.host, "GET", "/api/settings", timeout=5.0)
+                    break
+                except (fl.LoadError, *NET_ERRORS, ValueError) as e:
+                    self.log.line(f"  the XIAO does not answer: {type(e).__name__}: {e}")
+                    time.sleep(5.0)
+            else:
+                self.log.problem("set-up", "the XIAO does not answer: no soak")
+                return 1
+            if (before["fir"] or {}).get("name") == OPT_FIR:
+                self.log.line("  the settings are those of a soak that was cut off: at the end the plain input")
+                before = PLAIN
+            if self.data:
+                (self.data.dir / "settings_before.json").write_text(json.dumps(before), "utf-8")
         self.xiao.start()
         s = first.sensors
         self.log.line(f"FPGA build {s.build}, up {s.uptime_s} s, {s.pll_losses} lock losses, "
@@ -832,7 +1056,7 @@ class Soak:
                     if not ready:
                         if self.rec:                # not checked: don't pile it up
                             self.rec.drop(self.rec.frames())
-                        if self.usb_down:
+                        if self.usb_down and not self.optical:
                             self.pump(1.0)
                             continue
                         ready = self.configure()
@@ -841,7 +1065,7 @@ class Soak:
                         else:
                             self.pump(5.0)
                         continue
-                    if self.load and not self.usb_down and t - t_up >= UPLOAD_S:
+                    if self.load and not self.usb_down and not self.optical and t - t_up >= UPLOAD_S:
                         t_up = t
                         self.upload()
                     if t - t_keep >= KEEP_S and self.keep_alive():
@@ -865,15 +1089,23 @@ class Soak:
             try:
                 if self.rec:
                     self.rec.close()
+                if self.src:
+                    self.src.close()
+                if self.optical:                # needs no USB
+                    self.end_optical(before, first.mute)
                 self.link.pump(0.5)
-                stt.eq_reset(self.link, stt.EqBoard(self.link.status))
+                if not self.optical:
+                    stt.eq_reset(self.link, stt.EqBoard(self.link.status))
                 self.link.send("I", first.input_sel)
                 self.link.pump(0.1)
             except serial.SerialException as e:
                 self.log.problem("usb", f"the end state is not set: {e}")
             finally:
-                pause.__exit__()
+                pause.__exit__(None, None, None)
                 self.report("END")
+                if self.optical:
+                    self.log.line(f"  {time.monotonic() - self.log.t0 - self.n_blocks * BLOCK_S:.0f} s of the run without "
+                                  "an audio check (set-up, breaks, the end)")
                 if loads:
                     self.log.line(f"  load: {sum(x.bytes for x in loads) / 1e6:.0f} MB fetched, "
                                   f"{sum(x.errors for x in loads)} failed requests")
@@ -888,6 +1120,8 @@ def main() -> int:
                     help="no USB: commands and status records through the XIAO, audio as always")
     ap.add_argument("--xiao-only", action="store_true",
                     help="watch the XIAO's status over Wi-Fi alone: no USB, no audio")
+    ap.add_argument("--optical", action="store_true",
+                    help="the test bed's VT1708S on input 1, through a FIR and an EQ that the XIAO keeps")
     ap.add_argument("--port", help="serial port (default: found by the board's FTDI serial)")
     ap.add_argument("--until", type=datetime.time.fromisoformat, metavar="HH:MM",
                     help="run until the next such time instead of --hours")
@@ -897,6 +1131,8 @@ def main() -> int:
                     help="save every reading with its time, and the audio around problems, in "
                          "this new folder")
     args = ap.parse_args()
+    if args.optical and (args.wifi or args.xiao_only):
+        ap.error("--optical needs USB")
     if args.until:
         now = datetime.datetime.now()
         end = datetime.datetime.combine(now.date(), args.until)
