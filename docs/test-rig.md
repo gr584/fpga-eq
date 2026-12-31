@@ -248,7 +248,25 @@ latency that the path doesn't account for. Results, limit 0.1 samples:
 Switching the input can count one coding error (the switch cuts a pulse short); in steady
 operation there were none.
 
-**The absolute latency** can't be measured this way: the two cards have no common start. Planned
+**The absolute latency, timed by the PC's clock** (2026-12-31): `uv run python host/latency_clock.py`,
+about a minute and a half, the same wiring. The two cards share no start, but they sit in one PC: while
+the VT1708S plays noise and the Juli@ records it, a small program on the test bed notes where each card stands
+at what time of the PC's clock. Five runs per filter delay at 48 kHz, bypass, both cards
+started anew each time:
+
+| Filter delay | Measured, mean | Less the filter delay |
+|---|---|---|
+| 0 | 50.4 samples, 1.05 ms | 50.3 to 50.6 samples |
+| 1,024 (default) | 1,074.4 samples, **22.38 ms** | 50.2 to 50.8 samples |
+| 4,096 | 4,146.2 samples, 86.38 ms | 49.9 to 50.6 samples |
+
+- The figure is the box **and** what the two cards add between their positions and the plugs, so the box
+  itself is no slower than this, provided that the cards report their positions truthfully (the
+  drivers' sources and the readings agree with that; it can't be proven from outside).
+- For the box alone 1,066 samples (22.21 ms) plus at most two frames are calculated. The other 6 to 8
+  samples (about 0.15 ms) are probably the cards.
+
+**Without the cards' share** it could be measured with a loop, planned
 (2026-12-30, not tried), with one TOSLINK cable from U202 to U201 instead of the VT1708S's: set
 a long delay (4,096 samples, 85 ms), let the generator play a burst, and switch to input 1 while the burst
 is still in the delay. The box then hears its own output, the burst goes round, and the time between two
