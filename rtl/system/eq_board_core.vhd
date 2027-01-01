@@ -22,6 +22,12 @@
 -- reach the ASRC.
 -- Inputs not selected are ignored; their synchronisers run on for the activity bits.
 --
+-- Auto idle: spdif_opt4, the optical output (DIP 39), is spdif_out4 one clock later. With auto
+-- idle on ('i' 1; byte 3 b7) it goes low (dark; b6) once the selected input's receiver has been
+-- unlocked for G_OPT_OFF_MS without a break, counted from the 'i' 1 at the earliest, and comes back
+-- as soon as the receiver locks (rtl/common/idle_off.vhd). Silence on a locked input changes
+-- nothing. Off, as after a reset, it always runs, as the coax output (spdif_out4, DIP 43) does.
+--
 -- Resampler bypass ('I' 16#13#, tests; docs/eq-fir-design.md section 8): input 3 with its
 -- samples taken past the resampler, so the EQ's input is the generator's output bit for bit.
 -- The source then runs from the output's own ui_tick instead of the NCO, so at exactly
@@ -111,6 +117,7 @@ entity eq_board_core is
     G_FIR_SEG_LOG2 : positive := 10;  -- FIR: 2^n taps per segment,
     G_FIR_SEGS    : positive := 8;    -- segments per channel,
     G_FIR_D       : natural := 0;     -- delay after a reset, samples
+    G_OPT_OFF_MS  : positive := 60_000;   -- auto idle: optical output off after so long without lock, ms
     G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 1888 at 90.625 MHz
                                           -- (clock plan D, cmoda7_top); default 2048
     G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
@@ -126,8 +133,10 @@ entity eq_board_core is
     spdif_in2 : in  std_logic;        -- DIP pin 21 (coax input), asynchronous
     spdif_out : out std_logic;        -- eq_rx_asrc S/PDIF output, one bit per clock
     spdif_out4 : out std_logic_vector(G_LANES - 1 downto 0);  -- the same, G_LANES bits per
-                                      -- clock, bit 0 first: cmoda7_top drives both output
-                                      -- pins from it through OSERDESE2s
+                                      -- clock, bit 0 first: cmoda7_top drives the coax
+                                      -- output's pin from it through an OSERDESE2,
+    spdif_opt4 : out std_logic_vector(G_LANES - 1 downto 0);  -- and the optical output's from
+                                      -- this: a clock later, low while opt_off
     led       : out std_logic_vector(7 downto 0);
     sens      : in  std_logic_vector(8 * LEN_SENS - 1 downto 0) := (others => '0');
     snap      : out std_logic;        -- the record is copied on the next clock edge
@@ -210,6 +219,10 @@ architecture rtl of eq_board_core is
   signal rx_rate      : rate_t;
   signal trk_locked   : std_logic;
   signal muted        : std_logic;
+  signal out4         : std_logic_vector(G_LANES - 1 downto 0);
+  signal auto_idle    : std_logic := '0'; -- 'i'
+  signal opt_keep     : std_logic;        -- no reason for the optical output to go dark
+  signal opt_off      : std_logic;        -- it is dark
   signal par_err      : std_logic;
   signal frm_err      : std_logic;
   signal cs_valid     : std_logic;
@@ -414,6 +427,13 @@ begin
         elsif c_cmd = CMD_GLITCH then
           gl_req <= '1';
           n_ok   := n_ok + 1;
+        elsif c_cmd = CMD_IDLE then
+          if d <= 1 then
+            auto_idle <= d(0);
+            n_ok      := n_ok + 1;
+          else
+            n_bad := n_bad + 1;
+          end if;
         elsif c_cmd = CMD_LOCKTST then
           if d >= 1 and d < 2 ** 24 then
             tst_go_r  <= '1';
@@ -499,6 +519,7 @@ begin
         n_fr1    <= (others => '0');
         n_fr2    <= (others => '0');
         src_na   <= '0';
+        auto_idle <= '0';
         btn_dry  <= '0';
         b_go_q   <= '0';
         tg_valid <= '0';
@@ -637,7 +658,7 @@ begin
       G_LOCK_KP => G_LOCK_KP, G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2,
       G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2, G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
-      clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
+      clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => out4,
       asrc_byp => byp,
       eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_tap => e_tap,
       eq_switch => e_switch,
@@ -652,6 +673,25 @@ begin
       rx_locked => rx_locked, rate => rx_rate, track_locked => trk_locked, muted => muted,
       rx_parity_err => par_err, rx_frame_err => frm_err,
       rx_cs_valid => cs_valid, rx_cs_bits => cs_bits, track_period => period);
+
+  spdif_out4 <= out4;
+
+  opt_keep <= rx_locked or not auto_idle;
+
+  u_opt : entity work.idle_off
+    generic map (G_CLK_HZ => G_CLK_HZ, G_OFF_MS => G_OPT_OFF_MS)
+    port map (clk => clk, rst => rst, active => opt_keep, off => opt_off);
+
+  p_opt : process (clk)
+  begin
+    if rising_edge(clk) then
+      if opt_off = '1' then
+        spdif_opt4 <= (others => '0');
+      else
+        spdif_opt4 <= out4;
+      end if;
+    end if;
+  end process;
 
   ---------------------------------------------------------------------------
   -- EQ commands. The strobes come with c_go; c_dat holds while e_busy (the arbiter takes no
@@ -717,7 +757,8 @@ begin
   --          automatic mute: no valid input), b7 a late resampler sample since 'C'
   --   2      b2..0 rx rate code, b6..4 internal source rate code
   --   3      b1..0 selected input, b2 resampler bypass, b3 the mute is the reset's (no 'M'
-  --          since), b4 activity on input 1, b5 activity on input 2
+  --          since), b4 activity on input 1, b5 activity on input 2, b6 the optical output is
+  --          idle (dark), b7 auto idle is on ('i')
   --   4..7   G_CLK_HZ (nominal system clock, Hz)
   --   8..11  output sample counter
   --   12..15 tracker period (clocks per input sample, UQ16.16)
@@ -760,7 +801,7 @@ begin
     a(0) := std_logic_vector(to_unsigned(ST_VERSION, 8));
     a(1) := late_q & m_fade & m_on & req_pend & b2sl(src_code /= 0) & muted & trk_locked & rx_locked;
     a(2) := '0' & std_logic_vector(src_code) & '0' & std_logic_vector(rx_rate);
-    a(3) := "00" & act2 & act1 & m_rst & byp & std_logic_vector(sel);
+    a(3) := auto_idle & opt_off & act2 & act1 & m_rst & byp & std_logic_vector(sel);
     for i in 0 to 3 loop
       a(4 + i)  := std_logic_vector(CLK_U(8 * i + 7 downto 8 * i));
       a(8 + i)  := std_logic_vector(out_cnt(8 * i + 7 downto 8 * i));

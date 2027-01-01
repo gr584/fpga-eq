@@ -29,9 +29,11 @@
     </dl>
     <h2 class="next">Output</h2>
     <div class="choices thirds">
-      <button type="button" id="mute">–</button>
+      <button type="button" id="auto-idle">Auto idle</button>
+      <button type="button" id="mute">Mute</button>
     </div>
     <dl>
+      <dt>TOSLINK</dt><dd id="toslink">–</dd>
       <dt>Sound</dt><dd id="muted">–</dd>
     </dl>
   </section>
@@ -40,7 +42,7 @@
     <h2>Filter sets</h2>
     <p id="sets-none" class="note" hidden></p>
     <div class="store">
-      <div class="row first"><button type="button" id="bypass">–</button></div>
+      <div class="row first"><button type="button" id="bypass">Bypass</button></div>
       <ul id="set-list"></ul>
     </div>
     <p class="note footer">A set is a FIR and an EQ, made on the PC. Choosing one plays it at once, with the
@@ -58,6 +60,7 @@
     </div>
     <dl>
       <dt>Input</dt><dd id="set-input">–</dd>
+      <dt>Auto idle</dt><dd id="set-auto-idle">–</dd>
       <dt>Filter set</dt><dd id="set-name">–</dd>
       <dt>FIR</dt><dd id="set-fir">–</dd>
       <dt>EQ</dt><dd id="set-eq">–</dd>

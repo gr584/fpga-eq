@@ -53,7 +53,8 @@ static bool fail(char *why, const char *text)
 
 static bool same(const saved_t *a, const saved_t *b)
 {
-    return a->input == b->input && a->set == b->set && a->bypass == b->bypass;
+    return a->input == b->input && a->set == b->set && a->bypass == b->bypass &&
+           a->auto_idle == b->auto_idle;
 }
 
 /* ---- the FPGA's slots, by a record ------------------------------------------------------------ */
@@ -96,11 +97,12 @@ static uint8_t tap_of(const saved_t *s)
     return s->bypass ? FPGA_TAP_DRY : FPGA_TAP_CHAIN;
 }
 
-/* The FPGA plays s: the test of a whole record. */
-static bool plays(const fpga_status_t *st, const saved_t *s, bool with_input)
+/* The FPGA plays s: the test of a whole record. Here and below, whole: with the input and auto idle too, not
+ * just the set and the bypass. */
+static bool plays(const fpga_status_t *st, const saved_t *s, bool whole)
 {
     const set_info_t *set = sets_find(s->set);
-    return (!with_input || st->input_sel == s->input) && st->tap == tap_of(s) && set && holds(st, st->eq_bank, set);
+    return (!whole || (st->input_sel == s->input && st->auto_idle == s->auto_idle)) && st->tap == tap_of(s) && set && holds(st, st->eq_bank, set);
 }
 
 /* ---- commands to the FPGA ------------------------------------------------------------------------ */
@@ -119,6 +121,11 @@ static esp_err_t wait_idle(fpga_status_t *st)
 static bool input_is(const fpga_status_t *st, void *arg)
 {
     return st->input_sel == *(const uint8_t *)arg;
+}
+
+static bool auto_idle_is(const fpga_status_t *st, void *arg)
+{
+    return st->auto_idle == *(const bool *)arg;
 }
 
 static bool tap_is(const fpga_status_t *st, void *arg)
@@ -253,7 +260,7 @@ static esp_err_t set_tap(uint8_t tap, fpga_status_t *st)
 }
 
 /* Make the FPGA play s, changing only what differs. With s_op held. */
-static esp_err_t send_settings(const saved_t *s, bool with_input, char *why)
+static esp_err_t send_settings(const saved_t *s, bool whole, char *why)
 {
     const set_info_t *set = sets_find(s->set);
     if (!set) {
@@ -268,11 +275,17 @@ static esp_err_t send_settings(const saved_t *s, bool with_input, char *why)
         fail(why, "the FPGA's build has a FIR or an EQ of another size");
         return ESP_FAIL;
     }
-    if (res == ESP_OK && with_input && st.input_sel != s->input) {
+    if (res == ESP_OK && whole && st.input_sel != s->input) {
         step = "take the input";
         const uint32_t value = s->input;
         uint8_t want = s->input;
         res = fpga_link_exec("I", &value, 1, input_is, &want, CMD_MS, &st);
+    }
+    if (res == ESP_OK && whole && st.auto_idle != s->auto_idle) {
+        step = "take auto idle";
+        const uint32_t value = s->auto_idle;
+        bool want = s->auto_idle;
+        res = fpga_link_exec("i", &value, 1, auto_idle_is, &want, CMD_MS, &st);
     }
     if (res == ESP_OK && s->bypass) {               /* before a new set, which is not to be heard */
         step = "take the bypass";
@@ -299,7 +312,7 @@ static esp_err_t send_settings(const saved_t *s, bool with_input, char *why)
         step = "switch the bypass off";
         res = set_tap(FPGA_TAP_CHAIN, &st);
     }
-    if (res == ESP_OK && !plays(&st, s, with_input)) {
+    if (res == ESP_OK && !plays(&st, s, whole)) {
         step = "keep all of the settings";
         res = ESP_FAIL;
     }
@@ -327,13 +340,13 @@ static esp_err_t fill_spare(void)
 
 typedef struct {
     const saved_t *s;
-    bool mute, with_input;
+    bool mute, whole;
 } sounding_t;
 
 static bool sounds(const fpga_status_t *st, void *arg)
 {
     const sounding_t *w = arg;
-    return !st->mute_reset && st->mute == w->mute && plays(st, w->s, w->with_input);
+    return !st->mute_reset && st->mute == w->mute && plays(st, w->s, w->whole);
 }
 
 static bool is_muted(const fpga_status_t *st, void *arg)
@@ -357,7 +370,7 @@ static esp_err_t restore_after_reset(char *why)
     }
     res = send_settings(&s, true, why);
     if (res == ESP_OK) {
-        sounding_t want = {.s = &s, .mute = s_user_mute || s_hold, .with_input = true};
+        sounding_t want = {.s = &s, .mute = s_user_mute || s_hold, .whole = true};
         const uint32_t value = want.mute | FADE << 4;
         fpga_status_t st;
         res = fpga_link_exec("M", &value, 1, sounds, &want, CMD_MS, &st);
@@ -379,7 +392,7 @@ static void release(void)
     if (!s_release || s_pending) {      /* (the task unmutes after its restoring) */
         return;
     }
-    sounding_t want = {.s = &s_chosen, .mute = false, .with_input = false};
+    sounding_t want = {.s = &s_chosen, .mute = false, .whole = false};
     const uint32_t value = FADE << 4;
     const bool ok = fpga_link_exec("M", &value, 1, sounds, &want, CMD_MS, NULL) == ESP_OK;
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -536,6 +549,13 @@ void settings_note_bypass(bool on)
     xSemaphoreGive(s_lock);
 }
 
+void settings_note_auto_idle(bool on)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_chosen.auto_idle = on;
+    xSemaphoreGive(s_lock);
+}
+
 void settings_note_mute(bool on)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -575,9 +595,9 @@ static void choose(const saved_t *s)
 }
 
 /* With s_op held. */
-static esp_err_t apply(const saved_t *s, bool with_input, char *why)
+static esp_err_t apply(const saved_t *s, bool whole, char *why)
 {
-    const esp_err_t res = send_settings(s, with_input, why);
+    const esp_err_t res = send_settings(s, whole, why);
     if (res == ESP_OK) {
         choose(s);
         xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -591,7 +611,7 @@ static esp_err_t apply(const saved_t *s, bool with_input, char *why)
 esp_err_t settings_play(int id, char why[SETTINGS_WHY])
 {
     settings_begin();
-    const saved_t s = {.input = s_chosen.input, .set = (uint8_t)id, .bypass = false};
+    const saved_t s = {.input = s_chosen.input, .set = (uint8_t)id, .bypass = false, .auto_idle = s_chosen.auto_idle};
     const esp_err_t res = apply(&s, false, why);
     settings_end();
     return res;
@@ -699,6 +719,7 @@ void settings_info(settings_info_t *out)
         const set_info_t *set = sets_find(out->chosen.set);
         out->diff_input = st.input_sel != out->chosen.input;
         out->diff_bypass = st.tap != tap_of(&out->chosen);
+        out->diff_auto_idle = st.auto_idle != out->chosen.auto_idle;
         out->diff_set = !set || !holds(&st, st.eq_bank, set);
     }
 }

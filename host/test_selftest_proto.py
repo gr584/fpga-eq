@@ -92,9 +92,9 @@ def test_resampler_bypass():
 def test_status_fields():
     le = lambda v, n: v.to_bytes(n, "little")   # noqa: E731
     p = _record(
-        b1=bytes([0b0101_1011, (5 << 4) | 5, 0b0010_0011]),  # rx, tracker locked, source on,
+        b1=bytes([0b0101_1011, (5 << 4) | 5, 0b1110_0011]),  # rx, tracker locked, source on,
                                                              # requested, fading; 96k; input 3,
-                                                             # activity 2
+                                                             # activity 2, idle, auto idle
         b4=le(90_625_000, 4), b8=le(0x01020304, 4), b12=le(1888 << 16, 4),
         b16=le(0x91000001, 4), b20=le(0x92000002, 4), b24=le(0x93000003, 4),
         b28=le(0x94000004, 4),
@@ -111,6 +111,7 @@ def test_status_fields():
     assert s.rx_rate == 5 and s.src_rate == 5 and s.cs_fs_code == pr.CS_FS[96000]
     assert s.cs == 0b1010 << 24 | 4 | 1 << 39
     assert s.input_sel == pr.INPUT_GEN and not s.act1 and s.act2
+    assert s.opt_off and s.auto_idle and "auto idle, optical out IDLE" in s.line()
     assert s.out_count == 0x01020304 and s.period == 1888 << 16 and s.clk_hz == 90_625_000
     assert (s.parity_err, s.frame_err, s.rx_unlocks, s.track_unlocks) == \
         (0x91000001, 0x92000002, 0x93000003, 0x94000004)

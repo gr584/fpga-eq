@@ -60,7 +60,7 @@ class FakeXiao:
         elif path == "/api/backup" and m == "GET":
             return io.BytesIO(sets.encode_backup(self.files, (2, self.saved, 0)))
         elif path == "/api/backup":
-            self.files, (_, self.set, _) = sets.decode_backup(rq.data)
+            self.files, (_, self.set, *_) = sets.decode_backup(rq.data)
             a = status()
         else:
             if part[-1] == "play":
@@ -118,8 +118,10 @@ def test_the_flat_set_is_the_firmwares_default():
 
 def test_backup():
     a, b = sets.make_flat("a", -1.0).encode(), sets.make_flat("b", -2.0).encode()
-    data = sets.encode_backup({2: a, 7: b}, (2, 7, 1))
-    assert sets.decode_backup(data) == ({2: a, 7: b}, (2, 7, 1))
+    for saved in ((2, 7, 0, 0), (2, 7, 0, 1), (2, 7, 1, 1), (2, 7, 1, 0)):
+        data = sets.encode_backup({2: a, 7: b}, saved)
+        assert sets.decode_backup(data) == ({2: a, 7: b}, saved)
+    assert data == sets.encode_backup({2: a, 7: b}, (2, 7, 1))          # as before there was auto idle
     assert zlib.crc32(data[:-4]) == struct.unpack("<I", data[-4:])[0]
     for bad in (b"", data[:-4], data[:-1] + bytes([data[-1] ^ 1]), b"X" + data[1:]):
         with pytest.raises(sets.SetError):

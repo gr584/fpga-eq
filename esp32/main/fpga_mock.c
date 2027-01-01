@@ -13,7 +13,7 @@
  * and only then can the bypass (the dry tap) go off. Two slots as in the FPGA (docs/filter-sets.md): load only,
  * 'V', and what empties the spare one; a load only is taken at once, and a switch right after it waits as long as
  * the slot's warm-up. After a reset the output is muted until the
- * first 'M', as the FPGA's. FIR uploads (H, J, Z) are checked as the FPGA checks them, and an EQ
+ * first 'M', as the FPGA's. Auto idle ('i') as in the FPGA. FIR uploads (H, J, Z) are checked as the FPGA checks them, and an EQ
  * can name a valid bank as its source. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
  * test) counts a loss as long as it asks for plus the PLL's own time, and resets the
@@ -39,6 +39,9 @@
 #define OUT_BUF          (4 * FPGA_PACKET_LEN)
 #define CHANGE_US        100000     /* how long a change runs here */
 #define WAVE_SILENCE     5          /* 'W' */
+#ifndef MOCK_IDLE_US
+#define MOCK_IDLE_US     60000000   /* auto idle: without lock for so long */
+#endif
 #define WAVE_SEQUENCE    7
 #define SEQ_ATTEN        6          /* least 'L' of a sequence that is not loud */
 #define PATH_WORD        12         /* an upload's word with the source in bits 17..16: low half of
@@ -50,6 +53,7 @@ static SemaphoreHandle_t s_lock;
 static StreamBufferHandle_t s_out;
 static fpga_status_t s_st;           /* what the next record reports */
 static size_t s_bank_words;
+static int64_t s_keep_us;           /* when the optical output last had a reason to be on */
 static struct {
     bool open;
     bool clear;
@@ -139,6 +143,8 @@ static void update_signal(void)
     s_st.in_peak[0] = s_st.out_peak[0] = s_st.route_a ? (uint32_t)peak : 0;
     s_st.in_peak[1] = s_st.out_peak[1] = s_st.route_b ? (uint32_t)peak : 0;
     s_st.eq_change = changing();
+    if (!s_st.auto_idle || s_st.rx_locked) s_keep_us = esp_timer_get_time();
+    s_st.opt_off = esp_timer_get_time() - s_keep_us >= MOCK_IDLE_US;
     s_st.sensors.uptime_s = (uint32_t)(esp_timer_get_time() / 1000000);
     s_st.sensors.since_reset_s = (uint32_t)((esp_timer_get_time() - s_reset_us) / 1000000);
 }
@@ -280,6 +286,10 @@ static bool exec(char c, uint32_t d)
     case 'C':
         s_st.parity_err = s_st.frame_err = 0;
         s_st.rx_unlocks = s_st.track_unlocks = 0;
+        return true;
+    case 'i':
+        if (d > 1) return false;
+        s_st.auto_idle = d;
         return true;
     case 'M':
         s_st.mute = d & 1;

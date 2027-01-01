@@ -143,7 +143,7 @@ def test_power_cut_at_every_step(sims, tmp_path):
     flat = lambda name, db: sets.make_flat(name, db).encode()       # noqa: E731
     old = {1: flat("one", -1.0), 3: flat("three", -3.0), 4: ca.test_set(1, 4).encode()}
     new = {1: flat("uno", -1.5), 2: flat("three", -3.5), 8: ca.test_set(2, 5).encode()}
-    files = {"old.eqb": sets.encode_backup(old, (1, 4, 0)), "new.eqb": sets.encode_backup(new, (2, 8, 1)),
+    files = {"old.eqb": sets.encode_backup(old, (1, 4, 0)), "new.eqb": sets.encode_backup(new, (2, 8, 1, 1)),
              "a.set": flat("other", -5.0), "b.set": flat("one", -6.0)}
     for n, x in files.items():
         (tmp_path / n).write_bytes(x)
@@ -172,6 +172,35 @@ def test_restart(sim):
     sim.kill()
     st = sim.start()
     assert st["fpga"]["eq"]["bypass"] and both(st)[0] == a and not st["fpga"]["mute"]["on"]
+
+
+def test_auto_idle(sim):
+    """Off on a new box; the optical output goes idle without an input (here after 1 s), and not while it has one. It is a
+    setting: it comes back after a lock loss, and after a power-up as it was saved."""
+    st = sim.start()
+    assert st["fpga"]["toslink"] == {"auto_idle": False, "idle": False} and not st["settings"]["auto_idle"]
+    time.sleep(1.5)
+    assert not sim.status()["fpga"]["rx"]["locked"] and not sim.status()["fpga"]["toslink"]["idle"]
+    assert sim.api.call("PUT", "/api/auto_idle", {"auto_idle": True})[1]["settings"]["unsaved_changes"]
+    sim.until(lambda st: st["fpga"]["toslink"]["idle"])
+    sim.api.call("PUT", "/api/input", {"input": 3})
+    sim.until(lambda st: st["fpga"]["rx"]["locked"] and not st["fpga"]["toslink"]["idle"])
+    sim.api.call("PUT", "/api/input", {"input": 1})
+    sim.until(lambda st: st["fpga"]["toslink"]["idle"])
+    st = sim.api.call("PUT", "/api/auto_idle", {"auto_idle": False})[1]
+    assert sim.until(lambda st: not st["fpga"]["toslink"]["idle"])
+    sim.api.call("PUT", "/api/auto_idle", {"auto_idle": True})
+    sim.lose_lock()
+    st = sim.until(lambda st: st["settings"]["restores"] == 2 and st["settings"]["state"] == "idle")
+    assert st["fpga"]["toslink"]["auto_idle"] and not st["fpga"]["mute"]["on"]
+    sim.kill()                                                  # never saved
+    assert not sim.start()["fpga"]["toslink"]["auto_idle"]
+    sim.api.call("PUT", "/api/auto_idle", {"auto_idle": True})
+    sim.api.call("POST", "/api/settings/save")
+    sim.api.call("PUT", "/api/auto_idle", {"auto_idle": False})
+    sim.kill()
+    st = sim.start()
+    assert st["fpga"]["toslink"]["auto_idle"] and not st["settings"]["unsaved_changes"] and not st["fpga"]["mute"]["on"]
 
 
 def test_a_damaged_set(sim):

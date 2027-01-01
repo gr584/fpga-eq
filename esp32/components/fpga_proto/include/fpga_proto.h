@@ -93,6 +93,8 @@ typedef struct {
     uint32_t clk_hz;
     uint8_t input_sel;          /* FPGA_INPUT_* */
     bool act1, act2;            /* activity on input 1 (optical) / 2 (coax) */
+    bool opt_off;               /* the optical output is idle (dark): auto idle, and no lock for a minute */
+    bool auto_idle;             /* auto idle is on ('i') */
     uint8_t wave;
     bool route_a, route_b;
     uint8_t atten;

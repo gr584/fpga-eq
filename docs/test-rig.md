@@ -43,7 +43,8 @@ Cmod A7's wiring drawings.
   transmitter; [optical-board.md](optical-board.md#on-the-breadboard)) on the Cmod's
   breadboard, DIP pin 36 = input 1 and DIP pin 39 = output 1; the coax circuit ([coax-board.md](coax-board.md)) on the Cmod's
   breadboard: the output network and T301 on DIP pin 43, the coax input (U301 behind T302)
-  on DIP pin 21 = input 2 (**planned**). Both outputs always carry the output stream.
+  on DIP pin 21 = input 2 (**planned**). Both outputs carry the output stream; with
+  auto idle the optical one goes dark after a minute without lock on the selected input.
   Change the wiring only with the Cmod's USB unplugged
   ([cmoda7-wiring.md](cmoda7-wiring.md#7-bring-up-and-test-checklist)).
 - **Juli@ ports** (ESI product page, read 2026-12-02): coaxial S/PDIF in, coaxial
@@ -194,8 +195,10 @@ and set it back to 48000 afterwards.** `host/juli.py` does both by itself.
   48 kHz). All are sent through the internal S/PDIF
   source at a selectable rate (32, 44.1, 48, 88.2 or 96 kHz, or off, with a commanded
   offset), so they pass through the real receiver and ASRC.
-- Both outputs (DIP pins 39 and 43) always carry the system's 48 kHz output, whatever
-  input is selected. There is one bitstream for all of this.
+- Both outputs (DIP pins 39 and 43) carry the system's 48 kHz output, whatever input is
+  selected. The coax one always does; with
+  [auto idle](optical-board.md#switched-off-without-an-input) (off by default) the optical one
+  goes dark a minute after the selected input lost its lock. There is one bitstream for all of this.
 
 ## Recording checks
 

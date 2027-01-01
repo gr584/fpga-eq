@@ -1,4 +1,5 @@
-/* What the box plays: the input, a filter set and the bypass (docs/filter-sets.md section 5).
+/* What the box plays: the input, a filter set and the bypass (docs/filter-sets.md section 5); and auto idle,
+ * whether the optical output goes dark without an input.
  *
  * The FPGA holds two sets in its slots and loses them with every reset (power, configuration, a loss of
  * its PLL's lock), after which it is muted and its records say so (mute_reset). The chosen settings, in
@@ -46,7 +47,7 @@ typedef struct {
     bool saved;                     /* something is saved */
     bool unsaved;                   /* the chosen settings are not the saved ones */
     saved_t chosen;
-    bool diff_input, diff_bypass, diff_set;     /* what the FPGA has otherwise, by its last record */
+    bool diff_input, diff_bypass, diff_set, diff_auto_idle;     /* what the FPGA has otherwise, by its last record */
 } settings_info_t;
 
 /* Opens the storage, reads what is saved and starts the task. After the link's and the monitor's start. */
@@ -67,6 +68,7 @@ void settings_end(void);
 bool settings_hold(uint32_t wait_ms);
 void settings_note_input(uint8_t input);
 void settings_note_bypass(bool on);
+void settings_note_auto_idle(bool on);
 void settings_note_mute(bool on);
 /* With settings_begin(): the set is chosen or saved, so it must not be deleted or replaced. */
 bool settings_uses_set(int id);
@@ -76,7 +78,7 @@ void settings_note_deleted(int id);
 /* The rest takes care of begin and end by itself. The errors are fpga_link_exec()'s, or ESP_FAIL and the
  * reason in why. */
 
-/* Play a set, with the bypass off. The input stays, also the test source, and so does the mute. */
+/* Play a set, with the bypass off. The input stays, also the test source, and so do auto idle and the mute. */
 esp_err_t settings_play(int id, char why[SETTINGS_WHY]);
 /* The saved settings; ESP_ERR_NOT_FOUND if there are none. */
 esp_err_t settings_restore(char why[SETTINGS_WHY]);

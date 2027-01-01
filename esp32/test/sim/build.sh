@@ -18,7 +18,7 @@ for f in index.html app.js sets.js style.css; do
     "$n" "$n" "$n" "$esp/web/$f" "$n"
 done > "$out/files.S"
 echo '.section .note.GNU-stack,"",%progbits' >> "$out/files.S"
-gcc "${flags[@]}" -Dfpga_transport_mock=mock_fpga -c -o "$out/mock.o" "$esp/main/fpga_mock.c" &     # behind the UART in shim.c
+gcc "${flags[@]}" -Dfpga_transport_mock=mock_fpga -DMOCK_IDLE_US=1000000 -c -o "$out/mock.o" "$esp/main/fpga_mock.c" &     # behind the UART in shim.c
 gcc "${flags[@]}" -DSIM_WIRE -c -o "$out/monitor.o" "$esp/main/monitor.c" &
 gcc "${flags[@]}" -UEQ_NO_WIFI_SECRETS -DWIFI_SECRETS_H='"sim_secrets.h"' -c -o "$out/wifi.o" "$esp/main/wifi.c" &
 wait

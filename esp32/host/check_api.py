@@ -7,7 +7,7 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the latest record as received (hex, from the C encoder) parses with selftest_proto's
   Parser, and the firmware's decoding of it (C) matches field by field;
 - the command frames the firmware sends equal selftest_proto.command();
-- PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests; the bypass
+- PUT /api/input, /api/bypass, /api/mute and /api/auto_idle take effect and refuse bad requests; the bypass
   can't go off before the first upload after a reset;
 - the filter sets (host/sets.py): store, list, read back, play, which slot and FIR bank they go to, that nothing is
   sent twice, rename, delete, and what is refused; the settings: input, set and bypass, and what the FPGA has
@@ -98,6 +98,7 @@ def compare_record(api: Api) -> None:
         "rx": ({"locked": s.rx_locked, "rate_hz": sp.RATE_HZ[s.rx_rate]}, d["rx"]),
         "tracker_locked": (s.track_locked, d["tracker_locked"]), "muted": (s.muted, d["muted"]),
         "mute": ({"on": s.mute, "fading": s.mute_fade, "by_reset": s.mute_reset}, d["mute"]),
+        "toslink": ({"auto_idle": s.auto_idle, "idle": s.opt_off}, d["toslink"]),
         "generator": ({"on": s.src_on, "rate_hz": sp.RATE_HZ[s.src_rate]}, d["generator"]),
         "errors": ({"parity": s.parity_err, "coding": s.frame_err, "rx_unlocks": s.rx_unlocks,
                     "tracker_unlocks": s.track_unlocks}, d["errors"]),
@@ -230,6 +231,9 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
         check(code == 200 and plays(st, n), f"set {n} plays before the lock test")
     code, _ = api.call("PUT", "/api/mute", {"mute": mute})
     check(code == 200, f"mute {'on' if mute else 'off'} before the lock test")
+    idle = not mute                     # auto idle: in one of the tests it is off
+    code, _ = api.call("PUT", "/api/auto_idle", {"auto_idle": idle})
+    check(code == 200, f"auto idle {'on' if idle else 'off'} before the lock test")
     api.call("PUT", "/api/settings/pause", {"seconds": 60 if paused else 0})
     restores = api.call("GET", "/api/status")[1]["settings"]["restores"]
     f = a["fpga_sensors"]["watchdog_clock_hz"]
@@ -279,6 +283,7 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
         check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0 and b["fpga"]["eq"]["bypass"]
               and [x["crc"] for x in b["fpga"]["slots"]] == [None, None]
               and b["fpga"]["mute"] == {"on": True, "fading": False, "by_reset": True}
+              and b["fpga"]["toslink"] == {"auto_idle": False, "idle": False}
               and b["settings"]["state"] == "paused", "  the settings are the defaults, the output is muted")
         api.call("PUT", "/api/settings/pause", {"seconds": 0})
         for _ in range(20):
@@ -298,6 +303,7 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     check(slots(b) == (want, first) and plays(b, want), f"  and has the one before it ready: {b['fpga']['slots']}")
     m = b["fpga"]["mute"]
     check(m == {"on": mute, "fading": False, "by_reset": False}, f"  and the mute as it was: {m}")
+    check(b["fpga"]["toslink"]["auto_idle"] == idle, f"  and auto idle: {b['fpga']['toslink']}")
 
 
 def compare_sensors(s: sp.Status, d: dict | None) -> None:
@@ -583,17 +589,20 @@ def check_backup(api: Api) -> None:
         n = store(api, test_set(1, 1))
         api.call("PUT", "/api/input", {"input": 2})
         api.call("POST", f"/api/sets/{n}/play")
+        api.call("PUT", "/api/auto_idle", {"auto_idle": True})
         code, st = api.call("POST", "/api/settings/save")
         check(code == 200 and st["settings"]["saved"] and not st["settings"]["unsaved_changes"], "saved")
+        code, st = api.call("PUT", "/api/auto_idle", {"auto_idle": False})
+        check(st["settings"]["unsaved_changes"], "auto idle alone is an unsaved change")
         api.call("POST", "/api/sets/0/play")
         code, st = api.call("PUT", "/api/input", {"input": 1})
         check(st["settings"]["unsaved_changes"], "other settings: unsaved changes")
         check(api.call("DELETE", f"/api/sets/{n}")[0] == 409, "the saved set can't be deleted (409)")
         code, st = api.call("POST", "/api/settings/restore")
-        check(code == 200 and plays(st, n) and st["fpga"]["input"] == 2 and not st["settings"]["unsaved_changes"], "restored")
+        check(code == 200 and plays(st, n) and st["fpga"]["input"] == 2 and st["fpga"]["toslink"]["auto_idle"] and not st["settings"]["unsaved_changes"], "restored")
         code, out = api.call("GET", "/api/backup")
         got, saved = sets.decode_backup(out)
-        check(got == {n: test_set(1, 1).encode()} and saved == (2, n, 0), "the backup has the set as it came, and what is saved")
+        check(got == {n: test_set(1, 1).encode()} and saved == (2, n, 0, 1), "the backup has the set as it came, and what is saved")
 
         # the largest one: 8 sets, all with FIRs of their own, over 8 others
         for seed in (1, 20):
@@ -603,13 +612,14 @@ def check_backup(api: Api) -> None:
                 s.name = f"full-{seed}-{k}"
                 s.bands = [(s.bands[0] * 16), (s.bands[1] * 32)]
                 full[k] = s.encode()
-            data, t0 = sets.encode_backup(full, (1, 5, seed == 1)), time.monotonic()
+            data, t0 = sets.encode_backup(full, (1, 5, seed == 1, seed == 20)), time.monotonic()
             code, st = api.call("PUT", "/api/backup", raw=data)
             now = listed(api)
             check(code == 200 and [now[f"full-{seed}-{k}"]["id"] for k in range(1, 9)] == list(range(1, 9)) and len(now) == 9,
                   f"PUT /api/backup, {len(data)} bytes: 8 sets over {'one' if seed == 1 else '8 others'} in {time.monotonic() - t0:.1f} s"
                   + ("" if code == 200 else f": {st}"))
             check(code == 200 and st["settings"]["set"] == 5 and slots(st)[0] == 5 and st["settings"]["bypass"] == (seed == 1)
+                  and st["fpga"]["toslink"]["auto_idle"] == st["settings"]["auto_idle"] == (seed == 20)
                   and st["settings"]["saved"] and not st["settings"]["unsaved_changes"] and st["settings"]["error"] is None, "  its set plays, and it is saved")
         code, ans = api.call("POST", "/api/sets", raw=test_set(1, 1).encode())
         check(code == 409, f"a ninth set is refused (409): {ans.get('error')}")
@@ -635,7 +645,7 @@ def check_backup(api: Api) -> None:
         bad = {"nothing": b"", "something else": b"{}" * 500, "a set": full[1], "cut off": data[:-5000], "without its end": data[:-4],
                "too long": data + bytes(4), "one bit wrong": bytes(wrong), "a damaged set in a good backup": x({1: full[1], 2: bytes(sick)}),
                "a number twice": twice, "a name twice": x({1: full[1], 2: full[1]}), "the number 9": x({9: full[1]}), "the number 0": x({0: full[1]}),
-               "a saved set that it does not have": x({1: full[1]}, (1, 2, 0)), "the input 3": x({1: full[1]}, (3, 1, 0)),
+               "a saved set that it does not have": x({1: full[1]}, (1, 2, 0)), "the input 3": x({1: full[1]}, (3, 1, 0)), "an unknown switch": x({1: full[1]}, (1, 1, 0, 0, 1)),
                "one byte more": data + b"x"}
         for what, raw in bad.items():
             code, ans = api.call("PUT", "/api/backup", raw=raw)
@@ -702,6 +712,25 @@ def check_mute(api: Api) -> None:
     check(code == 200 and not st["fpga"]["mute"]["on"], "PUT /api/mute False")
 
 
+def check_auto_idle(api: Api) -> None:
+    for on in (True, False, True):
+        code, st = api.call("PUT", "/api/auto_idle", {"auto_idle": on})
+        check(code == 200 and st["fpga"]["toslink"]["auto_idle"] == on and (on or not st["fpga"]["toslink"]["idle"]) and st["settings"]["auto_idle"] == on
+              and "auto_idle" not in st["settings"]["fpga_differs"], f"PUT /api/auto_idle {on}")
+    check(last_commands(api)[-2:] == [sp.command("i", 1).hex(), sp.command("T").hex()],
+          "  frames sent equal selftest_proto.command('i', 1), command('T')")
+    code, _ = api.call("PUT", "/api/auto_idle", {"auto_idle": 1})
+    check(code == 400, "PUT /api/auto_idle 1 (not a boolean) refused (400)")
+    _, ans = upload(api, [("i", 0)])
+    st = api.call("GET", "/api/status")[1]
+    check(not st["fpga"]["toslink"]["auto_idle"] and st["settings"]["auto_idle"] and "auto_idle" in st["settings"]["fpga_differs"],
+          "  switched off behind the XIAO's back: it shows as a difference")
+    code, st = api.call("POST", f"/api/sets/{st['settings']['set']}/play")
+    check(code == 200 and not st["fpga"]["toslink"]["auto_idle"], "  which choosing a set leaves alone, as the input")
+    code, st = api.call("PUT", "/api/auto_idle", {"auto_idle": False})
+    check(code == 200 and not st["settings"]["auto_idle"], "PUT /api/auto_idle False")
+
+
 def upload(api: Api, cmds):
     code, ans = api.call("POST", "/api/debug/commands",
                          {"commands": [[c, v] for c, v in cmds]})
@@ -756,7 +785,7 @@ def check_upload(api: Api) -> None:
 
 
 def restore(api: Api, before: dict) -> None:
-    """Input, set, bypass and mute from `before` (a status). Every step is tried again for a while: the run may have
+    """Input, set, bypass, auto idle and mute from `before` (a status). Every step is tried again for a while: the run may have
     ended because the network failed."""
     def step(what: str, method: str, path: str, body, done) -> None:
         why = ""
@@ -779,6 +808,8 @@ def restore(api: Api, before: dict) -> None:
         step("bypass on", "PUT", "/api/bypass", {"bypass": True}, lambda st: st["fpga"]["eq"]["bypass"])
     for n in dict.fromkeys((s["input"], f["input"])):           # the setting, then perhaps the test source
         step(f"input {n}", "PUT", "/api/input", {"input": n}, lambda st: st["fpga"]["input"] == n)
+    step(f"auto idle {'on' if s['auto_idle'] else 'off'}", "PUT", "/api/auto_idle", {"auto_idle": s["auto_idle"]},
+         lambda st: st["fpga"]["toslink"]["auto_idle"] == s["auto_idle"])
     mute = f["mute"]["on"]
     step(f"mute {'on' if mute else 'off'}", "PUT", "/api/mute", {"mute": mute},
          lambda st: st["fpga"]["mute"]["on"] == mute)
@@ -818,6 +849,7 @@ def main() -> int:
         check_input(api)
         check_bypass(api)
         check_mute(api)
+        check_auto_idle(api)
         check_upload(api)
         compare_record(api)   # again, with non-zero counters, CRC and bank
         check_sets(api)

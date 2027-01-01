@@ -12,6 +12,8 @@
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
+ *   PUT  /api/auto_idle        {"auto_idle": true|false}: the optical output goes dark after a
+ *                              minute without lock on the selected input, and back with it
  *   GET  /api/sets             the filter sets (sets.h), "Default" first, then by name
  *   POST /api/sets             stores one; body: a set's file, as host/sets.py makes it. It takes the place of
  *                              the one with its name; 409 if that is chosen or saved, and another one
@@ -22,7 +24,7 @@
  *   POST /api/sets/<id>/rename {"name": "..."}
  *   GET  /api/backup           all sets and what is saved, in one file
  *   PUT  /api/backup           such a file: checked whole, then it replaces everything
- *   POST /api/settings/save    keeps input, set and bypass through a power-down
+ *   POST /api/settings/save    keeps input, set, bypass and auto idle through a power-down
  *   POST /api/settings/restore applies the saved ones
  *   PUT  /api/settings/pause   {"seconds": n}: for tests, no restoring after an FPGA reset
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
@@ -178,6 +180,10 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddBoolToObject(mute, "on", st->mute);
     cJSON_AddBoolToObject(mute, "fading", st->mute_fade);
     cJSON_AddBoolToObject(mute, "by_reset", st->mute_reset);
+
+    cJSON *tos = cJSON_AddObjectToObject(o, "toslink");    /* the optical output */
+    cJSON_AddBoolToObject(tos, "auto_idle", st->auto_idle);
+    cJSON_AddBoolToObject(tos, "idle", st->opt_off);
 
     cJSON *src = cJSON_AddObjectToObject(o, "generator");
     cJSON_AddBoolToObject(src, "on", st->src_on);
@@ -354,9 +360,11 @@ static cJSON *settings_status_json(void)
     cJSON_AddNumberToObject(o, "input", s.chosen.input);
     cJSON_AddNumberToObject(o, "set", s.chosen.set);
     cJSON_AddBoolToObject(o, "bypass", s.chosen.bypass);
+    cJSON_AddBoolToObject(o, "auto_idle", s.chosen.auto_idle);
     cJSON *d = cJSON_AddArrayToObject(o, "fpga_differs");
     if (s.diff_input) cJSON_AddItemToArray(d, cJSON_CreateString("input"));
     if (s.diff_bypass) cJSON_AddItemToArray(d, cJSON_CreateString("bypass"));
+    if (s.diff_auto_idle) cJSON_AddItemToArray(d, cJSON_CreateString("auto_idle"));
     if (s.diff_set) cJSON_AddItemToArray(d, cJSON_CreateString("set"));
     cJSON_AddNumberToObject(o, "restores", s.restores);
     add_number_or_null(o, "last_restore_ms", s.restores > 0, s.restore_ms);
@@ -630,7 +638,7 @@ static esp_err_t answer_exec(httpd_req_t *req, esp_err_t res, const char *what)
     return send_json(req, "200 OK", status_json());
 }
 
-/* ---- input, bypass, mute ---------------------------------------------------------- */
+/* ---- input, bypass, mute, auto idle ---------------------------------------------------------- */
 
 static bool input_is(const fpga_status_t *st, void *arg)
 {
@@ -723,6 +731,35 @@ static esp_err_t put_mute(httpd_req_t *req)
     }
     settings_end();
     return answer_exec(req, res, "the mute (an old FPGA build has none)");
+}
+
+static bool auto_idle_is(const fpga_status_t *st, void *arg)
+{
+    return st->auto_idle == (bool)(uintptr_t)arg;
+}
+
+static esp_err_t put_auto_idle(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "auto_idle");
+    const bool ok = cJSON_IsBool(v);
+    const bool on = cJSON_IsTrue(v);
+    cJSON_Delete(body);
+    if (!ok) {
+        return send_error(req, "400 Bad Request", "\"auto_idle\" must be true or false");
+    }
+    const uint32_t value = on;
+    settings_begin();
+    const esp_err_t res = fpga_link_exec("i", &value, 1, auto_idle_is, (void *)(uintptr_t)on,
+                                         CMD_TIMEOUT_MS, NULL);
+    if (res == ESP_OK) {
+        settings_note_auto_idle(on);
+    }
+    settings_end();
+    return answer_exec(req, res, "auto idle (an old FPGA build has none)");
 }
 
 /* ---- settings ------------------------------------------------------------------------ */
@@ -1503,6 +1540,7 @@ void web_start(void)
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
         {.uri = "/api/mute", .method = HTTP_PUT, .handler = put_mute},
+        {.uri = "/api/auto_idle", .method = HTTP_PUT, .handler = put_auto_idle},
         {.uri = "/api/settings/save", .method = HTTP_POST, .handler = post_save},
         {.uri = "/api/settings/restore", .method = HTTP_POST, .handler = post_restore},
         {.uri = "/api/settings/pause", .method = HTTP_PUT, .handler = put_pause},

@@ -21,6 +21,8 @@ per output sample, written by the testbench from inside the core), and checks:
   * `inputs`: status records per input window, activity bits, unlocks, each input's tone;
   * `generator`: commanded sine (frequency, level), routing, silence, sweep-start flags
     and the sweep counter, white noise level, final generator settings;
+  * `optical`: with auto idle alone the optical output goes off after the set time without lock, not after a shorter
+    outage, and comes back with the lock; its record bit; the coax output runs all the time;
   * `records`: two 'T's that arrive while a periodic record is being sent are answered by
     one flagged record right after it, taken after both; a 'T' on an idle line at once;
   * `bypass`: 'I' 16#13#: white noise past the resampler, dry and through the EQ, equal to
@@ -423,6 +425,31 @@ def _check_records(root: Path, g: dict):
             "the second: within 0.03 ms of its 'T'": len(req) == 2
             and t2 + 0.04 <= ms(req[1]) <= t2 + 0.10 and req[1].cmd_ok == 5,
             "commands 5 ok / 0 bad": s.cmd_ok == 5 and s.cmd_bad == 0,
+        })
+        return bool(ok)
+    return post
+
+
+def _check_optical(root: Path, g: dict, clk_hz: int):
+    """'optical': the records show the optical output off in the long outage only
+    (both outputs themselves: p_opt in tb_selftest.vhd)."""
+    def post(output_path: str) -> bool:
+        pr, st, out, ok = _load(root, output_path, clk_hz)
+        ms = lambda s: s.out_count / FS_OUT * 1e3   # noqa: E731
+        off = [ms(s) for s in st if s.opt_off]
+        t2, t3, t4 = (g[f"G_OP_T{i}_US"] / 1e3 for i in (2, 3, 4))
+        # the end: 'R' 2 takes 0.07 ms, then the receiver locks
+        ok &= _report({
+            f"records with the optical output off ({len(off)}): only from {t2} + "
+            f"{g['G_OPT_OFF_MS']} ms on": bool(off) and min(off) >= t2 + g["G_OPT_OFF_MS"],
+            "auto idle: off after the reset, on from 'i' 1": not st[0].auto_idle and all(
+                s.auto_idle == (ms(s) > 6.3) for s in st if ms(s) < t4 and not 6 < ms(s) < 6.3),
+            "off only with auto idle": all(s.auto_idle for s in st if s.opt_off),
+            "'i' 2 was the only command rejected": st[-1].cmd_bad == 1,
+            "only while the receiver is unlocked": all(not s.rx_locked for s in st if s.opt_off),
+            "every unlocked record well after the limit says off": all(
+                s.opt_off for s in st if t2 + g["G_OPT_OFF_MS"] + 0.3 < ms(s) < t3),
+            "last record: on, locked, auto idle on": not st[-1].opt_off and st[-1].rx_locked and st[-1].auto_idle,
         })
         return bool(ok)
     return post
@@ -1120,6 +1147,11 @@ def configure(vu, lib, root):
                  G_RUN_US=69500)
     tb.test("saturate").add_config(name="counters_late_clear", generics=g_sat, pre_config=_sat_pre(g_sat),
                                    post_check=_check_saturate(root, g_sat))
+    g_op = dict(G_FS_CODE=2, G_PPM=150, G_EQ_STAGE_LOG2=1, G_OPT_OFF_MS=2, G_OP_T1_US=9000, G_OP_T2_US=13000,
+                G_OP_T3_US=20000, G_OP_T4_US=23000, G_RUN_US=40000)
+    for name, plan_d in (("44100Hz_off_and_back", False), ("44100Hz_off_and_back_planD", True)):
+        tb.test("optical").add_config(name=name, generics=g_op | dict(G_PLAN_D=plan_d),
+                                      post_check=_check_optical(root, g_op, 90_624_000 if plan_d else CLK_HZ))
     # the fade is longer than the wait for a 'T''s record while another is being sent
     g_mt = dict(G_FS_CODE=2, G_PPM=150, G_MT_T0_US=9000, G_MT_T1_US=12000, G_MT_T2_US=17000, G_MT_CODE=7,
                 G_RUN_US=25000)

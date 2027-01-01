@@ -60,6 +60,7 @@ typedef struct {
     uint8_t input;                  /* 1 optical, 2 coax */
     uint8_t set;                    /* its number; from sets_saved() also SETS_NONE */
     bool bypass;
+    bool auto_idle;                 /* the optical output goes dark without an input */
 } saved_t;
 
 /* ---- start ---- */

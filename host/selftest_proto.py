@@ -47,6 +47,9 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
     'N' d0 bit 0 = the internal source sends channel-status bit 1 (non-audio)
     'G' one glitch (line inverted for 2 clocks = one coding violation) on the internal
         source line
+    'i' auto idle: d = 1, the optical output goes dark after a minute without lock on the
+        selected input (Status.opt_off) and comes back with the lock; d = 0 (after a reset): it
+        always runs, like the coax output
     'M' mute: d bit 0 = on, bits 7..4 = fade code (the output fades in 2^code samples;
         mute_data(): MUTE_FADE); taken at any time. On after a reset (configuration, a lock
         loss, 'B'), with Status.mute_reset, until the first 'M'
@@ -315,6 +318,8 @@ class Status:
     asrc_byp: bool         # the resampler is bypassed (input 3 only)
     act1: bool             # an edge on the optical input in the last 2^16 clocks (0.72 ms)
     act2: bool             # an edge on DIP 21
+    opt_off: bool          # the optical output is idle (dark): auto idle, and no lock for a minute
+    auto_idle: bool        # auto idle is on ('i')
     wave: int              # generator waveform (WAVE_*)
     route_a: bool          # generator channel A on
     route_b: bool
@@ -383,6 +388,7 @@ class Status:
             mute=bool(flags & 0x20), mute_fade=bool(flags & 0x40), mute_reset=bool(inp & 8),
             rx_rate=rates & 7, src_rate=(rates >> 4) & 7,
             input_sel=inp & 3, asrc_byp=bool(inp & 4), act1=bool(inp & 0x10), act2=bool(inp & 0x20),
+            opt_off=bool(inp & 0x40), auto_idle=bool(inp & 0x80),
             clk_hz=clk_hz, out_count=out_count, period=period,
             parity_err=par, frame_err=frm, rx_unlocks=rxu, track_unlocks=tru,
             frames_p1=fr1, frames_p2=fr2, cmd_ok=ok, cmd_bad=bad,
@@ -459,7 +465,7 @@ class Status:
         peaks = ["/".join(f"{dbfs(x):.1f}" for x in p) for p in (self.in_peak, self.out_peak)]
         act = ("1" if self.act1 else "-") + ("2" if self.act2 else "-")
         return (f"#{self.seq:3d} in {self.input_sel} ({INPUT_NAME.get(self.input_sel, '?')}, "
-                f"activity {act}{', resampler bypassed' if self.asrc_byp else ''}) gen {WAVE_NAME.get(self.wave, '?')} "
+                f"activity {act}{', resampler bypassed' if self.asrc_byp else ''}{', auto idle' if self.auto_idle else ''}{', optical out IDLE' if self.opt_off else ''}) gen {WAVE_NAME.get(self.wave, '?')} "
                 f"{f'segment {self.seq_seg} ' if self.seq_run else ''}"
                 f"src {RATE_NAME.get(self.src_rate, '?'):>5} "
                 f"rx {'L' if self.rx_locked else '-'} {RATE_NAME.get(self.rx_rate, '?'):>5} "

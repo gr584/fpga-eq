@@ -1,5 +1,5 @@
 // FPGA EQ status page: polls /api/status (and /api/events on the events page) and sends the input,
-// bypass, mute and settings commands. The filter sets are in sets.js.
+// bypass, mute, auto idle and settings commands. The filter sets are in sets.js.
 "use strict";
 
 const POLL_MS = 1000;
@@ -283,11 +283,12 @@ function renderSensors(s) {
 
 // The settings: what was chosen last, whether it is saved, and whether the FPGA plays it. What the
 // FPGA has is unknown while its records are old.
-const DIFFERENCES = { input: "input", bypass: "bypass", set: "filter set" };
+const DIFFERENCES = { input: "input", bypass: "bypass", auto_idle: "auto idle", set: "filter set" };
 
 function renderSettings(s) {
   const n = s.settings, known = s.fpga !== null && !s.link.stale;
   setText("set-input", n.input === 2 ? "coax" : "optical");
+  setText("set-auto-idle", n.auto_idle ? "on" : "off");
   setText("set-name", setName(n.set) + (n.bypass ? ", bypass on" : ""));
   const set = findSet(n.set);
   setText("set-fir", set ? set.fir : "–");
@@ -323,11 +324,11 @@ function renderSlots(f) {
   }
 }
 
-// A button that switches something on and off (null: unknown).
-function setSwitch(id, name, on) {
+// A button that switches something on and off: its colour shows which (null: unknown, as off).
+function setSwitch(id, on) {
   const b = $(id);
-  b.textContent = `${name}: ${on === null ? "unknown" : on ? "on" : "off"}`;
   b.classList.toggle("on", on === true);
+  b.setAttribute("aria-pressed", String(on === true));
   b.dataset.state = on ? "1" : "0";
 }
 
@@ -362,16 +363,16 @@ function render(s) {
     b.classList.toggle("on", f !== null && Number(b.dataset.input) === f.input);
   }
   if (!f) {
-    for (const id of ["rx", "muted", "activity", "eq-commits", "commands", "errors"]) setText(id, "unknown");
-    setSwitch("bypass", "Bypass", null);
-    setSwitch("mute", "Mute", null);
+    for (const id of ["rx", "toslink", "muted", "activity", "eq-commits", "commands", "errors"]) setText(id, "unknown");
+    for (const id of ["bypass", "mute", "auto-idle"]) setSwitch(id, null);
     return;
   }
   if (old) {
-    for (const id of ["rx", "muted", "activity"]) setText(id, "unknown");
+    for (const id of ["rx", "toslink", "muted", "activity"]) setText(id, "unknown");
   } else {
     setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
             f.rx.locked ? "ok" : "warn");
+    setText("toslink", f.toslink.idle ? "idle" : "on", f.toslink.idle ? "warn" : "ok");
     // f.muted: by itself, for want of a valid input; f.mute: the button
     setText("muted", f.mute.by_reset ? "muted until the filter set is back" : f.muted ? "muted"
             : f.mute.on ? "muted by the Mute button" : "playing",
@@ -379,8 +380,9 @@ function render(s) {
     setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
   }
 
-  setSwitch("bypass", "Bypass", f.eq.bypass);
-  setSwitch("mute", "Mute", f.mute.on);
+  setSwitch("bypass", f.eq.bypass);
+  setSwitch("mute", f.mute.on);
+  setSwitch("auto-idle", f.toslink.auto_idle);
   setText("eq-commits", String(f.eq.commits));
 
   // Counted by the FPGA since its last reset: the command frames that came in whole on each
@@ -507,6 +509,9 @@ $("set-delete").addEventListener("click", (ev) => {
 });
 $("mute").addEventListener("click", (ev) => {
   send("PUT", "/api/mute", { mute: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
+});
+$("auto-idle").addEventListener("click", (ev) => {
+  send("PUT", "/api/auto_idle", { auto_idle: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
 $("save").addEventListener("click", (ev) => send("POST", "/api/settings/save", undefined, ev.currentTarget, "Not saved"));
 $("restore").addEventListener("click", (ev) => send("POST", "/api/settings/restore", undefined, ev.currentTarget));

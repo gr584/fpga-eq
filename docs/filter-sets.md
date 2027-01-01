@@ -170,9 +170,9 @@ than the bypass. Its checksums, both pairs, are constants, checked against the m
 
 ### What it does
 
-- **At start** it reads what is saved: input, set, bypass. Nothing saved means input 1, "Default", bypass off.
+- **At start** it reads what is saved: input, set, bypass, auto idle. Nothing saved means input 1, "Default", bypass and auto idle off.
 - **After every reset of the FPGA** (power, configuration, lock loss):
-  1. input, then the set, then the tap;
+  1. input, auto idle, then the set, then the tap;
   2. check a whole record, then unmute (or stay muted, if the user had muted it);
   3. with the sound on: load the other set into the spare slot, without switching. If that fails, the slot
      stays empty and the sound on.
@@ -219,9 +219,9 @@ one counts. The other one is empty, except during an import.
 
 ## 6. Export and Import
 
-**Export** gives one file with all stored sets and what is **saved**: input, set, bypass. Changes that are not saved
+**Export** gives one file with all stored sets and what is **saved**: input, set, bypass, auto idle. Changes that are not saved
 are not in it; the page says so then. "Default" and the Wi-Fi password are not in it either. If nothing is saved, the file says input 1,
-"Default", bypass off. The XIAO checks every set before it sends the first byte: if one is damaged, there is no
+"Default", bypass and auto idle off. The XIAO checks every set before it sends the first byte: if one is damaged, there is no
 file, but a message that names the set.
 
 **Import replaces everything** on the box with the file's contents. Before it starts, the page says that it
@@ -229,7 +229,7 @@ replaces all settings on the box.
 
 | Part of the file | Contents |
 |---|---|
-| Head | magic `EQB1`, number of sets, what is saved |
+| Head | magic `EQB1`, number of sets, what is saved: input, set, switches (bit 0 bypass, bit 1 auto idle; files from before 2027-01-01 have it off) |
 | Sets | each one's number and file ([4](#4-a-set-and-its-file)) |
 | End | CRC-32 of all before it |
 
@@ -241,7 +241,7 @@ XIAO never holds it in RAM.
    among them or is "Default".
 3. Only then change the small file that says which directory counts, by renaming it. **That is the one
    step that decides:** before it the old contents are valid, after it the new ones, also if the power goes.
-   In the same step, with the settings locked, the backup's input, set and bypass become the chosen ones.
+   In the same step, with the settings locked, the backup's input, set, bypass and auto idle become the chosen ones.
 4. Play them, like a restore after a reset but without muting: the old set sounds until the crossfade. If that
    fails, or the lock is lost just then, the XIAO tries again until it works, with files that are all there.
    The old directory is emptied right before this step, as nothing needs it any more.
@@ -289,7 +289,7 @@ Rename and Delete are missing for "Default".
 | `GET`, `PUT /api/backup` | [Export and Import](#6-export-and-import) |
 | `POST /api/settings/save`, `/restore`; `PUT /api/settings/pause` | as today |
 
-- **Status:** sets are given by their number. `settings` has `input`, `set`, `bypass`, `saved`, `unsaved_changes` and `fpga_differs`;
+- **Status:** sets are given by their number. `settings` has `input`, `set`, `bypass`, `auto_idle`, `saved`, `unsaved_changes` and `fpga_differs`;
   `fpga.slots` is `[{"set", "crc"}, …]` (`set` `null`: none that the XIAO knows; `crc` `null`: empty) and
   `fpga.slot` the active one.
 - **Removed:** `/api/firs`, `/api/presets`, `PUT /api/eq`, `GET`, `PUT` and `DELETE /api/settings`. The old presets never

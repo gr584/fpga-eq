@@ -65,6 +65,11 @@
 --              late sample (forced into the core); 'C'
 --   mute       the reset's mute until 'M' 0 at G_MT_T0_US; 'M' with mute on at G_MT_T1_US and
 --              off at G_MT_T2_US, both with fade code G_MT_CODE, each followed by a 'T' whose record must show it at once
+--   optical    auto idle, here after G_OPT_OFF_MS = 2: the source off ('R' 0) from 2 ms until 'R' 2 at
+--              6 ms without it, the optical output stays on; 'i' 2 rejected, 'i' 1; the source off from
+--              G_OP_T1_US for 1 ms (too short), then from G_OP_T2_US to G_OP_T3_US, 'R' 2 brings it
+--              back; off again from G_OP_T4_US: idle, 'i' 0 wakes it, 'i' 1 3 ms after that starts
+--              the time afresh, 'R' 2. spdif_opt4 is checked on every clock of all tests
 --   records    'T' twice back to back at G_RQ_T1_US, while a periodic record is
 --              being sent (one record right after it answers both); 'T' at G_RQ_T2_US
 --              with the line idle
@@ -133,6 +138,12 @@ entity tb_selftest is
     -- requested records ('records')
     G_RQ_T1_US  : natural := 2800;
     G_RQ_T2_US  : natural := 7000;
+    -- optical output off ('optical')
+    G_OPT_OFF_MS : positive := 60_000;
+    G_OP_T1_US  : natural := 9000;
+    G_OP_T2_US  : natural := 13000;
+    G_OP_T3_US  : natural := 20000;
+    G_OP_T4_US  : natural := 23000;
     -- mute ('mute')
     G_MT_T0_US  : natural := 0;             -- 0: 'M' 0 is the first command
     G_MT_T1_US  : natural := 12000;
@@ -177,6 +188,9 @@ architecture tb of tb_selftest is
   signal btn_n     : std_logic := '1';
   signal in1, in2  : std_logic := '0';
   signal spdif_out : std_logic;
+  signal out4, opt4 : std_logic_vector(sel(G_PLAN_D, 4, 1) - 1 downto 0);
+  signal n_off, n_on : natural := 0;       -- times the optical output went off, came back
+  signal t_unl, t_off, t_lck, t_on : time := 0 ns;   -- the receiver's last unlock and lock, those two
   signal led       : std_logic_vector(7 downto 0);
   signal done      : boolean := false;
   signal n_bytes   : natural := 0;
@@ -221,10 +235,11 @@ begin
       G_KP_LAST => G_KP_LAST, G_DWELL_OFS => G_DWELL_OFS, G_LOCK_KP => 6,
       G_EQ_STAGE_LOG2 => G_EQ_STAGE_LOG2, G_BTN_LONG => BTN_LONG,
       G_FIR_SEG_LOG2 => G_FIR_SEG_LOG2, G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D,
-      G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
+      G_OPT_OFF_MS => G_OPT_OFF_MS, G_OUT_DIV => sel(G_PLAN_D, 1888, 2048), G_LANES => sel(G_PLAN_D, 4, 1))
     port map (
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd, btn_n => btn_n and btn_p,
-      spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out, led => led,
+      spdif_in1 => in1, spdif_in2 => in2, spdif_out => spdif_out,
+      spdif_out4 => out4, spdif_opt4 => opt4, led => led,
       sens => sens, snap => snap, tst_go => tst_go, tst_len => tst_len);
 
   sens <= SENS_TB(8 * LEN_SENS - 1 downto 64) & std_logic_vector(n_snap)
@@ -308,6 +323,37 @@ begin
   end generate;
 
   -- The core's 48 kHz output -> audio.txt (see the header)
+  -- the optical output: the coax one's bits a clock later, or low while it is off; the coax one
+  -- never stands still for 4 UI (its longest pulse is a preamble's 3 UI)
+  p_opt : process (clk)
+    alias core_off  is << signal .tb_selftest.dut.opt_off : std_logic >>;
+    alias core_lock is << signal .tb_selftest.dut.rx_locked : std_logic >>;
+    variable out_q  : std_logic_vector(out4'range) := (others => '0');
+    variable off_q, lock_q : std_logic := '0';
+    variable first  : boolean := true;
+    variable quiet  : natural := 0;         -- clocks since the coax output's last edge
+  begin
+    if rising_edge(clk) then
+      if not first then
+        if off_q = '1' then
+          check(unsigned(opt4) = 0, "the optical output is low while off", level => failure);
+        else
+          check(opt4 = out_q, "the optical output follows the coax one", level => failure);
+        end if;
+      end if;
+      if rst = '1' or out4 /= out_q then quiet := 0; else quiet := quiet + 1; end if;
+      check(quiet < 64, "the coax output always runs", level => failure);
+      if lock_q = '1' and core_lock = '0' then t_unl <= now; end if;
+      if lock_q = '0' and core_lock = '1' then t_lck <= now; end if;
+      if off_q = '0' and core_off = '1' then t_off <= now; n_off <= n_off + 1; end if;
+      if off_q = '1' and core_off = '0' then t_on <= now; n_on <= n_on + 1; end if;
+      first  := false;
+      out_q  := out4;
+      off_q  := core_off;
+      lock_q := core_lock;
+    end if;
+  end process;
+
   p_audio : process
     alias o_valid is << signal .tb_selftest.dut.out_valid  : std_logic >>;
     alias o_a     is << signal .tb_selftest.dut.out_a      : sample_t >>;
@@ -475,7 +521,7 @@ begin
         wait for (t * 1 us) - now;
       end if;
     end procedure;
-    variable t0 : time;
+    variable t0, t_cmd : time;
     file fe     : text;
     variable le : line;
     variable c, w : integer;
@@ -673,6 +719,52 @@ begin
         send_cmd('M', 16 * G_MT_CODE);
         send_cmd('T', 0);
         wait_until_us(G_RUN_US);
+      elsif run("optical") then
+        wait_until_us(2000);
+        send_cmd('R', 0);
+        wait_until_us(6000);
+        check_equal(led(0), '0', "unlocked for longer than the limit");
+        check_equal(n_off, 0, "without auto idle it stays on");
+        send_cmd('R', 2);
+        send_cmd('i', 2);
+        send_cmd('i', 1);
+        wait_until_us(G_OP_T1_US);
+        send_cmd('R', 0);
+        wait for 1 ms;
+        check_equal(led(0), '0', "unlocked by the short outage");
+        send_cmd('R', 2);
+        wait_until_us(G_OP_T2_US);
+        check_equal(led(0), '1', "locked again");
+        check_equal(n_off, 0, "a short outage does not switch it off");
+        send_cmd('R', 0);
+        wait_until_us(G_OP_T3_US);
+        check_equal(n_off, 1, "off");
+        check_equal(n_on, 0, "and still off");
+        check(abs (t_off - t_unl - G_OPT_OFF_MS * 1 ms) <= 2 fs * T_CLK,
+              "off " & time'image(t_off - t_unl) & " after the unlock");
+        send_cmd('R', 2);
+        wait_until_us(G_OP_T4_US);
+        check_equal(n_off, 1, "off once");
+        check_equal(n_on, 1, "on again");
+        check(t_on - t_lck <= 2 fs * T_CLK, "on " & time'image(t_on - t_lck) & " after the lock");
+        send_cmd('R', 0);
+        wait for 3 ms;
+        check_equal(n_off, 2, "off again");
+        send_cmd('i', 0);
+        wait for 10 us;
+        check_equal(n_on, 2, "auto idle off wakes it");
+        check_equal(led(0), '0', "without a lock");
+        wait for 3 ms;
+        check_equal(n_off, 2, "and it stays on");
+        send_cmd('i', 1);
+        t_cmd := now;
+        wait for 3 ms;
+        check_equal(n_off, 3, "auto idle on without a lock: off");
+        check(abs (t_off - t_cmd - G_OPT_OFF_MS * 1 ms) < 20 us,
+              "off " & time'image(t_off - t_cmd) & " after the 'i' 1");
+        send_cmd('R', 2);
+        wait_until_us(G_RUN_US);
+        check_equal(n_on, 3, "on with the lock");
       elsif run("records") then
         wait_until_us(G_RQ_T1_US);
         send_cmd('T', 0);

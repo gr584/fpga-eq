@@ -623,7 +623,8 @@ power and never move it while powered.
 10. Scope **U202 Vin**, ground spring on C202's ground: inside −0.5…3.8 V (U202's rating),
     the low level close to 0 V (VIL is 0.8 V).
 11. **Optical loopback and input 1:** `host/selftest.py --select 1`; a TOSLINK cable
-    (0.2 m or longer) from U202 to U201. The transmitter always sends frames (zeros while muted), so the
+    (0.2 m or longer) from U202 to U201. The transmitter sends frames (zeros while muted; with
+    [auto idle](optical-board.md#switched-off-without-an-input) select input 3 first), so the
     receiver locks to its own 48 kHz output: the RGB turns steady green and LD1 lights.
     This proves U202, the cable and U201 in one go. **Loopback done 2026-12-29**, at 48 kHz. Scope row 36 for spikes at
     the output's edges.

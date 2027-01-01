@@ -54,7 +54,7 @@ SHIFT = 48                  # samples: a peak further than this from D_FILTER sh
 HEAD = struct.Struct("<4s 2I 2BH I 3f 4I 28s 28s 24x")
 BAND = struct.Struct("<4B 3f")
 assert HEAD.size == 128
-BACKUP_HEAD = struct.Struct("<4s 4I")       # number of sets, then input, set, bypass
+BACKUP_HEAD = struct.Struct("<4s 4I")       # number of sets, then input, set, switches: b0 bypass, b1 auto idle
 
 
 class SetError(ValueError):
@@ -155,18 +155,20 @@ def decode(data: bytes) -> dict:
 
 
 def encode_backup(sets: dict[int, bytes], saved: tuple = (1, 0, 0)) -> bytes:
-    """sets: number -> file; saved: input, set, bypass."""
-    data = BACKUP_HEAD.pack(b"EQB1", len(sets), *map(int, saved))
+    """sets: number -> file; saved: input, set, bypass, and auto idle if it is on."""
+    data = BACKUP_HEAD.pack(b"EQB1", len(sets), *map(int, saved[:2]), sum(int(x) << i for i, x in enumerate(saved[2:])))
     for n, x in sets.items():
         data += struct.pack("<2I", n, len(x) // 4) + x
     return data + struct.pack("<I", zlib.crc32(data))
 
 
 def decode_backup(data: bytes) -> tuple[dict[int, bytes], tuple]:
+    """(number -> file, what is saved: input, set, bypass, auto idle)"""
     if len(data) < BACKUP_HEAD.size + 4 or data[:4] != b"EQB1" or \
             zlib.crc32(data[:-4]) != struct.unpack("<I", data[-4:])[0]:
         raise SetError("no backup of the box, or it is damaged")
-    _, n, *saved = BACKUP_HEAD.unpack_from(data)
+    _, n, *saved, switches = BACKUP_HEAD.unpack_from(data)
+    saved += [switches & 1, switches >> 1]
     sets, at = {}, BACKUP_HEAD.size
     for _ in range(n):
         k, words = struct.unpack_from("<2I", data, at)

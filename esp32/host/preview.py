@@ -150,7 +150,7 @@ class Box:
                 made_up(3, "magnitude-only", "room-min", mag, ROOM, -6.5, at),
                 made_up(4, "flat-like-room-B", "flat", self.FLAT, ([], []), -6.5)]
         self.sets = {s["id"]: s for s in made}         # by number; 0 is "Default"
-        self.now = {"input": 1, "set": 1, "bypass": False}      # what was chosen
+        self.now = {"input": 1, "set": 1, "bypass": False, "auto_idle": False}      # what was chosen
         self.saved = None
         self.slots, self.slot = [1, 0], 0
         self.crcs = {n: self.crc(n) for n in self.slots}        # also of a set that has been deleted since
@@ -176,6 +176,8 @@ class Box:
                               slots=[{"set": n if self.find(n) else None, "crc": None if n is None else self.crcs[n]} for n in self.slots])
             st["fpga"]["eq"].update(bypass=self.now["bypass"], commits=self.commits)
             st["fpga"]["mute"].update(on=self.mute, by_reset=False)
+            idle = self.now["auto_idle"] and not st["fpga"]["rx"]["locked"]     # at once, not after a minute
+            st["fpga"]["toslink"] = {"auto_idle": self.now["auto_idle"], "idle": idle}
 
     def load(self, n: int) -> None:
         """Into the spare slot, unless it is there, and switch."""
@@ -242,18 +244,18 @@ class Box:
                 return 400, {"error": str(e)}
             self.sets, self.saved = {int(n): s for n, s in new["sets"].items()}, new["saved"]
             self.slots = [None, None]
-            self.apply(self.saved or {"input": 1, "set": 0, "bypass": False})
+            self.apply(self.saved or {"input": 1, "set": 0, "bypass": False, "auto_idle": False})
             if 0 not in self.slots:
                 self.slots[1 - self.slot], self.crcs[0] = 0, self.crc(0)
             return 0, {}
         if method == "GET":
             return None
-        if kind in ("bypass", "mute", "input"):
+        if kind in ("bypass", "mute", "input", "auto_idle"):
             value = json.loads(data)[kind]
             if kind == "mute":
                 self.mute = value
-            elif kind == "bypass":
-                self.now["bypass"] = value
+            elif kind != "input":
+                self.now[kind] = value
             else:
                 self.input = value
                 if value < 3:

@@ -119,7 +119,7 @@ static bool do_add(char *why) { return store(&s_a, why); }
 static bool do_replace(char *why) { return store(&s_b, why); }
 static bool do_rename(char *why) { return sets_rename(1, "renamed", why); }
 static bool do_delete(char *why) { return sets_delete(1, why); }
-static bool do_save(char *why) { return sets_save(&(saved_t){.input = 2, .set = 0, .bypass = true}, why); }
+static bool do_save(char *why) { return sets_save(&(saved_t){.input = 2, .set = 0, .bypass = true, .auto_idle = true}, why); }
 static bool do_start(char *why) { return sets_start(why); }
 
 static const struct { const char *name; bool (*fn)(char *why); } CHANGES[] = {
@@ -134,7 +134,7 @@ static void snapshot(char out[1024], bool whole)
     saved_t s = {0};
     const bool saved = sets_saved(&s, why);
     if (!saved && why[0]) die("what is saved can't be read: %s", why);
-    size_t n = (size_t)sprintf(out, "saved %d: %d %d %d;", saved, s.input, s.set, s.bypass);
+    size_t n = (size_t)sprintf(out, "saved %d: %d %d %d %d;", saved, s.input, s.set, s.bypass, s.auto_idle);
     const int k = sets_list(all);
     for (int i = 0; i < k; i++) {
         n += (size_t)sprintf(&out[n], " %d %s %08x", all[i]->id, all[i]->name, (unsigned)all[i]->crc);

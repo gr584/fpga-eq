@@ -1,7 +1,8 @@
 -- Cmod A7-35T (xc7a35tcpg236-1) top level: clocks (cmoda7_clock) + eq_board_core +
 -- output serializers and registers (docs/cmoda7-board.md): S/PDIF in from the optical
 -- input (DIP pin 36), the coax input (DIP pin 21) or the internal test generator ->
--- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on DIP pins 39 and 43, plus two UART
+-- receiver + ASRC + EQ -> S/PDIF out (48 kHz) on DIP pins 39 (optical; with auto idle
+-- off after a minute without lock on the selected input) and 43 (coax; always on), plus two UART
 -- command ports (USB and the XIAO ESP32C6 control port) that both receive the status
 -- records.
 --
@@ -112,9 +113,9 @@ architecture rtl of cmoda7_top is
   signal pwm       : unsigned(7 downto 0) := (others => '0');
   signal rgb       : std_logic_vector(2 downto 0) := (others => '0');   -- r, g, b; 1 = on
 
-  -- S/PDIF: 4 bits per clock to both serializers. UART: one register per pin so each
+  -- S/PDIF: 4 bits per clock to each serializer. UART: one register per pin so each
   -- can sit in its pin's IOB; KEEP stops synthesis from merging the equal pairs.
-  signal spdif_o4           : std_logic_vector(3 downto 0);
+  signal spdif_o4, spdif_p4 : std_logic_vector(3 downto 0);   -- coax, optical
   signal txd                : std_logic;
   signal utx_reg, ctx_reg   : std_logic := '1';
   -- LD1 off, the RGB LED off (low = on) until the clock runs
@@ -140,7 +141,7 @@ begin
       clk => clk, rst => rst, uart_rxd => uart_rxd, ctl_rxd => ctl_rxd, txd => txd,
       btn_n => not btn,
       spdif_in1 => spdif_in1, spdif_in2 => spdif_in2, spdif_out => open,
-      spdif_out4 => spdif_o4, led => led, sens => sens,
+      spdif_out4 => spdif_o4, spdif_opt4 => spdif_p4, led => led, sens => sens,
       snap => snap, tst_go => tst_go, tst_len => tst_len);
 
   u_bufg12 : BUFG port map (I => clk12m, O => clk12);
@@ -154,10 +155,13 @@ begin
       vauxp4 => vauxp4, vauxn4 => vauxn4, vauxp12 => vauxp12, vauxn12 => vauxn12,
       sens => sens);
 
-  -- S/PDIF outputs: one OSERDESE2 per pin, 4:1 SDR, D1 sent first.
+  -- S/PDIF outputs: one OSERDESE2 per pin, 4:1 SDR, D1 sent first. With auto idle the optical
+  -- one goes dark (low) a minute after the selected input lost its lock (eq_board_core).
   g_ser : for i in 1 to 2 generate
     signal oq : std_logic;
+    signal d  : std_logic_vector(3 downto 0);
   begin
+    d <= spdif_p4 when i = 1 else spdif_o4;
     u_oser : OSERDESE2
       generic map (
         DATA_RATE_OQ => "SDR", DATA_RATE_TQ => "SDR", DATA_WIDTH => 4,
@@ -166,7 +170,7 @@ begin
         OQ => oq, OFB => open, TQ => open, TFB => open,
         SHIFTOUT1 => open, SHIFTOUT2 => open, TBYTEOUT => open,
         CLK => clk_ser, CLKDIV => clk, RST => rst, OCE => '1',
-        D1 => spdif_o4(0), D2 => spdif_o4(1), D3 => spdif_o4(2), D4 => spdif_o4(3),
+        D1 => d(0), D2 => d(1), D3 => d(2), D4 => d(3),
         D5 => '0', D6 => '0', D7 => '0', D8 => '0',
         SHIFTIN1 => '0', SHIFTIN2 => '0',
         T1 => '0', T2 => '0', T3 => '0', T4 => '0', TBYTEIN => '0', TCE => '0');

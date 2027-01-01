@@ -542,18 +542,23 @@ bool sets_start(char why[SETS_WHY])
 
 /* ---- what is saved ---------------------------------------------------------------------------------- */
 
-/* MAGIC, input, set, bypass, the checksums of the set's EQ and FIR (for sets_saved()), CRC-32 of these */
+/* MAGIC, input, set, switches (b0 bypass, b1 auto idle), the checksums of the set's EQ and FIR (for sets_saved()), CRC-32 of these */
 #define SAVED_WORDS 7
+
+static uint32_t switches_of(const saved_t *s)
+{
+    return (uint32_t)s->bypass | (uint32_t)s->auto_idle << 1;
+}
 
 static bool take_saved(const uint32_t w[3], saved_t *s)
 {
-    *s = (saved_t){.input = (uint8_t)w[0], .set = (uint8_t)w[1], .bypass = w[2]};
-    return (w[0] == FPGA_INPUT_OPTICAL || w[0] == FPGA_INPUT_COAX) && w[1] <= SETS_MAX && w[2] <= 1;
+    *s = (saved_t){.input = (uint8_t)w[0], .set = (uint8_t)w[1], .bypass = w[2] & 1, .auto_idle = w[2] & 2};
+    return (w[0] == FPGA_INPUT_OPTICAL || w[0] == FPGA_INPUT_COAX) && w[1] <= SETS_MAX && w[2] <= 3;
 }
 
 static bool write_saved(char dir, const saved_t *s, uint32_t eq_crc, uint32_t fir_crc, char *why)
 {
-    uint32_t w[SAVED_WORDS] = {MAGIC_SAVED, s->input, s->set, s->bypass, eq_crc, fir_crc}, back[SAVED_WORDS] = {0};
+    uint32_t w[SAVED_WORDS] = {MAGIC_SAVED, s->input, s->set, switches_of(s), eq_crc, fir_crc}, back[SAVED_WORDS] = {0};
     w[SAVED_WORDS - 1] = fpga_eq_crc(w, SAVED_WORDS - 1);
     char tmp[PATH_LEN], path[PATH_LEN];
     new_path(tmp, dir);
@@ -901,7 +906,7 @@ bool sets_delete(int id, char why[SETS_WHY])
 
 /* ---- backup ------------------------------------------------------------------------------------------------------ */
 
-/* Words: MAGIC, number of sets, what is saved (input, set, bypass); then per set its number, its length in
+/* Words: MAGIC, number of sets, what is saved (input, set, switches as in saved.cfg); then per set its number, its length in
  * words and its file; at the end the CRC-32 of all before it. */
 enum { IN_HEAD, IN_ID, IN_LENGTH, IN_SET, IN_CRC, IN_END };
 
@@ -1001,7 +1006,7 @@ bool sets_export(sets_put_fn put, void *ctx)
         n += s_set[id].name[0] != '\0';
     }
     crc_put_t p = {.put = put, .ctx = ctx};
-    const uint32_t head[5] = {MAGIC_BACKUP, n, s.input, s.set, s.bypass};
+    const uint32_t head[5] = {MAGIC_BACKUP, n, s.input, s.set, switches_of(&s)};
     if (!put_with_crc(head, sizeof head, &p) || !walk(put_with_crc, &p, why)) {
         return false;
     }

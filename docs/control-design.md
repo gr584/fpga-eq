@@ -158,7 +158,8 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 4. FPGA side
 
 The second command port (2026-12-04) and the EQ commands (2026-12-05) are **built**.
-The letters in use are `I R U T B C M N G W F L S E K` and `A D X Y H J Z` for the EQ (`H J Z`, the
+The letters in use are `I R U T B C M N G W F L S E K P O`, `i` (auto idle, 2027-01-01; lower case, as
+the capitals are used up) and `A D X Y H J Z` for the EQ (`H J Z`, the
 FIR's, since 2026-12-27; `V`, the
 sensor packet, is gone and now rejected); the test suite uses `Q` as
 its example of a rejected letter, so `Q` stays unused.
@@ -299,12 +300,13 @@ plays nothing: it selects input 1, with the bypass on, and is **muted until some
 (user decision, 2026-12-28; [uart-link.md](uart-link.md#commands)). The XIAO brings the settings back
 and unmutes last.
 
-**The settings** are three: the input, the filter set and the bypass.
+**The settings** are four: the input, the filter set, the bypass and, since 2027-01-01,
+[auto idle](optical-board.md#switched-off-without-an-input) of the optical output (off by default).
 
 | Action | Effect | Writes flash |
 |---|---|---|
-| **Apply** (set, input, bypass: each on its own) | sent to the FPGA and kept in the XIAO's RAM | no |
-| **Save** | stores all that is applied, in one: the set's number, input and bypass | yes, only if something changed |
+| **Apply** (set, input, bypass, auto idle: each on its own) | sent to the FPGA and kept in the XIAO's RAM | no |
+| **Save** | stores all that is applied, in one: the set's number, input, bypass and auto idle | yes, only if something changed |
 | **Restore** | applies what is saved | no |
 | **Export** | downloads all sets and what is saved as one file | no |
 | **Import** | replaces everything on the box with such a file ([filter-sets.md](filter-sets.md#6-export-and-import)) | yes |
@@ -317,7 +319,7 @@ and unmutes last.
   sends what was last *applied*, not what was saved, so that a loss
   does not undo adjustments that are not saved yet.
 - **How it knows:** the status record says that the mute is the reset's (byte 3 b3). As long as it
-  does, the XIAO sends what differs (input, FIR, EQ with its warm-up, tap), waits for the end of each
+  does, the XIAO sends what differs (input, auto idle, FIR, EQ with its warm-up, tap), waits for the end of each
   crossfade, checks a whole record, and only then sends `M`. If anything fails it tries again, and
   the box stays silent; the Mute button still unmutes it. There is no time limit after which the
   FPGA would sound by itself: without the XIAO the box has no control anyway. With the sound on again it loads

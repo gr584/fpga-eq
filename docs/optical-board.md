@@ -64,6 +64,29 @@ steady and an hour of Wi-Fi load in turn; FPGA build 172df19-dirty, XIAO firmwar
   server). The other 46,659 polls were answered, half of them within 59 ms, the slowest in 7 s. In the hours of load
   2 requests failed, over 1,034 MB fetched.
 
+### Switched off without an input
+
+**Auto idle** (2027-01-01) spares U202's LED. When it is on, the FPGA holds DIP pin 39 low once the
+selected input's receiver has been unlocked for one minute without a break, and sends again as soon
+as it locks (`rtl/common/idle_off.vhd`, in `eq_board_core`; `G_OPT_OFF_MS`). Silence on a locked
+input changes nothing, so pauses never switch it off. Switched on without an input, the minute starts
+then; switched off, the output comes back at once. The coax output always runs.
+
+It is **off by default**, in the FPGA after every reset (command `i`, [uart-link.md](uart-link.md#commands))
+and on the XIAO until somebody switches it on and saves it: it is a setting like the input
+([control-design.md](control-design.md#apply-save-restore-and-mute)). The page has the switch and shows
+the output as "on" or "idle"; the status record has both in byte 3, and `host/selftest.py --monitor`
+prints `auto idle` and `optical out IDLE`.
+
+Tested on the board 2027-01-01, before it could be switched off: dark 59.99 s after the input's
+signal stopped (the VT1708S on input 1), on again with the lock, and the user saw the light go out.
+
+With auto idle on, in a loopback (U202 to U201, input 1) the box locks to its own output, so once that is off it
+cannot come back by itself: select input 3, which locks, then input 1 within a minute, with the
+cable plugged in.
+
+### Pins, supply and parts
+
 The resistor figures below are our estimates.
 
 | Module pin (looking into the port, pins down) | U201, FCR684205R (receiver, black shutter) | U202, FCR684205T (transmitter, grey shutter) |
@@ -373,7 +396,7 @@ Watch out for:
   0.1 s while the FPGA loads its flash image: 1.15 MB over 4-bit SPI at 33 MHz, our
   estimate) or under an image that leaves its pin undriven; harmless either way. In
   normal operation the port glows red at about half brightness, because the output
-  always sends frames.
+  sends frames (with [auto idle](#switched-off-without-an-input) until a minute without an input).
 - **Unverified:** the datasheet's table names no supply voltage, so the light output at
   3.3 V is not known separately. The optical loopback
   ([Tests on the host](#tests-on-the-host)) checks it in practice.
@@ -487,7 +510,8 @@ Planned, with the board built (the steps are in the Cmod A7's
    0.5 V: change R201 ([above](#r201-on-the-cmod-a7)).
 3. **Optical loopback, input 1:** a TOSLINK cable (0.2 m or longer) from U202 to U201;
    `uv run python host/selftest.py --input 1 --no-audio` selects input 1 and checks lock
-   and receiver errors. The transmitter always sends frames (zeros while muted), so the
+   and receiver errors. The transmitter sends frames (zeros while muted; with
+   [auto idle](#switched-off-without-an-input) select input 3 first), so the
    receiver locks to the design's own 48 kHz output: LD1 lights and the RGB LED turns
    steady green ([cmoda7/README.md](../cmoda7/README.md#leds-and-button)). This proves
    U202, the fibre, U201 and W201 in one go.
