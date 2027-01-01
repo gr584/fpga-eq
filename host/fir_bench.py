@@ -56,7 +56,7 @@ from model import eq_iir as iir  # noqa: E402
 from model import fir_coef as fc  # noqa: E402
 from model import testgen_model as tm  # noqa: E402
 from model.eq_fast import FastChain, White  # noqa: E402
-from model.eq_fir import (CHAIN, D_RESET, DLY, DRY, F0, F1, FIR_ONLY, KEEP, N_TAPS)  # noqa: E402
+from model.eq_fir import (CHAIN, D_FILTER, DLY, DRY, F0, F1, FIR_ONLY, KEEP, N_TAPS)  # noqa: E402
 
 FS = 48000
 XIAO = "eq.local"
@@ -87,10 +87,11 @@ def fir_cmds(bank: int, ma, mb) -> Cmds:
     return [("H", bank), *(("J", x) for x in w), ("Z", fc.fir_crc(bank, w))]
 
 
-def eq_cmds(ea, eb, path=(KEEP, 0, 0), clear: bool = True, fade: int = 10, warm: int = 0) -> Cmds:
-    """An EQ upload with its commit; warm in units of 16 samples."""
+def eq_cmds(ea, eb, path=(KEEP, 0, 0), clear: bool = True, fade: int = 10, warm: int = 0,
+            load: bool = False) -> Cmds:
+    """An EQ upload with its commit; warm in units of 16 samples. load: without switching to it."""
     img = iir.bank_image(ea, eb, path=path)
-    return [("A", iir.start_data(clear, fade, warm)), *(("D", x) for x in img),
+    return [("A", iir.start_data(clear, fade, warm, load)), *(("D", x) for x in img),
             ("X", iir.bank_crc(img))]
 
 
@@ -156,16 +157,18 @@ class Follower:
         c.run_fast(*np.zeros((2, 4), int))      # past the reset's first samples
         c.iir.cur_bank = c.iir.nxt_bank = st.eq_bank
         c.iir.cur_bypass = c.iir.nxt_bypass = st.tap
-        c.iir.committed = [st.eq_commits > 0] * 2
+        c.ctl.crcs = list(st.slot_crc)
+        c.iir.committed = [x != 0 for x in st.slot_crc]
         c.iir.valid = [True, True]              # both at rest
         c.ctl.src[st.eq_bank], c.ctl.d[st.eq_bank] = st.src, [st.d_a, st.d_b]
         flat = iir.ChannelEq()
-        self.quiet(eq_cmds(flat, flat, (DLY, D_RESET, D_RESET), fade=0))
+        for _ in range(2):                      # into both slots: what was in them is not known
+            self.quiet(eq_cmds(flat, flat, (DLY, D_FILTER, D_FILTER), fade=0))
         self.quiet([("Y", fc.tap_data(CHAIN))])
         self.link.send("C")                     # only now: what played before may have saturated
         self.taps = [None, None]
         for k in (0, 1):
-            self.load(k, *([0] * D_RESET + [1 << 16],) * 2)
+            self.load(k, *([0] * D_FILTER + [1 << 16],) * 2)
         self.check_status()
 
     def quiet(self, cmds: Cmds) -> None:
@@ -177,6 +180,10 @@ class Follower:
         self.status()
         y = self.model.run_fast(*np.zeros((2, 1 << 12), int))
         assert not np.any(y) and not self.model.ctl.change
+
+    def quiet_switch(self, slot: int) -> None:
+        """To the other slot with the dry tap on, both with a dry gain and a delay of their own."""
+        self.change([("V", pr.switch_data(slot))], f"to slot {slot}, bypassed")
 
     def load(self, bank: int, ma, mb) -> None:
         """A FIR into a bank that is not in use: nothing to hear."""
@@ -311,7 +318,7 @@ class Follower:
         u32 = lambda v: v & 0xFFFFFFFF          # noqa: E731
         checks = {
             "path": (st.eq_bank, st.src, st.d_a, st.d_b, st.tap) == (bank, src, d_a, d_b, tap),
-            "EQ checksum": st.eq_crc == c.crc, "commits": u32(st.eq_commits - b.eq_commits) == c.commits,
+            "the slots' checksums": st.slot_crc == tuple(c.crcs), "commits": u32(st.eq_commits - b.eq_commits) == c.commits,
             "FIR banks": (st.fir_valid, st.fir_crc) == (tuple(c.fvalid), tuple(c.fcrc)),
             "seals": u32(st.fir_seals - b.fir_seals) == c.seals,
             "uploads closed": not st.eq_open and not st.fir_open,
@@ -471,7 +478,7 @@ def tap_readback(f: Follower, chk) -> None:
         for k in (0, 1):                                # (the other bank is then in use)
             m = [make(10 * k + ch + 1) for ch in (0, 1)]
             f.load(k, *m)
-            f.quiet(eq_cmds(iir.ChannelEq(), iir.ChannelEq(), (F0 + k, D_RESET, D_RESET), fade=0))
+            f.quiet(eq_cmds(iir.ChannelEq(), iir.ChannelEq(), (F0 + k, D_FILTER, D_FILTER), fade=0))
             f.quiet([("Y", fc.tap_data(FIR_ONLY))])
             link.send("P", 129)
             f0 = f.rec.frames()
@@ -547,6 +554,37 @@ def changes(f: Follower, chk, xiao: str) -> None:
     chk(True, f.end())
 
 
+def slots(f: Follower, chk) -> None:
+    """Two loaded slots: to and fro with no upload. The second is loaded in silence, so that it doesn't matter
+    at which sample its filters start."""
+    rng = random.Random(2)
+    e = [random_eq(rng, n) for n in (32, 32, 9, 32)]
+    f.begin()
+    for k in (0, 1):
+        f.load(k, shaped_taps(rng), small_taps(5 + k))
+        f.quiet(eq_cmds(e[2 * k], e[2 * k + 1], (F0 + k, 0, 0), warm=100, load=k == 1))
+    f.link.pump(2048 / FS)                      # (the warm-up is over)
+    f.start()
+
+    def step(what: str, cmds: Cmds) -> None:
+        at = f.change(cmds, what)
+        chk(True, f"{what}: begins {at / FS * 1e3:.0f} ms after the command, equal to the model throughout")
+
+    for n, fade in enumerate((10, 10, 0, 5)):
+        to = 1 - f.model.iir.cur_bank
+        step(f"to slot {to} over {1 << fade} samples", [("V", pr.switch_data(to, fade))])
+    here = f.model.iir.cur_bank
+    f.refused([("V", pr.switch_data(here))], "a switch to the active slot", 1)
+    step("bypass", [("Y", fc.tap_data(DRY, 10))])
+    f.quiet_switch(1 - here)
+    step("and off, in the other slot", [("Y", fc.tap_data(CHAIN, 10))])
+    k = next(k for k in (0, 1) if not f.model.ctl.fir_in_use(k))
+    f.load(k, small_taps(9), small_taps(8))
+    f.refused([("V", pr.switch_data(here))], "a switch to a slot whose FIR was replaced", 1)
+    chk(True, "switches to the active slot and to an emptied one refused, the sound unchanged")
+    chk(True, f.end())
+
+
 def bench(link: stt.Link, rec, xiao: str = XIAO) -> bool:
     """The whole bench; leaves the path flat and bypassed and the generator silent."""
     print("== FIR: the recording against the model, bit for bit")
@@ -558,7 +596,7 @@ def bench(link: stt.Link, rec, xiao: str = XIAO) -> bool:
         ok &= bool(cond)
 
     f = Follower(link, rec)
-    for part in (lambda: tap_readback(f, chk), lambda: changes(f, chk, xiao)):
+    for part in (lambda: tap_readback(f, chk), lambda: changes(f, chk, xiao), lambda: slots(f, chk)):
         try:
             part()
         except (Mismatch, NoRecording) as e:
@@ -605,6 +643,9 @@ def random_round(f: Follower, rng: random.Random, xiao: str) -> str:
         new = rng.choice([t for t in (CHAIN, DRY, FIR_ONLY) if t != tap])
         f.change([("Y", fc.tap_data(new, rng.randrange(16)))], f"tap {tap} -> {new}")
         return "tap"
+    if r < 0.38 and f.model.iir.committed[1 - f.model.iir.cur_bank]:
+        f.change([("V", pr.switch_data(1 - f.model.iir.cur_bank, rng.randrange(15)))], "back to the other slot")
+        return "other slot"
     ea, eb = random_eq(rng), random_eq(rng)
     fade, warm = rng.randrange(15), warm_for(rng, ea, eb)
     if r < 0.45:

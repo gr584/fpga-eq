@@ -11,7 +11,7 @@ FPGA -> hosts packets:
 
 CRC-16/CCITT-FALSE (poly 0x1021, init 0xFFFF, MSB first) over type..payload.
 
-The only type is the status record 'T' (0x54), format 11, len 228 (Status, Sensors; the
+The only type is the status record 'T' (0x54), format 12, len 232 (Status, Sensors; the
 layout is RECORD below), sent every 1024 outputs (21.3 ms) and after each 'T' command (then
 flagged `requested`). All its fields are from the same instant. A 'T' that arrives while
 a record is being sent is answered by the next one, right behind it; several such 'T's
@@ -74,8 +74,9 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
   other kind (0 was the retired MAX1000's EQ) eq_bank_words() is 0 and no upload is made.
   After configuration and after every reset the tap is dry and no bank is committed: the
   first 'X' needs an 'A' with clear, and 'Y' takes only the dry tap before it.
-    'A' start an upload into the bank not in use; d0 bit 0 = restart the filters (clear)
-        when it goes live, d bits 7..4 = crossfade code (2^code samples), bits 31..16 =
+    'A' start an upload into the spare slot (the bank not in use), which it empties; d0 bit 0 =
+        restart the filters (clear) when it goes live, bit 1 = load only: the 'X' doesn't switch
+        to it; d bits 7..4 = crossfade code (2^code samples), bits 31..16 =
         warm-up (x 16 samples) (model.eq_iir.start_data); 'A' is rejected while a change
         runs (eq_change)
     'D' d = the next coefficient word; a whole bank is eq_bank_words() words in address
@@ -86,13 +87,16 @@ errors count in cmd_bad; frames with a good checksum count per port (frames_p1/_
         matches and no change runs, otherwise it is rejected and nothing changes. Rejected
         too: a source that is an invalid FIR bank, a delay of N taps or more, and without
         clear another source or delay, or a current bank that is not committed
+    'V' d bit 0 = the slot to play, bits 7..4 = crossfade code (switch_data()): at once, or as soon
+        as a slot that was only loaded has run for its warm-up; rejected while a change runs,
+        for the active slot and for an empty one
     'Y' d bits 1..0 = tap: TAP_CHAIN (FIR and IIR), TAP_DRY (the bypass: the input D samples
         later, times the dry gain word; after reset), TAP_FIR (the IIR bypassed); d bits
         7..4 = crossfade code; rejected while a change runs, for tap 3, and for any tap but
         TAP_DRY while the current bank is not committed
   FIR (fir_upload() builds the frames), one upload at a time for both ports:
     'H' d = bank, 0 F0 or 1 F1: open an upload into it and mark it invalid; closes an open
-        EQ upload; rejected while the bank is in use
+        EQ upload and empties the spare slot if that uses the bank; rejected while the bank is in use
     'J' d = the next word of the taps (model.fir_coef.fir_image(): 18 bits each, channel A's,
         then B's; 9216 words for 8192 taps); rejected (and the upload closed) without an
         open upload or beyond the bank
@@ -110,7 +114,7 @@ from dataclasses import dataclass, field
 
 SYNC = b"\xA5\x5A"
 T_STATUS = 0x54
-ST_VERSION = 11
+ST_VERSION = 12
 # The payload of a status record (little-endian; layout with its meaning: docs/uart-link.md
 # "Record format", rtl/system/eq_board_core.vhd p_star; from `sensors` on:
 # cmoda7/rtl/cmoda7_sensors.vhd). 5s, 3s: 40- and 24-bit integers.
@@ -125,23 +129,23 @@ RECORD = struct.Struct("<"
                        "4H"     # 64 k_a, k_b, sweep lo, hi
                        "3s"     # 72 sweep step
                        "B"      # 75 EQ size and kind
-                       "2I"     # 76 EQ CRC-32, EQ commits
-                       "2B"     # 84 path, FIR banks and latency
-                       "3H"     # 86 taps per channel, D_A, D_B
-                       "3I"     # 92 CRC-32 of F0 and F1, FIR seals
-                       "4I"     # 104 peaks: input A, B, output A, B
-                       "2I"     # 120 samples with a saturated output, node
-                       "H2BH"   # 128 generator: gap, sequence, sequences started, pattern
-                       "2B"     # 134 sensors: flags, gate (log2)
-                       "4H"     # 136 temperature, DIP 16, lock tests, readings
-                       "8H"     # 144 lowest, highest: DIP 15, VCCINT, VCCAUX, VCCBRAM
-                       "4I"     # 160 sums, in the same order
-                       "2I"     # 176 cycles of the 12 MHz, of CFGMCLK
-                       "3I"     # 184 build, uptime, since reset
-                       "3I"     # 196 losses, watchdog, longest time unlocked
-                       "4I2H")  # 208 a lock loss: number, uptime, ticks, time; watchdog, flags
+                       "3I"     # 76 CRC-32 of slot 0 and 1, EQ commits
+                       "2B"     # 88 path, FIR banks and latency
+                       "3H"     # 90 taps per channel, D_A, D_B
+                       "3I"     # 96 CRC-32 of F0 and F1, FIR seals
+                       "4I"     # 108 peaks: input A, B, output A, B
+                       "2I"     # 124 samples with a saturated output, node
+                       "H2BH"   # 132 generator: gap, sequence, sequences started, pattern
+                       "2B"     # 138 sensors: flags, gate (log2)
+                       "4H"     # 140 temperature, DIP 16, lock tests, readings
+                       "8H"     # 148 lowest, highest: DIP 15, VCCINT, VCCAUX, VCCBRAM
+                       "4I"     # 164 sums, in the same order
+                       "2I"     # 180 cycles of the 12 MHz, of CFGMCLK
+                       "3I"     # 188 build, uptime, since reset
+                       "3I"     # 200 losses, watchdog, longest time unlocked
+                       "4I2H")  # 212 a lock loss: number, uptime, ticks, time; watchdog, flags
 LEN_STATUS = RECORD.size
-assert LEN_STATUS == 228
+assert LEN_STATUS == 232
 LEN_MAX = 255           # what the length byte can say: other formats are counted, not skipped
 EQ_KIND_A7 = 1          # status eq_kind: the Cmod A7's EQ (0 was the retired MAX1000's)
 BAUD = 1_000_000
@@ -177,6 +181,11 @@ MUTE_FADE = 10          # 1024 samples, 21.3 ms: what the XIAO sends (MUTE_FADE 
 def mute_data(on: bool, fade: int = MUTE_FADE) -> int:
     """'M' value: mute on or off, faded over 2^fade samples."""
     return int(on) | fade << 4
+
+
+def switch_data(slot: int, fade: int = 10) -> int:
+    """'V' value: play this slot, crossfaded over 2^fade samples."""
+    return slot | fade << 4
 
 
 def sine_inc(f: float, fs: float) -> int:
@@ -315,13 +324,13 @@ class Status:
     sw_lo: int             # sweep edges, Q5.11
     sw_hi: int
     sw_count: int          # sweeps started, mod 256
-    eq_crc: int            # CRC-32 of the active bank's upload (0: none since reset)
+    slot_crc: tuple        # CRC-32 of slot 0's, slot 1's upload (0: empty)
     eq_commits: int        # EQ commits accepted
     eq_stage_log2: int     # log2 of the EQ's biquads per channel
     eq_kind: int           # EQ_KIND_A7, the only one
     late: bool             # a late sample of the resampler was seen ('C' clears it)
     tap: int               # TAP_*
-    eq_bank: int           # EQ active coefficient bank
+    eq_bank: int           # the active slot
     eq_change: bool        # a crossfaded change is pending or running
     src: int               # SRC_*
     eq_open: bool          # an EQ upload is open
@@ -349,10 +358,10 @@ class Status:
 
     @classmethod
     def parse(cls, seq: int, p: bytes) -> "Status":
-        """Parse the payload of a format 11 record."""
+        """Parse the payload of a format 12 record."""
         (version, flags, rates, inp, clk_hz, out_count, period, par, frm, rxu, tru, fr1, fr2,
          ok, bad, cs, gen, atten, sw_count, ui_inc, f_inc, k_a, k_b, sw_lo, sw_hi, step,
-         eq_size, eq_crc_, commits, path, fir, taps, d_a, d_b, crc0, crc1, seals,
+         eq_size, slot0, slot1, commits, path, fir, taps, d_a, d_b, crc0, crc1, seals,
          in_a, in_b, out_a, out_b, out_sat, node_sat, gap, seq_state, seq_count, pattern,
          sflags, gate_log2, *sens) = RECORD.unpack(p)
         sensors = None
@@ -382,7 +391,7 @@ class Status:
             atten=atten, sw_count=sw_count, ui_inc=ui_inc, f_inc=f_inc, k_a=k_a, k_b=k_b,
             sw_lo=sw_lo, sw_hi=sw_hi, sw_step=int.from_bytes(step, "little"),
             eq_stage_log2=eq_size & 7, eq_kind=(eq_size >> 3) & 1,
-            eq_crc=eq_crc_, eq_commits=commits,
+            slot_crc=(slot0, slot1), eq_commits=commits,
             late=bool(flags & 0x80),
             tap=path & 3, eq_bank=(path >> 2) & 1, eq_change=bool(path & 8),
             src=(path >> 4) & 3, eq_open=bool(path & 0x40), fir_open=bool(path & 0x80),
@@ -393,6 +402,11 @@ class Status:
             seq_loud=bool(seq_state & 0x10), seq_count=seq_count, seq_pattern=pattern,
             sensors=sensors,
         )
+
+    @property
+    def eq_crc(self) -> int:
+        """CRC-32 of the active slot's upload (0: none since reset)."""
+        return self.slot_crc[self.eq_bank]
 
     @property
     def eq_bypass(self) -> bool:
@@ -458,7 +472,7 @@ class Status:
                 f"out {self.out_count} eq {'A7' if self.eq_kind == EQ_KIND_A7 else '?'}/"
                 f"{1 << self.eq_stage_log2} tap {TAP_NAME.get(self.tap, '?')} "
                 f"source {SRC_NAME.get(self.src, '?')} D {self.d_a}/{self.d_b} "
-                f"bank {self.eq_bank} crc {self.eq_crc:08x} commits {self.eq_commits} "
+                f"slot {self.eq_bank} crc {self.slot_crc[0]:08x}/{self.slot_crc[1]:08x} commits {self.eq_commits} "
                 f"peak in {peaks[0]} out {peaks[1]} dBFS"
                 + (f" SATURATED out {self.out_sat} node {self.node_sat}"
                    if self.out_sat or self.node_sat else "")

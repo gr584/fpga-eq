@@ -1,15 +1,20 @@
 -- Command layer of the EQ chain (rtl/eq/eq_fir.vhd, rtl/eq/eq_iir.vhd): uploads into the
 -- IIR's shadow bank and into a FIR bank, checked by a CRC-32; commits, which start a
--- crossfaded switch of the whole path; tap changes.
+-- crossfaded switch of the whole path; switches between two loaded slots; tap changes.
 -- Spec: docs/eq-fir-design.md sections 6 and 7, docs/eq-iir-design.md "Commands"; model:
 -- `ChainCtl` in model/eq_fir.py (the model wins).
 --
+-- A slot is an IIR bank with its source and delays. The active one plays; the other, the spare
+-- one, is loaded from the hand-over of its commit on, until an 'A', or an 'H' for the FIR bank
+-- that it uses, empties it. Both always run, so a loaded slot can be switched to at any time.
+--
 -- IIR bank and path:
 --   start    'A', data: bit 0 = restart the new bank cleared (else handoff: from the active
---            bank's history), bits 7..4 = fade code (crossfade over 2^code samples), bits
+--            bank's history), bit 1 = load only: the commit restarts the new bank but does
+--            not switch to it, bits 7..4 = fade code (crossfade over 2^code samples), bits
 --            31..16 = warm-up (x 16 samples): kept for the commit. Opens an upload: word
---            pointer 0, CRC restarted. Rejected (and any open upload closed) while a change
---            is pending or running.
+--            pointer 0, CRC restarted, the spare slot emptied. Rejected (and any open upload
+--            closed) while a change is pending or running.
 --   word     'D' (x NW), the next 32-bit word of the bank, NW = 2^(G_STAGE_LOG2 + 5): each
 --            coefficient RAM word (address ch & stage & k in the bank) as two words, low
 --            word first; the high word's bits 15..0 are the coefficient's bits 47..32,
@@ -24,6 +29,10 @@
 --            is not an invalid FIR bank, the delays (if a source is given) are below N, and
 --            for a handoff the current bank is committed and source and delays stay as they
 --            are. Always closes the upload.
+--   switch   'V', data: bit 0 = the slot to play, bits 7..4 = fade code. Rejected while a
+--            change is pending or running, for the active slot and for one that is not loaded.
+--            The tap stays. After a load only, its warm-up runs in `settle`; what is left of it
+--            (in units of 16 samples, rounded up) delays the crossfade.
 --   set_tap  'Y', data: bits 1..0 = tap (0 chain, 1 dry, 2 FIR only), bits 7..4 = fade code.
 --            Rejected while a change is pending or running, for tap 3, and for any tap but
 --            dry while the current bank is not committed.
@@ -31,7 +40,7 @@
 --   f_open   'H', data = bank 0 (F0) or 1 (F1), the other bits 0. Accepted if the bank is not
 --            in use: not the source of the current path nor of a change that waits or runs.
 --            The bank becomes invalid and an open IIR upload is closed, as it may name this
---            bank. In any case an open FIR upload ends.
+--            bank; the spare slot is emptied if it uses this bank. In any case an open FIR upload ends.
 --   f_word   'J', the next 32 bits of the tap stream: 18 bits per tap, LSB first, channel A's N
 --            taps, then channel B's; NF = 2N * 18 / 32 words. Rejected (and the upload
 --            closed) if none is open or all words are in.
@@ -50,7 +59,7 @@
 --
 -- Each strobe gives ok or bad one clock later. busy: a word is in work (33 clocks); no strobe
 -- while busy, and `data` must hold. After rst: no upload open, both FIR banks invalid, no bank
--- committed, both sources the delayed input with G_FIR_D, st_crc = 0.
+-- committed, both sources the delayed input with G_FIR_D, st_crc0 = st_crc1 = 0.
 --
 -- st_change: from the acceptance of a change to its end. The engine takes a request at its
 -- next sample and keeps sw_busy until the change is over, so at most one is ever on its
@@ -68,7 +77,7 @@ entity eq_ctl is
     G_STAGE_LOG2   : positive := 5;       -- as eq_iir
     G_FIR_SEG_LOG2 : positive := 10;      -- as eq_fir
     G_FIR_SEGS     : positive := 8;
-    G_FIR_D        : natural  := 1024     -- the delays after a reset
+    G_FIR_D        : natural  := 0        -- the delays after a reset
   );
   port (
     clk, rst   : in  std_logic;
@@ -77,6 +86,7 @@ entity eq_ctl is
     word       : in  std_logic;
     commit     : in  std_logic;
     set_tap    : in  std_logic;
+    switch     : in  std_logic;
     f_open     : in  std_logic;
     f_word     : in  std_logic;
     f_seal     : in  std_logic;
@@ -95,6 +105,8 @@ entity eq_ctl is
     sw_bank    : out std_logic;
     sw_tap     : out tap_t;
     sw_clear   : out std_logic;
+    sw_keep    : out std_logic;
+    sw_stay    : out std_logic;
     sw_warm    : out unsigned(15 downto 0);
     sw_fade    : out unsigned(3 downto 0);
     cw_en      : out std_logic;
@@ -107,7 +119,8 @@ entity eq_ctl is
     fw_data    : out fir_tap_t;
     -- status
     st_change  : out std_logic;                       -- a change is pending or running
-    st_crc     : out std_logic_vector(31 downto 0);   -- CRC of the active bank's upload
+    st_crc0    : out std_logic_vector(31 downto 0);   -- CRC of each slot's upload, 0: empty
+    st_crc1    : out std_logic_vector(31 downto 0);
     st_commits : out unsigned(31 downto 0);           -- accepted commits
     st_open    : out std_logic;                       -- an IIR upload is open
     st_fopen   : out std_logic;                       -- a FIR upload is open, into st_fbank
@@ -141,6 +154,7 @@ architecture rtl of eq_ctl is
   signal crc     : word_t := (others => '1');
   signal lo      : word_t := (others => '0');
   signal u_clear : std_logic := '0';                  -- the start's parameters
+  signal u_load  : std_logic := '0';
   signal u_fade  : unsigned(3 downto 0) := (others => '0');
   signal u_warm  : unsigned(15 downto 0) := (others => '0');
   signal u_src   : src_t := SRC_KEEP;                 -- the image's path words
@@ -173,7 +187,9 @@ architecture rtl of eq_ctl is
   signal rq_wait : std_logic := '0';
   signal req_r   : std_logic := '0';
   signal req_q   : std_logic := '0';                  -- sent, not yet seen in eng_busy
-  signal rq_bank : std_logic := '0';                  -- the latest: '1' a commit, '0' a tap
+  signal rq_bank : std_logic := '0';                  -- the latest: '1' a commit or a switch, '0' a tap
+  signal rq_keep : std_logic := '0';                  -- a switch to a loaded slot
+  signal rq_stay : std_logic := '0';                  -- a commit that only loads
   signal rq_tap  : tap_t := TAP_DRY;
   signal rq_clr  : std_logic := '0';
   signal rq_warm : unsigned(15 downto 0) := (others => '0');
@@ -183,7 +199,8 @@ architecture rtl of eq_ctl is
   signal rq_db   : unsigned(FIR_D_W - 1 downto 0) := (others => '0');
   signal chg     : std_logic;
 
-  signal act_crc : word_t := (others => '0');
+  signal settle  : unsigned(19 downto 0) := (others => '0');    -- samples left, of the spare slot
+  signal b_crc   : word_arr_t := (others => (others => '0'));   -- per slot; 0: empty
   signal commits : unsigned(31 downto 0) := (others => '0');
   signal seals   : unsigned(31 downto 0) := (others => '0');
   signal ok_r    : std_logic := '0';
@@ -215,6 +232,7 @@ begin
     variable same  : boolean;                         -- source and delays as they are
     variable good  : boolean;
     variable k     : src_t;
+    variable left  : unsigned(19 downto 0);
   begin
     if rising_edge(clk) then
       ok_r  <= '0';
@@ -228,11 +246,21 @@ begin
       end if;
 
       -- hand-over
+      if t_in = '1' and settle /= 0 then
+        settle <= settle - 1;
+      end if;
       if t_in = '1' and rq_wait = '1' then
         rq_wait <= '0';
         req_r   <= '1';
         req_q   <= '1';
         if rq_bank = '1' then
+          settle <= (others => '0');
+          if rq_keep = '1' then                       -- what is left after this sample, / 16
+            left    := settle + 14;
+            rq_warm <= left(19 downto 4);
+          elsif rq_stay = '1' then
+            settle <= rq_warm & "0000";
+          end if;
           src_r(1 - cur)       <= rq_src;
           d_r(2 * (1 - cur))     <= rq_da;
           d_r(2 * (1 - cur) + 1) <= rq_db;
@@ -281,9 +309,13 @@ begin
           ptr     <= (others => '0');
           crc     <= (others => '1');
           u_clear <= data(0);
+          u_load  <= data(1);
           u_fade  <= unsigned(data(7 downto 4));
           u_warm  <= unsigned(data(31 downto 16));
           ok_r    <= '1';
+          cmt(1 - cur)   <= '0';
+          b_crc(1 - cur) <= (others => '0');
+          settle         <= (others => '0');
         end if;
       end if;
 
@@ -336,17 +368,36 @@ begin
         if good then
           rq_wait <= '1';
           rq_bank <= '1';
+          rq_keep <= '0';
+          rq_stay <= u_load;
           rq_clr  <= u_clear;
           rq_fade <= u_fade;
           rq_warm <= u_warm;
           rq_src  <= v_src;
           rq_da   <= v_da;
           rq_db   <= v_db;
-          act_crc <= data;
+          b_crc(1 - cur) <= data;
           commits <= commits + 1;
           ok_r    <= '1';
         else
           bad_r <= '1';
+        end if;
+      end if;
+
+      if switch = '1' then
+        if chg = '1' or data(0) = eng_bank or cmt(1 - cur) = '0' then
+          bad_r <= '1';
+        else
+          rq_wait <= '1';
+          rq_bank <= '1';
+          rq_keep <= '1';
+          rq_stay <= '0';
+          rq_clr  <= '0';
+          rq_fade <= unsigned(data(7 downto 4));
+          rq_src  <= src_r(1 - cur);
+          rq_da   <= d_r(2 * (1 - cur));
+          rq_db   <= d_r(2 * (1 - cur) + 1);
+          ok_r    <= '1';
         end if;
       end if;
 
@@ -357,6 +408,8 @@ begin
         else
           rq_wait <= '1';
           rq_bank <= '0';
+          rq_keep <= '0';
+          rq_stay <= '0';
           rq_tap  <= data(1 downto 0);
           rq_clr  <= '0';
           rq_fade <= unsigned(data(7 downto 4));
@@ -373,6 +426,12 @@ begin
            or (chg = '1' and rq_bank = '1' and rq_wait = '0' and src_r(1 - cur) = k) then
           bad_r <= '1';
         else
+          -- (a commit that waits for t_in gives the spare slot another path)
+          if src_r(1 - cur) = k and not (rq_wait = '1' and rq_bank = '1') then
+            cmt(1 - cur)   <= '0';
+            b_crc(1 - cur) <= (others => '0');
+            settle         <= (others => '0');
+          end if;
           opn     <= '0';
           fopn    <= '1';
           fbank   <= data(0);
@@ -434,7 +493,8 @@ begin
         src_r   <= (others => SRC_DLY);
         d_r     <= (others => D_RST);
         cmt     <= "00";
-        act_crc <= (others => '0');
+        b_crc   <= (others => (others => '0'));
+        settle  <= (others => '0');
         commits <= (others => '0');
         seals   <= (others => '0');
       end if;
@@ -451,6 +511,8 @@ begin
   sw_bank    <= rq_bank;
   sw_tap     <= rq_tap;
   sw_clear   <= rq_clr;
+  sw_keep    <= rq_keep;
+  sw_stay    <= rq_stay;
   sw_warm    <= rq_warm;
   sw_fade    <= rq_fade;
   cw_en      <= we_r;
@@ -461,7 +523,8 @@ begin
   fw_addr    <= tap;
   fw_data    <= signed(sh);
   st_change  <= chg;
-  st_crc     <= act_crc;
+  st_crc0    <= b_crc(0);
+  st_crc1    <= b_crc(1);
   st_commits <= commits;
   st_open    <= opn;
   st_fopen   <= fopn;

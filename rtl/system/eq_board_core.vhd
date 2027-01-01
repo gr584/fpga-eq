@@ -65,7 +65,7 @@
 -- the first 'M', so that nothing plays before a host has restored the settings (byte 3 b3 says so).
 --
 -- Output (UART 8N1, G_BAUD, the same bytes on both TX pins: one transmitter, so both
--- ports run at one baud rate): status records only, "A5 5A 54 seq 228 payload crc_hi
+-- ports run at one baud rate): status records only, "A5 5A 54 seq 232 payload crc_hi
 -- crc_lo", CRC-16/CCITT-FALSE over type..payload; every 2^G_STATUS_LOG2 outputs (see
 -- the st_arr process) and after each 'T' command (then flagged). The whole payload is
 -- copied in one clock into a shift register that feeds the transmitter, so all its
@@ -110,7 +110,7 @@ entity eq_board_core is
     G_EQ_STAGE_LOG2 : positive := 5;  -- the EQ: 2^n biquads per channel,
     G_FIR_SEG_LOG2 : positive := 10;  -- FIR: 2^n taps per segment,
     G_FIR_SEGS    : positive := 8;    -- segments per channel,
-    G_FIR_D       : natural := 1024;  -- delay after a reset, samples
+    G_FIR_D       : natural := 0;     -- delay after a reset, samples
     G_OUT_DIV     : positive := OUT_DIV;  -- clocks per output sample: 1888 at 90.625 MHz
                                           -- (clock plan D, cmoda7_top); default 2048
     G_LANES       : positive := 1     -- output bits per clock: 1, or 4 (spdif_out4 to a
@@ -223,7 +223,7 @@ architecture rtl of eq_board_core is
   constant EQ_SL      : natural := G_EQ_STAGE_LOG2;
   constant LAT_PERIODS : natural := eq_periods(G_EQ_STAGE_LOG2, G_FIR_SEG_LOG2, G_OUT_DIV);
   constant N_TAPS     : natural := G_FIR_SEGS * 2 ** G_FIR_SEG_LOG2;
-  signal e_start, e_word, e_commit, e_tap : std_logic;   -- decoded strobes (with c_go)
+  signal e_start, e_word, e_commit, e_tap, e_switch : std_logic;   -- decoded strobes (with c_go)
   signal e_fopen, e_fword, e_fseal : std_logic;
   signal e_dat        : std_logic_vector(31 downto 0);
   signal e_busy       : std_logic;
@@ -434,8 +434,8 @@ begin
             n_bad := n_bad + 1;
           end if;
         elsif c_cmd = CMD_EQ_START or c_cmd = CMD_EQ_WORD or c_cmd = CMD_EQ_COMMIT
-              or c_cmd = CMD_EQ_TAP or c_cmd = CMD_FIR_OPEN or c_cmd = CMD_FIR_WORD
-              or c_cmd = CMD_FIR_SEAL then
+              or c_cmd = CMD_EQ_TAP or c_cmd = CMD_EQ_SWITCH or c_cmd = CMD_FIR_OPEN
+              or c_cmd = CMD_FIR_WORD or c_cmd = CMD_FIR_SEAL then
           null;                           -- the EQ (e_* strobes), verdict on e_ok / e_bad
         elsif c_cmd = CMD_MUTE then       -- soft_mute (m_set), which always takes it
           n_ok := n_ok + 1;
@@ -640,6 +640,7 @@ begin
       clk => clk, rst => rst, spdif_i => rx_line, spdif_o => spdif_out, spdif_o4 => spdif_out4,
       asrc_byp => byp,
       eq_start => e_start, eq_word => e_word, eq_commit => e_commit, eq_set_tap => e_tap,
+      eq_switch => e_switch,
       eq_fopen => e_fopen, eq_fword => e_fword, eq_fseal => e_fseal,
       eq_data => e_dat, eq_busy => e_busy, eq_ok => e_ok, eq_bad => e_bad, eq_st => eq_st,
       eq_sat_node => sat_node, eq_sat_out => sat_out, eq_late => late,
@@ -660,6 +661,7 @@ begin
   e_word   <= c_go when c_cmd = CMD_EQ_WORD   else '0';
   e_commit <= c_go when c_cmd = CMD_EQ_COMMIT else '0';
   e_tap    <= b_go or c_go when c_cmd = CMD_EQ_TAP else b_go;
+  e_switch <= c_go when c_cmd = CMD_EQ_SWITCH else '0';
   e_fopen  <= c_go when c_cmd = CMD_FIR_OPEN  else '0';
   e_fword  <= c_go when c_cmd = CMD_FIR_WORD  else '0';
   e_fseal  <= c_go when c_cmd = CMD_FIR_SEAL  else '0';
@@ -708,8 +710,8 @@ begin
     end if;
   end process;
 
-  -- Status record, format 11 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
-  --   0      format version (11)
+  -- Status record, format 12 (little-endian; 16- and 32-bit fields on multiples of 2 / 4):
+  --   0      format version (12)
   --   1      b0 rx locked, b1 tracker locked, b2 muted, b3 internal source on, b4 this
   --          record answers a 'T' command, b5 mute on ('M'), b6 its fade runs (b2 is the
   --          automatic mute: no valid input), b7 a late resampler sample since 'C'
@@ -732,24 +734,24 @@ begin
   --   68..69 sweep lo   70..71 sweep hi (Q5.11)   72..74 sweep step
   --   75     EQ: b2..0 log2 of the biquads per channel, b3 kind (always 1 = the Cmod
   --          A7's EQ)
-  --   76..79 EQ: CRC-32 of the active bank's upload (0: none since reset)
-  --   80..83 EQ commits accepted
-  --   84     path: b1..0 tap (0 chain, 1 dry, 2 FIR only), b2 active IIR bank, b3 a change is
+  --   76..79, 80..83 EQ: CRC-32 of slot 0's, slot 1's upload (0: empty)
+  --   84..87 EQ commits accepted
+  --   88     path: b1..0 tap (0 chain, 1 dry, 2 FIR only), b2 the active slot, b3 a change is
   --          pending or running, b5..4 source (1 F0, 2 F1, 3 delayed input), b6 an IIR upload
   --          is open, b7 a FIR upload is open
-  --   85     FIR: b0 F0 valid, b1 F1 valid, b2 bank of the open (or last) upload, b7..4 the
+  --   89     FIR: b0 F0 valid, b1 F1 valid, b2 bank of the open (or last) upload, b7..4 the
   --          processing's latency in output periods
-  --   86..87 FIR taps per channel   88..89, 90..91 the path's delays D_A, D_B
-  --   92..95, 96..99 CRC-32 that sealed F0, F1 (0 while invalid)   100..103 seals accepted
-  --   104..107, 108..111 peak |sample| of A, B at the EQ's input since the last record
-  --   112..115, 116..119 the same at its output, before the mute
-  --   120..123 samples with a saturated output   124..127 with a saturated node in use (both
+  --   90..91 FIR taps per channel   92..93, 94..95 the path's delays D_A, D_B
+  --   96..99, 100..103 CRC-32 that sealed F0, F1 (0 while invalid)   104..107 seals accepted
+  --   108..111, 112..115 peak |sample| of A, B at the EQ's input since the last record
+  --   116..119, 120..123 the same at its output, before the mute
+  --   124..127 samples with a saturated output   128..131 with a saturated node in use (both
   --          cleared by 'C', like the counters at 16..31)
-  --   128..129 generator gap 'P'
-  --   130    measurement sequence: b2..0 segment (in a gap the next one; after the last sweep it
+  --   132..133 generator gap 'P'
+  --   134    measurement sequence: b2..0 segment (in a gap the next one; after the last sweep it
   --          stays), b3 running, to the end of the last gap, b4 loud ('O' b16)
-  --   131    sequences started (mod 256)   132..133 pattern ('O' b15..0)
-  --   134..227 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
+  --   135    sequences started (mod 256)   136..137 pattern ('O' b15..0)
+  --   138..231 board sensors: the `sens` port (cmoda7_sensors.vhd), 0 without them
   p_star : process (all)
     variable a : rec_t;
     constant CLK_U : unsigned(31 downto 0) := to_unsigned(G_CLK_HZ, 32);
@@ -773,23 +775,24 @@ begin
       a(44 + i) := std_logic_vector(cmd_bad(8 * i + 7 downto 8 * i));
       a(56 + i) := std_logic_vector(ui_inc(8 * i + 7 downto 8 * i));
       a(60 + i) := std_logic_vector(g_f_inc(8 * i + 7 downto 8 * i));
-      a(76 + i) := eq_st.crc(8 * i + 7 downto 8 * i);
-      a(80 + i) := std_logic_vector(eq_st.commits(8 * i + 7 downto 8 * i));
-      a(92 + i) := eq_st.fcrc0(8 * i + 7 downto 8 * i);
-      a(96 + i) := eq_st.fcrc1(8 * i + 7 downto 8 * i);
-      a(100 + i) := std_logic_vector(eq_st.seals(8 * i + 7 downto 8 * i));
-      a(107 + 4 * i) := (others => '0');                      -- top bytes of the peaks
-      a(120 + i) := std_logic_vector(n_satout(8 * i + 7 downto 8 * i));
-      a(124 + i) := std_logic_vector(n_satnode(8 * i + 7 downto 8 * i));
+      a(76 + i) := eq_st.crc0(8 * i + 7 downto 8 * i);
+      a(80 + i) := eq_st.crc1(8 * i + 7 downto 8 * i);
+      a(84 + i) := std_logic_vector(eq_st.commits(8 * i + 7 downto 8 * i));
+      a(96 + i) := eq_st.fcrc0(8 * i + 7 downto 8 * i);
+      a(100 + i) := eq_st.fcrc1(8 * i + 7 downto 8 * i);
+      a(104 + i) := std_logic_vector(eq_st.seals(8 * i + 7 downto 8 * i));
+      a(111 + 4 * i) := (others => '0');                      -- top bytes of the peaks
+      a(124 + i) := std_logic_vector(n_satout(8 * i + 7 downto 8 * i));
+      a(128 + i) := std_logic_vector(n_satnode(8 * i + 7 downto 8 * i));
     end loop;
     for i in 0 to 1 loop
       a(68 + i) := std_logic_vector(g_lo(8 * i + 7 downto 8 * i));
       a(70 + i) := std_logic_vector(g_hi(8 * i + 7 downto 8 * i));
-      a(86 + i) := std_logic_vector(TAPS_U(8 * i + 7 downto 8 * i));
-      a(88 + i) := std_logic_vector(eq_st.d_a(8 * i + 7 downto 8 * i));
-      a(90 + i) := std_logic_vector(eq_st.d_b(8 * i + 7 downto 8 * i));
-      a(128 + i) := std_logic_vector(g_gap(8 * i + 7 downto 8 * i));
-      a(132 + i) := g_opt(8 * i + 7 downto 8 * i);
+      a(90 + i) := std_logic_vector(TAPS_U(8 * i + 7 downto 8 * i));
+      a(92 + i) := std_logic_vector(eq_st.d_a(8 * i + 7 downto 8 * i));
+      a(94 + i) := std_logic_vector(eq_st.d_b(8 * i + 7 downto 8 * i));
+      a(132 + i) := std_logic_vector(g_gap(8 * i + 7 downto 8 * i));
+      a(136 + i) := g_opt(8 * i + 7 downto 8 * i);
     end loop;
     for i in 0 to 4 loop
       a(48 + i) := cs_q(8 * i + 7 downto 8 * i);
@@ -803,17 +806,17 @@ begin
     a(67) := "0000" & std_logic_vector(g_k_b(11 downto 8));
     for i in 0 to 2 loop
       a(72 + i) := std_logic_vector(g_step(8 * i + 7 downto 8 * i));
-      a(104 + i) := std_logic_vector(pk_in_a(8 * i + 7 downto 8 * i));
-      a(108 + i) := std_logic_vector(pk_in_b(8 * i + 7 downto 8 * i));
-      a(112 + i) := std_logic_vector(pk_out_a(8 * i + 7 downto 8 * i));
-      a(116 + i) := std_logic_vector(pk_out_b(8 * i + 7 downto 8 * i));
+      a(108 + i) := std_logic_vector(pk_in_a(8 * i + 7 downto 8 * i));
+      a(112 + i) := std_logic_vector(pk_in_b(8 * i + 7 downto 8 * i));
+      a(116 + i) := std_logic_vector(pk_out_a(8 * i + 7 downto 8 * i));
+      a(120 + i) := std_logic_vector(pk_out_b(8 * i + 7 downto 8 * i));
     end loop;
     a(75) := "0000" & std_logic_vector(to_unsigned(EQ_KIND, 1))
              & std_logic_vector(to_unsigned(EQ_SL, 3));
-    a(84) := eq_st.fopen & eq_st.opn & eq_st.src & eq_st.change & eq_st.bank & eq_st.tap;
-    a(85) := std_logic_vector(to_unsigned(LAT_PERIODS, 4)) & '0' & eq_st.fbank & eq_st.fvalid;
-    a(130) := "000" & g_opt(16) & b2sl(g_wave = TG_WAVE_SEQ) & std_logic_vector(g_seg);
-    a(131) := std_logic_vector(g_nseq);
+    a(88) := eq_st.fopen & eq_st.opn & eq_st.src & eq_st.change & eq_st.bank & eq_st.tap;
+    a(89) := std_logic_vector(to_unsigned(LAT_PERIODS, 4)) & '0' & eq_st.fbank & eq_st.fvalid;
+    a(134) := "000" & g_opt(16) & b2sl(g_wave = TG_WAVE_SEQ) & std_logic_vector(g_seg);
+    a(135) := std_logic_vector(g_nseq);
     for i in 0 to LEN_SENS - 1 loop
       a(LEN_STATUS - LEN_SENS + i) := sens(8 * i + 7 downto 8 * i);
     end loop;

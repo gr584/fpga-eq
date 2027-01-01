@@ -12,12 +12,12 @@
 --                               at out_valid, and cur_bank = bank, cur_tap = tap, sw_busy =
 --                               chg after the in_valid clock
 --   3                           reset: rst for 2 clocks; clears `committed`
---   4 sw tap clr warm fade late ok   change request: sw_req with sw_bank = sw, sw_tap =
+--   4 sw tap clr keep stay warm fade late ok   change request: sw_req with sw_bank = sw, sw_tap =
 --                               tap, ... at a random clock in the idle gap before the
 --                               next sample, or (late = 1) on the clock of its in_valid.
 --                               ok = 0: the engine is busy and must ignore it (sw_busy =
 --                               '1' on that clock)
---   5 sw tap clr warm fade ok   the same, at a random clock during the computation of
+--   5 sw tap clr keep stay warm fade ok   the same, at a random clock during the computation of
 --                               the sample on the line before (still before the next
 --                               in_valid)
 --   6 bank c                    committed(bank) = c, while the engine is idle
@@ -66,6 +66,8 @@ architecture tb of tb_eq_iir is
   signal sw_bank   : std_logic := '0';
   signal sw_tap    : tap_t := TAP_DRY;
   signal sw_clear  : std_logic := '0';
+  signal sw_keep   : std_logic := '0';
+  signal sw_stay   : std_logic := '0';
   signal sw_warm   : unsigned(15 downto 0) := (others => '0');
   signal sw_fade   : unsigned(3 downto 0) := (others => '0');
   signal sw_busy   : std_logic;
@@ -90,6 +92,7 @@ begin
       clk => clk, rst => rst, in_valid => in_valid, in_n0 => in_n0, in_dry => in_dry,
       committed => committed,
       sw_req => sw_req, sw_bank => sw_bank, sw_tap => sw_tap, sw_clear => sw_clear,
+      sw_keep => sw_keep, sw_stay => sw_stay,
       sw_warm => sw_warm, sw_fade => sw_fade, sw_busy => sw_busy, cur_bank => cur_bank,
       cur_tap => cur_tap, cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
       busy => busy, out_valid => out_valid, out_a => out_a, out_b => out_b,
@@ -131,9 +134,9 @@ begin
     variable wb_d   : std_logic_vector(47 downto 0);
     variable rq_p   : boolean := false;    -- issue during the next sample's computation
     variable lt_p   : boolean := false;    -- issue on the next in_valid clock
-    variable rq     : integer_vector(0 to 6);    -- a request in the gap
-    variable rq_l   : integer_vector(0 to 6);    -- the late one (next in_valid)
-    variable rq_d   : integer_vector(0 to 6);    -- the one during the sample
+    variable rq     : integer_vector(0 to 8);    -- a request in the gap
+    variable rq_l   : integer_vector(0 to 8);    -- the late one (next in_valid)
+    variable rq_d   : integer_vector(0 to 8);    -- the one during the sample
     variable n_pk, n_wb, n_rq, n_rqc, n_lt, n_ign : natural := 0;
 
     impure function urand(n : positive) return natural is   -- 0 .. n-1
@@ -155,28 +158,30 @@ begin
     procedure read_req(variable ln : inout line; variable r : out integer_vector) is
       variable v : integer;
     begin
-      for i in 0 to 6 loop
+      for i in 0 to 8 loop
         read(ln, v);
         r(i) := v;
       end loop;
     end procedure;
 
-    -- drive sw_* for request r on this clock (sw_req = '1'); the expected verdict r(6)
+    -- drive sw_* for request r on this clock (sw_req = '1'); the expected verdict r(8)
     procedure drive_req(r : integer_vector) is
     begin
       sw_req   <= '1';
       sw_bank  <= '1' when r(0) = 1 else '0';
       sw_tap   <= std_logic_vector(to_unsigned(r(1), 2));
       sw_clear <= '1' when r(2) = 1 else '0';
-      sw_warm  <= to_unsigned(r(3), 16);
-      sw_fade  <= to_unsigned(r(4), 4);
+      sw_keep  <= '1' when r(3) = 1 else '0';
+      sw_stay  <= '1' when r(4) = 1 else '0';
+      sw_warm  <= to_unsigned(r(5), 16);
+      sw_fade  <= to_unsigned(r(6), 4);
     end procedure;
 
     procedure check_take(r : integer_vector; msg : string) is
     begin
       -- on the sw_req clock: the engine takes it unless it is busy
-      check_equal(sw_busy, r(6) = 0, msg & ": sw_busy on the request clock");
-      if r(6) = 0 then
+      check_equal(sw_busy, r(8) = 0, msg & ": sw_busy on the request clock");
+      if r(8) = 0 then
         n_ign := n_ign + 1;
       end if;
     end procedure;
@@ -187,6 +192,8 @@ begin
       sw_bank  <= not sw_bank;                  -- only sampled with sw_req
       sw_tap   <= not sw_tap;
       sw_clear <= not sw_clear;
+      sw_keep  <= not sw_keep;
+      sw_stay  <= not sw_stay;
       sw_warm  <= not sw_warm;
       sw_fade  <= sw_fade + 5;
     end procedure;
@@ -224,7 +231,7 @@ begin
 
         when 4 =>
           read_req(l, rq);
-          if rq(5) = 1 then
+          if rq(7) = 1 then
             lt_p := true;                          -- with the next in_valid
             rq_l := rq;
           else
@@ -255,11 +262,11 @@ begin
             have_nl := true;
             if nl'length > 0 and nl.all(nl'low) = '5' then
               read(nl, op);
-              for i in 0 to 4 loop
+              for i in 0 to 6 loop
                 read(nl, rq_d(i));
               end loop;
-              rq_d(5) := 0;
-              read(nl, rq_d(6));
+              rq_d(7) := 0;
+              read(nl, rq_d(8));
               rq_p    := true;
               have_nl := false;
             end if;

@@ -106,11 +106,11 @@ class Box(stt.Link):
                          (2, 0x33, 1), (3, s["input_sel"] | s["asrc_byp"] << 2, 1), (4, 90_625_000, 4),
                          (53, s["wave"] | s["route"] << 4, 1), (54, s["atten"], 1), (55, s["sw_count"] & 255, 1),
                          (68, s["sw_lo"], 2), (70, s["sw_hi"], 2), (72, s["sw_step"], 3), (75, 0x0D, 1),
-                         (84, s["tap"] | 3 << 4, 1), (88, 1024, 2), (90, 1024, 2), (104, 1 << 20, 4),
-                         (112, s["out_peak"], 4), (120, s["out_sat"], 4), (124, s["node_sat"], 4), (128, s["gen_gap"], 2),
-                         (130, s["seq_seg"] | s["seq_run"] << 3, 1), (131, s["seq_count"] & 255, 1),
-                         (132, s["seq_pattern"] & 0xFFFF, 2), (134, 0x80, 1), (184, 0xC1234567, 4),
-                         (196, s["losses"], 4)):
+                         (88, s["tap"] | 3 << 4, 1), (92, 1024, 2), (94, 1024, 2), (108, 1 << 20, 4),
+                         (116, s["out_peak"], 4), (124, s["out_sat"], 4), (128, s["node_sat"], 4), (132, s["gen_gap"], 2),
+                         (134, s["seq_seg"] | s["seq_run"] << 3, 1), (135, s["seq_count"] & 255, 1),
+                         (136, s["seq_pattern"] & 0xFFFF, 2), (138, 0x80, 1), (188, 0xC1234567, 4),
+                         (200, s["losses"], 4)):
             p[at:at + n] = int(v).to_bytes(n, "little")
         self.asked = False
         body = bytes([pr.T_STATUS, self.parser_seq(), len(p)]) + bytes(p)

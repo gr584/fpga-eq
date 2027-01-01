@@ -138,11 +138,11 @@ class Board(stt.Link):
         for at, v, n in (
                 (0, pr.ST_VERSION, 1), (1, 0x0B | self.asked << 4, 1), (2, 0x22, 1), (3, 3, 1),
                 (4, 90_625_000, 4), (40, self.ok, 4), (44, self.bad, 4), (56, self.INC, 4),
-                (64, self.K[0], 2), (66, self.K[1], 2), (75, 0x0A, 1), (76, c.crc, 4),
-                (80, c.commits, 4), (84, tap | bank << 2 | c.change << 3 | src << 4, 1),
-                (85, 0x20, 1), (86, 2048, 2), (88, d_a, 2), (90, d_b, 2),
-                *((104 + 4 * i, int(x), 4) for i, x in enumerate(self.peaks)),
-                (120, self.chain.iir.n_out_sat, 4), (124, self.chain.iir.n_node_sat, 4)):
+                (64, self.K[0], 2), (66, self.K[1], 2), (75, 0x0A, 1), (76, c.crcs[0], 4), (80, c.crcs[1], 4),
+                (84, c.commits, 4), (88, tap | bank << 2 | c.change << 3 | src << 4, 1),
+                (89, 0x20, 1), (90, 2048, 2), (92, d_a, 2), (94, d_b, 2),
+                *((108 + 4 * i, int(x), 4) for i, x in enumerate(self.peaks)),
+                (124, self.chain.iir.n_out_sat, 4), (128, self.chain.iir.n_node_sat, 4)):
             p[at:at + n] = int(v).to_bytes(n, "little")
         self.asked, self.peaks[:] = False, 0
         body = bytes([pr.T_STATUS, self.seq % 256, len(p)]) + bytes(p)

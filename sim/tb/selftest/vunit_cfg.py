@@ -55,9 +55,10 @@ per output sample, written by the testbench from inside the core), and checks:
 All configurations run the board core with the EQ in the path (on its dry tap except in `eq`,
 `bypass` and `fir`), 2^G_EQ_STAGE_LOG2 biquads per channel (the testbench's default 5, as
 built) behind a FIR of 2 x 32 taps, D = 16; `default` at clock plan D has the board's own
-8 x 1,024 taps, D = 1,024. An output belongs to the input D outputs before (Out).
+8 x 1,024 taps, D = 0. An output belongs to the input D outputs before (Out).
 """
 
+import copy
 import sys
 from pathlib import Path
 
@@ -77,7 +78,7 @@ DELAY_US = 2500       # 'generator': window start after a command
 WHITE_DBFS = -10.79   # white noise RMS at 0 dB attenuation
 D_SMALL = 16          # tb_selftest's G_FIR_D, its other FIR generics below
 SMALL_FIR = dict(G_FIR_SEG_LOG2=5, G_FIR_SEGS=2, G_FIR_D=D_SMALL)
-FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=1024)
+FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=0)
 RATE_FS = {1: 32000, 2: 44100, 3: 48000, 4: 88200, 5: 96000}
 
 
@@ -145,8 +146,8 @@ def _load(root: Path, output_path: str, clk_hz: int = CLK_HZ, fir: dict = SMALL_
           and p.wrong_format == 0 and all(s.clk_hz == clk_hz for s in st)
           and [s.seq for s in st] == [i % 256 for i in range(len(st))])
     # tb_selftest's sens port: SENS_TB, bytes 6 and 7 = the snap strobes before this record
-    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 134)]
-    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(133) + bytes(pat[:6])
+    pat = [(37 * i + 139) % 256 for i in range(pr.LEN_STATUS - 138)]
+    want = [pr.Status.parse(0, bytes([pr.ST_VERSION]) + bytes(137) + bytes(pat[:6])
                             + n.to_bytes(2, "little") + bytes(pat[8:])).sensors
             for n in range(len(st))]
     if None in want or [s.sensors for s in st] != want:
@@ -598,6 +599,100 @@ def _check_fir(root: Path, g: dict):
     return post
 
 
+SLOTS_FIR = SMALL_FIR | dict(G_FIR_D=0)
+
+
+def _slots_commands(g: dict) -> list[tuple[str, int]]:
+    """'slots': a set plays, another is loaded beside it, without switching; noise; to and fro with 'V',
+    twice, what is refused, an 'H' that empties the spare slot; (" ", t) waits t microseconds."""
+    m, n = eq_iir, SMALL_FIR["G_FIR_SEGS"] << SMALL_FIR["G_FIR_SEG_LOG2"]
+    cmds: list[tuple[str, int]] = [("V", 1)]                            # refused: nothing is loaded
+    ea, eb = _noise_eq()
+    for k, eqs in enumerate(((ea, eb), (eb, ea))):
+        w = fc.fir_image(fc.lcg_taps(n, 5 + 2 * k, 3), fc.lcg_taps(n, 6 + 2 * k, 3), n)
+        for e in eqs:
+            e.dry = m.UNITY_GAIN
+        img = m.bank_image(*eqs, g["G_EQ_STAGE_LOG2"], (F0 + k, 0, 0))
+        cmds += [("H", k), *(("J", x) for x in w), ("Z", fc.fir_crc(k, w)),
+                 *_eq_commands(img, m.start_data(clear=True, warm=20 * k, load=k == 1))]
+        if k == 0:
+            cmds.append(("Y", fc.tap_data(CHAIN)))
+    cmds += [(" ", 7500), ("T", 0), (" ", 2500), ("W", 3), (" ", 4000)]
+    for v in (0 | 5 << 4, 1 | 6 << 4, 0):
+        cmds += [("V", v), ("T", 0), (" ", 4000)]
+    return cmds + [("V", 0), ("H", 1), ("H", 0), ("V", 1), ("T", 0), (" ", 2500)]
+
+
+def _slots_pre(g: dict):
+    def pre(output_path: str) -> bool:
+        _write_commands(output_path, _slots_commands(g))
+        return True
+    return pre
+
+
+def _check_slots(root: Path, g: dict):
+    """'slots': the noise through both sets and every switch, bit for bit."""
+    def post(output_path: str) -> bool:
+        from model import testgen_model as tm  # noqa: PLC0415
+        pr, st, out, ok = _load(root, output_path, fir=SLOTS_FIR)
+        cmds = [c for c in _slots_commands(g) if c[0] != " "]
+        i_w = cmds.index(("W", 3))
+        c = Chain(g["G_EQ_STAGE_LOG2"], SMALL_FIR["G_FIR_SEGS"] << SMALL_FIR["G_FIR_SEG_LOG2"], 0)
+        bad = 0
+        for x in cmds[:i_w]:
+            if x[0] != "T":
+                bad += not c.command(*x)
+                while c.ctl.change:
+                    c.sample(0, 0)
+        for _ in range(400):                        # the warm-up
+            c.sample(0, 0)
+        start = copy.deepcopy(c)
+        y = np.stack([out.a, out.b], axis=1)
+        nz = np.nonzero(y.any(axis=1))[0]
+        nz = nz[nz > _idx(200)]
+        gen = tm.TestGen(g["G_FS_CODE"])
+        gen.command("W", tm.WHITE)
+        noise = [tuple(map(int, gen.frame()[:2])) for _ in range(len(y) - nz[0] + 8)]
+        first = next(i for i, x in enumerate([c.sample(*x) for x in noise[:40]]) if any(x))
+        y = y[nz[0] - first:]
+        # each 'V' where the output leaves the path before it, or up to 3 samples earlier
+        c, t, at = start, 0, []
+        for v in [x for x in cmds[i_w:] if x[0] == "V"][:3]:
+            old, n = copy.deepcopy(c), t
+            while n < len(y) and tuple(y[n]) == old.sample(*noise[n]):
+                n += 1
+            for k in range(max(t, n - 3), n + 1):
+                m = copy.deepcopy(c)
+                for j in range(t, k):
+                    m.sample(*noise[j])
+                if not m.command(*v):
+                    continue
+                got = [m.sample(*noise[j]) for j in range(k, min(len(y), k + 120))]
+                if [tuple(x) for x in y[k:k + 120]] == got:
+                    c, t = m, k + len(got)
+                    at.append(k)
+                    break
+        rest = [c.sample(*noise[j]) for j in range(t, len(y))]
+        req, s = [x for x in st if x.requested], st[-1]
+        crcs = tuple(v for x, v in cmds if x == "X")
+        n_ok = len(cmds) + 3 - 4                    # 'I' 3, 'W' 0, 'I' 0x13 before them; four refused
+        print(f"  noise from output {nz[0]}; the 'V's before its samples {at}; {len(rest)} samples behind them")
+        ok &= _report({
+            "the model refuses only the 'V' at the start": bad == 1,
+            "three switches, each the model's, bit for bit": len(at) == 3,
+            "and the noise behind them": len(rest) > 200 and [tuple(x) for x in y[t:]] == rest,
+            "never muted meanwhile": out.good[nz[0]:].all(),
+            "slot 1 plays, slot 0 is loaded beside it": req[0].eq_bank == 1 and req[0].slot_crc == crcs[::-1],
+            "the slots after each 'V'": [x.eq_bank for x in st if x.out_count > req[-1].out_count - 30][-1] == 0
+            and all(x.slot_crc == crcs[::-1] for x in req[1:-1]) and {x.eq_bank for x in req} == {0, 1},
+            "'H' 0 emptied slot 1 only": s.slot_crc == (crcs[1], 0) and s.fir_valid == (False, True)
+            and s.eq_bank == 0 and s.eq_commits == 2 and not s.eq_change,
+            f"commands {n_ok} ok / 4 bad": (s.cmd_ok, s.cmd_bad) == (n_ok, 4),
+        })
+        return bool(ok)
+    return post
+
+
 def _peaks_ok(st, name: str, x, at: int) -> bool:
     """The peaks (in_peak, out_peak) of the records that lie wholly in x, whose first sample has the
     number `at`: the largest sample between two records (their out_count, +- 3 samples)."""
@@ -914,14 +1009,14 @@ def _check_eq(root: Path, g: dict):
         n_bad = 4
         # the requested record comes right after the commit: the crossfade
         # (2^EQ_FADE samples) is still running
-        after = (r is not None and r.eq_bypass and r.eq_crc == crc and r.eq_commits == 1
+        after = (r is not None and r.eq_bypass and r.slot_crc == (0, crc) and r.eq_commits == 1
                  and not r.eq_open and r.eq_bank == 0 and r.eq_change)
         ok &= _report({
             "one record flagged as requested": len(req) == 1,
             "after the upload: bypass still on, the upload's CRC, 1 commit, closed, "
             "bank 0 with the change running": after,
             "before the upload: bank 0, CRC 0, no commit": all(
-                x.eq_bank == 0 and x.eq_crc == 0 and x.eq_commits == 0
+                x.eq_bank == 0 and x.slot_crc == (0, 0) and x.eq_commits == 0
                 for x in st if r is not None and x.out_count < r.out_count - 800),
             "bypass on after reset": st[0].eq_bypass,
             "bypass off between the two 'Y's": any(
@@ -1013,6 +1108,9 @@ def configure(vu, lib, root):
     g_ms = dict(G_FS_CODE=3, G_PPM=100, G_EQ_STAGE_LOG2=1, G_BY_T1_US=6000, G_RUN_US=63000)
     tb.test("measure").add_config(name="sequence_impulses", generics=g_ms, pre_config=_measure_pre,
                                   post_check=_check_measure(root, g_ms))
+    g_sl = dict(G_FS_CODE=3, G_PPM=100, G_EQ_STAGE_LOG2=1, G_BY_T1_US=9000, G_RUN_US=64000, G_FIR_D=0)
+    tb.test("measure").add_config(name="slots", generics=g_sl, pre_config=_slots_pre(g_sl),
+                                  post_check=_check_slots(root, g_sl))
     for name, in_chg in (("button_during_a_change", True), ("button_during_a_word", False)):
         g_fir = dict(G_FS_CODE=3, G_PPM=100, G_EQ_STAGE_LOG2=1, G_BY_T1_US=9000, G_BY_T2_US=20000,
                      G_BY_T3_US=23000, G_BY_T4_US=46500, G_RUN_US=51500, G_BTN_IN_CHG=in_chg)
@@ -1027,13 +1125,13 @@ def configure(vu, lib, root):
                 G_RUN_US=25000)
     tb.test("mute").add_config(
         name="44100Hz_mute_unmute", generics=g_mt, post_check=_check_mute(root, g_mt))
-    # a record takes 2.35 ms of the 2.67 between two periodic ones: the requested one delays those
-    # after it by less and less, and from 23.8 ms on the line is idle again before each. The
-    # second 'T' falls into such a time (26.35 .. 26.67 ms)
-    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=26400, G_RUN_US=29500)
+    # a record takes 2.39 ms of the 2.67 between two periodic ones: the requested one delays those
+    # after it by less and less, and from 26.6 ms on the line is idle again before each. The
+    # second 'T' falls into such a time (29.06 .. 29.33 ms)
+    g_rq = dict(G_FS_CODE=2, G_PPM=150, G_RQ_T1_US=2800, G_RQ_T2_US=29110, G_RUN_US=32300)
     tb.test("records").add_config(
         name="44100Hz_requests", generics=g_rq, post_check=_check_records(root, g_rq))
-    # the 'T' at T4 ends in the idle time between two periodic records (10.35 .. 10.67 ms)
+    # the 'T' at T4 ends in the idle time between two periodic records (10.39 .. 10.67 ms)
     g_p = dict(G_FS_CODE=2, G_PPM=150, G_P_T1_US=4000, G_P_T2_US=5000, G_P_T3_US=6000,
                G_P_T4_US=10370, G_P_T5_US=15700, G_RUN_US=20500, G_F_INC=194783098)
     tb.test("ports").add_config(

@@ -21,10 +21,11 @@ def _noise(n: int, seed: int, amp: int = FULL) -> np.ndarray:
 
 def _state(c: Chain) -> tuple:
     """All that a later output can depend on."""
-    e, used = c.iir, {c.iir.cur_bank, c.iir.nxt_bank}
+    e = c.iir
+    used = {e.cur_bank, e.nxt_bank} | {b for b in (0, 1) if e.committed[b]}
     f = c.fir
     return (e.cur_bank, e.cur_bypass, e.nxt_bank, e.nxt_bypass, e.trans, e.warm if e.trans else 0,
-            e.g, e.pend, e.n_node_sat, e.n_out_sat, e.coef, f.buf[:, f.pos:f.pos + f.n].tolist(),
+            e.g, e.pend, c.ctl.settle, e.committed, c.ctl.crcs, e.n_node_sat, e.n_out_sat, e.coef, f.buf[:, f.pos:f.pos + f.n].tolist(),
             [(e.bank[b].p1, e.bank[b].p2, e.bank[b].e1) for b in sorted(used)])
 
 
@@ -85,9 +86,12 @@ def test_random_changes(seed):
         elif r < 0.7:
             path = rng.choice(((KEEP, 0, 0), (F0, 20, 5), (F1, 63, 0), (DLY, 1, 20)))
             img = iir.bank_image(rng.choice(_eqs()), rng.choice(_eqs()), 2, path)
-            for c in [("A", iir.start_data(rng.random() < 0.7, rng.randrange(9), rng.randrange(6))),
+            for c in [("A", iir.start_data(rng.random() < 0.7, rng.randrange(9), rng.randrange(6),
+                                            rng.random() < 0.4)),
                       *(("D", v) for v in img), ("X", iir.bank_crc(img))]:
                 cmd(*c)
+        elif r < 0.84:
+            cmd("V", rng.randrange(2) | rng.randrange(9) << 4)
         elif r < 0.97:
             cmd("Y", fc.tap_data(rng.randrange(3), rng.randrange(9)))
         else:
@@ -103,7 +107,7 @@ def test_random_changes(seed):
             za, zb = (b.run if slow else b.run_fast)(*part)
             assert np.array_equal(ya, za) and np.array_equal(yb, zb)
             assert _state(a) == _state(b)
-    assert {(c, True) for c in "HJZADXY"} <= seen
+    assert {(c, True) for c in "HJZADXYV"} <= seen
     assert a.iir.n_changes == b.iir.n_changes > 20
     sat += a.iir.n_node_sat, a.iir.n_out_sat
     assert sat.min() > 20                       # both kinds of saturation occurred

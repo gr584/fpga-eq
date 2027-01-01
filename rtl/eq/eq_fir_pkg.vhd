@@ -44,7 +44,8 @@ package eq_fir_pkg is
     d_b     : unsigned(FIR_D_W - 1 downto 0);
     change  : std_logic;                          -- a change is pending or running
     opn     : std_logic;                          -- an IIR upload is open
-    crc     : std_logic_vector(31 downto 0);      -- of the last commit
+    crc0    : std_logic_vector(31 downto 0);      -- of each slot's upload; 0: empty
+    crc1    : std_logic_vector(31 downto 0);
     commits : unsigned(31 downto 0);
     fopen   : std_logic;                          -- a FIR upload is open
     fbank   : std_logic;                          -- the bank of the last one

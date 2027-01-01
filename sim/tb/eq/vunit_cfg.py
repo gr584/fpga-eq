@@ -102,7 +102,13 @@ def _rnd_word(rng: random.Random) -> int:
     return rng.choice([-W_MAX - 1, W_MAX, 0, eq.ONE, -eq.ONE, 1, -1])
 
 
-def _rnd_req(rng: random.Random, big: bool = False) -> Rq:
+def _rnd_req(rng: random.Random, big: bool = False, keep: bool = False) -> Rq:
+    """keep: the other bank's history may be kept (it has run since its last restart)."""
+    if keep and rng.random() < 0.4:
+        return Rq(True, keep=True, clear=rng.random() < 0.5, warm=rng.choice([0, 0, 1]),
+                  fade=rng.choice([0, 1, 2, 3, 4]))
+    if rng.random() < 0.3:
+        return Rq(True, stay=True, clear=rng.random() < 0.5, warm=rng.choice([0, 1]), fade=rng.choice([0, 2]))
     if rng.random() < 0.6:
         return Rq(True, clear=rng.random() < 0.5, warm=rng.choice([0, 0, 1, 2]),
                   fade=rng.choice([0, 1, 2, 3, 4] + ([6, 15] if big else [])))
@@ -244,8 +250,8 @@ def scenario(name: str, sl: int = eq.STAGE_LOG2, seed: int = 1) -> list[tuple]:
             add(("q", _rnd_req(rng), rng.choice(whens)))
             for _ in range(rng.randint(5, 40)):
                 add(_rnd_nodes(rng))
-                if rng.random() < 0.1:
-                    add(("q", _rnd_req(rng), rng.choice(whens)))     # maybe ignored
+                if rng.random() < 0.1:                               # maybe ignored
+                    add(("q", _rnd_req(rng, keep=all(m.e.valid) and not m.busy), rng.choice(whens)))
                 if rng.random() < 0.02:
                     add(("r",))
         return ops
@@ -283,7 +289,7 @@ def _pre(scen: str, sl: int, seed: int):
 # --- tb_eq_block: commands, status and audio ----------------------------------------------
 
 BLOCK_FILE = "block_vectors.txt"
-OPS = {"A": 1, "D": 2, "X": 3, "Y": 4, "H": 5, "J": 6, "Z": 7}
+OPS = {"A": 1, "D": 2, "X": 3, "Y": 4, "H": 5, "J": 6, "Z": 7, "V": 8}
 
 
 def _s32(v: int) -> int:
@@ -374,7 +380,7 @@ class _BlockScript:
         c = self.c.ctl
         bank, src, da, db, tap = c.path
         self._emit(at, " ".join(map(str, [
-            8, bank, tap, src, da, db, int(c.change), int(c.open), _s32(c.crc), c.commits,
+            10, bank, tap, src, da, db, int(c.change), int(c.open), _s32(c.crcs[0]), _s32(c.crcs[1]), c.commits,
             int(c.fopen is not None), c.fopen or 0, c.fvalid[0] | c.fvalid[1] << 1,
             _s32(c.fcrc[0]), _s32(c.fcrc[1]), c.seals])))
 
@@ -523,6 +529,49 @@ def _block_rules(s: _BlockScript) -> None:
     assert s.cmd("Y", 0xFFFFFF0C) and c.ctl.change
     s.settle()
     s.samples(20)
+    # two slots: load without switching, switch to and fro, what is refused, what empties one
+    for k in (0, 1):
+        if not c.ctl.fvalid[k]:
+            assert s.load_fir(k, s.fir_words())
+    play = lambda: c.ctl.path[0]                    # noqa: E731
+    used = c.ctl.path[1] - fir.F0                   # the playing slot's FIR bank
+    assert used in (0, 1)
+    assert not s.cmd("V", play())                   # it plays already
+    other = (fir.F0 + 1 - used, 3, 4)
+    assert s.commit(s.eq_words(other), sd(clear=True, fade=3, warm=2, load=True))
+    assert not s.cmd("V", 1 - play())               # not taken yet
+    s.settle()
+    s.samples(3)
+    assert s.cmd("V", 0xFFFFFF0E | 1 - play() | 2 << 4) and not s.cmd("V", play())    # before it has settled
+    s.status()
+    s.settle()
+    for _ in range(3):
+        s.samples(4)
+        assert s.cmd("V", 1 - play() | 1 << 4)      # at once
+        s.settle()
+    for j in range(19):                             # a switch at every sample of a settling time
+        assert s.commit(s.eq_words((fir.KEEP, 0, 0)), sd(clear=True, warm=1, load=True))
+        s.settle()
+        s.samples(j)
+        assert s.cmd("V", 1 - play())
+        s.settle()
+    assert s.commit(s.eq_words((fir.KEEP, 0, 0)), sd(load=True))     # a handoff into the spare slot
+    s.settle()
+    s.samples(5)
+    assert s.cmd("V", 1 - play() | 1 << 4)
+    s.settle()
+    used = c.ctl.path[1] - fir.F0
+    assert s.cmd("H", 1 - used) and s.cmd("V", 1 - play())           # both use the same one: no harm
+    s.settle()
+    assert s.load_fir(1 - used, s.fir_words())
+    assert s.commit(s.eq_words((fir.F0 + 1 - used, 0, 0)), sd(clear=True, warm=1, load=True))
+    s.settle()
+    assert s.cmd("H", 1 - used) and not s.cmd("V", 1 - play())       # its FIR is written: empty
+    s.status()
+    assert s.commit(s.eq_words(), sd(clear=True, warm=1, load=True))
+    s.settle()
+    assert s.cmd("A", 0) and not s.cmd("V", 1 - play())
+    s.status()
 
 
 def _block_phases(s: _BlockScript) -> None:
@@ -578,6 +627,25 @@ def _block_phases(s: _BlockScript) -> None:
             s.status()
             s.settle()
         fill()
+        # a load only and a switch at this clock, while the slot still settles or later; an 'H' for a
+        # FIR bank of the one that leaves, right behind them
+        assert s.commit(s.eq_words((fir.KEEP, 0, 0)), sd(clear=True, warm=i % 2, load=True), at=rel)
+        s.cmd("H", s.rng.randrange(2), s.phase(s.rng.choice(rels)))
+        s.status()
+        s.settle()
+        fill()
+        if not s.c.iir.committed[1 - s.c.iir.cur_bank]:
+            assert s.commit(s.eq_words((fir.KEEP, 0, 0)), sd(clear=True, warm=i % 2, load=True))
+            s.settle()
+        s.samples(i % 5)
+        for n in (0, 1):
+            assert s.cmd("V", 1 - s.c.iir.cur_bank | (i + n) % 2 << 4, s.phase(rel))
+            while s.c.ctl.change:
+                s.cmd(s.rng.choice("HV"), s.rng.randrange(2), s.phase(s.rng.choice(rels)))
+                s.status()
+            fill()
+            if not s.c.iir.committed[1 - s.c.iir.cur_bank]:
+                break
         for letter, data in (("Y", fc.tap_data(i % 3)), ("Y", fc.tap_data(fir.CHAIN, 1)), ("A", 1)):
             s.cmd(letter, data, s.phase(rel))       # maybe while the one before still runs
             s.status()
@@ -593,6 +661,10 @@ def _block_phases(s: _BlockScript) -> None:
         # a reset at this clock, with a commit or a tap change accepted 5 clocks before T_IN
         if i % 2:
             assert s.cmd("Y", fc.tap_data(i % 3, 1), s.phase(-5))
+        elif i % 4:
+            assert s.commit(s.eq_words(), sd(clear=True, load=True))
+            s.settle()
+            assert s.cmd("V", 1 - s.c.iir.cur_bank | 1 << 4, s.phase(-5))
         else:
             assert s.commit(s.eq_words(), sd(clear=True, fade=1), at=-5)
         s.reset(s.next_in + rel)
@@ -629,9 +701,12 @@ def _block_random(s: _BlockScript, n: int) -> None:
                 if r.random() < 0.15:
                     w = r.choice([w[:-1], w + [0]])
                 crc = eq.bank_crc(w) ^ (r.random() < 0.1)
-                q["e"] = [("A", eq.start_data(r.random() < 0.7, r.choice([0, 1, 2, 3]), r.choice([0, 0, 1]))),
+                q["e"] = [("A", eq.start_data(r.random() < 0.7, r.choice([0, 1, 2, 3]), r.choice([0, 0, 1]),
+                                              r.random() < 0.4)),
                           *(("D", v) for v in w), ("X", crc)]
             run = q["e"]
+        elif x < 0.93:
+            run = [("V", r.randrange(2) | r.randrange(3) << 4)]
         elif x < 0.995:
             run = [("Y", r.choice([0, 0, 0, 1, 2, 3]) | r.randrange(3) << 4)]
         else:
@@ -649,8 +724,8 @@ def _block_random(s: _BlockScript, n: int) -> None:
 def _block_small(s: _BlockScript) -> None:
     _block_rules(s)
     _block_phases(s)
-    _block_random(s, 400)
-    assert s.seen >= {(x, ok) for x in "ADXYHJZ" for ok in (True, False)}
+    _block_random(s, 700)
+    assert s.seen >= {(x, ok) for x in "ADXYHJZV" for ok in (True, False)}
     assert min(s.n_sat) > 20, "too little saturated"
 
 
@@ -668,13 +743,24 @@ def _block_full(s: _BlockScript) -> None:
         assert s.cmd("Y", fc.tap_data(tap, 3))
         s.settle()
         s.samples(20)
+    # the "Default" set (docs/filter-sets.md) beside it, its FIR in F0, and to and fro
+    flat = eq.ChannelEq(gain=2 * eq.UNITY_GAIN, dry=eq.UNITY_GAIN)
+    tap = [0] * 1024 + [1 << 16]
+    assert s.load_fir(0, fc.fir_image(tap, tap, s.n))
+    assert s.commit(eq.bank_image(flat, flat, s.sl, (fir.F0, 0, 0)), eq.start_data(clear=True, load=True))
+    s.settle()
+    s.samples(20)
+    for slot in (1 - s.c.iir.cur_bank, s.c.iir.cur_bank):
+        assert s.cmd("V", slot | 3 << 4)
+        s.settle()
+        s.samples(20)
 
 
 # name: (scenario, G_STAGE_LOG2, G_FIR_SEG_LOG2, G_FIR_SEGS, G_FIR_D, least clocks per sample, seed)
 BLOCK_CONFIGS = {
     "small": (_block_small, 1, 5, 2, 20, 0, 11),
     "odd": (_block_small, 2, 4, 3, 47, 0, 12),
-    "full": (_block_full, 5, 10, 8, 1024, 0, 13),
+    "full": (_block_full, 5, 10, 8, 0, 0, 13),
 }
 
 
@@ -686,10 +772,10 @@ def _block_pre(scen, *args):
         if s.iir_at is not None:
             s.advance(s.iir_at + 1)
         (Path(output_path) / BLOCK_FILE).write_text("\n".join(s.lines) + "\n")
-        ph = {x: len({p for a, _, p in s.phases if a == x}) for x in "XYH"}
+        ph = {x: len({p for a, _, p in s.phases if a == x}) for x in "XYHV"}
         print(f"tb_eq_block: {len(s.lines)} lines, {s.t} clocks; {s.c.ctl.commits} commits and "
               f"{s.c.ctl.seals} seals since the last reset; samples with a saturated node, output: {s.n_sat}; different "
-              f"clocks of a sample met by X, Y, H: {ph}")
+              f"clocks of a sample met by X, Y, H, V: {ph}")
         return True
     return pre
 

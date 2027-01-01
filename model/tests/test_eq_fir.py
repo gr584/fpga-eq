@@ -32,9 +32,9 @@ def _load_fir(c: Chain, bank: int, ma, mb) -> bool:
 
 
 def _commit(c: Chain, a: iir.ChannelEq, b: iir.ChannelEq, path=(KEEP, 0, 0), clear=True, fade=0,
-            warm=0) -> bool:
+            warm=0, load=False) -> bool:
     img = iir.bank_image(a, b, c.iir.sl, path)
-    return (c.command("A", iir.start_data(clear, fade, warm)) and all(c.command("D", x) for x in img)
+    return (c.command("A", iir.start_data(clear, fade, warm, load)) and all(c.command("D", x) for x in img)
             and c.command("X", iir.bank_crc(img)))
 
 
@@ -425,12 +425,15 @@ def test_random_commands_never_play_garbage():
                 if not eq:
                     p = (rng.randrange(4), rng.choice((20, 5)), rng.choice((20, 5)))
                     img = iir.bank_image(rng.choice(eqs), rng.choice(eqs), 1, p)
-                    eq = [("A", iir.start_data(rng.random() < 0.6, rng.randrange(4), rng.randrange(2))),
+                    eq = [("A", iir.start_data(rng.random() < 0.6, rng.randrange(4), rng.randrange(2),
+                                               rng.random() < 0.4)),
                           *(("D", x) for x in img), ("X", iir.bank_crc(img))]
                 for _ in range(rng.choice((1, 5, 80))):
                     if eq:
                         x = eq.pop(0)
                         seen.add((x[0], c.command(*x)))
+            elif r < 0.97:
+                seen.add(("V", c.command("V", rng.randrange(2) | rng.randrange(4) << 4)))
             elif r < 0.995:
                 seen.add(("Y", c.command("Y", fc.tap_data(rng.randrange(3), rng.randrange(4)))))
             else:
@@ -439,7 +442,176 @@ def test_random_commands_never_play_garbage():
             cur = c.iir.cur_bank
             for b in {cur, c.iir.nxt_bank} if c.iir.trans else {cur}:
                 assert c.ctl.src[b] == DLY or c.ctl.fvalid[c.ctl.src[b] - F0]
-    assert seen >= {(x, ok) for x in "HJZADXY" for ok in (True, False)}
+            # a loaded spare slot is whole: its FIR too, and its filters have run since a restart
+            if c.iir.committed[1 - cur]:
+                assert c.ctl.src[1 - cur] == DLY or c.ctl.fvalid[c.ctl.src[1 - cur] - F0]
+                assert c.iir.valid[1 - cur] or c.iir.busy or c.iir.clr_pd
+            if c.ctl.req is None:                       # a checksum says that a slot is loaded
+                assert [x != 0 for x in c.ctl.crcs] == c.iir.committed
+    assert seen >= {(x, ok) for x in "HJZADXYV" for ok in (True, False)}
+
+
+# --- two slots ---------------------------------------------------------------------------------
+
+def _two_sets(n: int = 64) -> tuple:
+    """(taps, biquads, gain, path) of two sets, F0 and F1."""
+    return (([v >> 1 for v in fc.lcg_taps(n, 1, 4)], [iir.stage_words(iir.peak(900, 2, -6))], iir.gain_word(0.7), (F0, 0, 0)),
+            ([v >> 1 for v in fc.lcg_taps(n, 2, 4)], [iir.stage_words(iir.peak(3000, 1, 4))], iir.gain_word(0.4), (F1, 0, 0)))
+
+
+def _with_two_sets(c: Chain, warm: int = 0) -> list:
+    """The first set plays, the second is loaded beside it."""
+    eqs = []
+    for k, (m, st, g, path) in enumerate(_two_sets(c.fir.n)):
+        assert _load_fir(c, k, m, m)
+        eqs.append(iir.ChannelEq(st, g, iir.UNITY_GAIN))
+        assert _commit(c, eqs[k], eqs[k], path, warm=warm, load=k == 1)
+        if k == 0:
+            _settle(c)
+            assert c.command("Y", CHAIN)
+            _settle(c)
+    return eqs
+
+
+def test_load_only_is_not_heard():
+    n = 64
+    x = _noise(900, 5, FULL // 2)
+    a, b = Chain(1, n, 0), Chain(1, n, 0)
+    for c in (a, b):
+        m, st, g, path = _two_sets(n)[0]
+        assert _load_fir(c, 0, m, m) and _commit(c, iir.ChannelEq(st, g), iir.ChannelEq(st, g), path)
+        _settle(c)
+        assert c.command("Y", CHAIN)
+        _settle(c)
+    ya = [a.sample(*v) for v in x.T.tolist()]
+    yb = [b.sample(*v) for v in x.T.tolist()[:300]]
+    m, st, g, path = _two_sets(n)[1]
+    assert _load_fir(b, 1, m, m) and _commit(b, iir.ChannelEq(st, g), iir.ChannelEq(st, g), path, load=True, warm=3)
+    assert b.ctl.change and b.ctl.crcs[0] and not b.iir.committed[0]
+    slot = b.ctl.path
+    yb += [b.sample(*v) for v in x.T.tolist()[300:301]]
+    assert not b.ctl.change and b.iir.committed == [True, True] and b.ctl.path == slot
+    assert yb + [b.sample(*v) for v in x.T.tolist()[301:]] == ya
+
+
+def test_switching_between_loaded_slots_is_the_mix_of_two_undisturbed_chains():
+    """To and fro: each slot sounds as if it had played alone all the time."""
+    n, fade = 64, 5
+    c = Chain(1, n, 0)
+    eqs = _with_two_sets(c)
+    x = _noise(2000, 6, FULL // 3)
+    c.sample(0, 0)
+    while c.ctl.settle:
+        c.sample(0, 0)
+    for _ in range(3 * n):                              # (the loads left nothing in the histories)
+        c.sample(0, 0)
+    refs = []
+    for (m, st, g, _) in _two_sets(n):
+        refs.append([chain_mono(m, st, v, g) for v in x])
+    f = lambda t: float(t) / (1 << fade)                # noqa: E731
+    want = np.zeros((2, x.shape[1]))
+    g, to, plan = 0.0, 0, {100: 0, 400: 1, 401 + 32: 0, 900: 1}
+    got = []
+    for t in range(x.shape[1]):
+        if t in plan:
+            assert c.ctl.path[0] == 1 - plan[t] and not c.command("V", 1 - plan[t])      # active already
+            assert c.command("V", plan[t] | fade << 4) and not c.command("V", plan[t] | fade << 4)
+            to, start = plan[t], t
+        got.append(c.sample(int(x[0, t]), int(x[1, t])))
+        g = f(min(t - start + 1, 1 << fade)) if t >= 100 else 1.0
+        old, new = (refs[1 - s] for s in (1 - to, to)) if t >= 100 else (refs[0], refs[0])
+        for ch in (0, 1):
+            want[ch, t] = (1 - g) * old[ch][t] + g * new[ch][t]
+    assert np.abs(np.array(got).T - want).max() <= 1.5
+    steady = [t for t in range(x.shape[1]) if t < 100 or 140 <= t < 400 or 480 <= t < 900 or t >= 940]
+    assert np.array_equal(np.array(got).T[:, steady], want[:, steady])      # bit for bit outside the fades
+    assert eqs
+
+
+def test_switch_waits_until_the_new_slot_has_settled():
+    """However early the 'V' comes, the fade begins `warm` samples after the load, or up to 15 later."""
+    warm = 4
+    for early in (0, 1, 2, 15, 16, 17, 33, 62, 63, 64, 65, 66, 200):
+        c = Chain(1, 64, 0)
+        _with_two_sets(c, warm)
+        c.sample(0, 0)                                  # takes the load: the restart
+        for _ in range(early):
+            c.sample(0, 0)
+        assert c.command("V", 0)
+        n = early + 1                                   # samples since the restart, itself included
+        while True:
+            c.sample(0, 0)
+            if c.iir.g:
+                break
+            n += 1
+        assert max(64, early + 1) <= n < max(64, early + 1) + 16, early
+        _settle(c)
+        assert c.ctl.settle == 0 and c.ctl.path[0] == 0
+        assert c.command("V", 1)                        # and back at once
+        c.sample(0, 0)
+        assert c.iir.g
+
+
+def test_what_empties_the_spare_slot():
+    n = 64
+    c = Chain(1, n, 0)
+    assert not c.command("V", 0) and not c.command("V", 1)          # after a reset: nothing loaded
+    _with_two_sets(c, warm=2)
+    assert not c.command("V", 0)                        # the load has not been taken yet
+    c.sample(0, 0)
+    assert c.ctl.path[0] == 1 and all(c.ctl.crcs)
+    assert not c.command("V", 1)                        # it plays already
+    # an 'H' for the FIR of the playing slot is refused and empties nothing
+    assert not c.command("H", 0) and c.iir.committed[0]
+    # its own FIR bank is written: empty
+    assert c.command("H", 1) and not c.iir.committed[0] and c.ctl.crcs[0] == 0 and c.ctl.settle == 0
+    assert not c.command("V", 0) and c.ctl.crcs[1]
+    # both slots on one FIR: an 'H' for the other bank leaves the spare one alone, an 'A' empties it
+    e = iir.ChannelEq()
+    assert _commit(c, e, e, (F0, 0, 0), load=True)
+    c.sample(0, 0)
+    assert c.command("H", 1) and c.iir.committed[0]
+    assert c.command("A", 0) and not c.iir.committed[0] and not c.command("V", 0)
+    # a commit waits for T_IN: an 'H' for the FIR bank that the slot used before is no matter
+    m = _delta(n, 3)
+    assert _load_fir(c, 1, m, m) and _commit(c, e, e, (F1, 0, 0), load=True)
+    c.sample(0, 0)
+    assert c.ctl.src[0] == F1 and _commit(c, e, e, (F0, 0, 0), load=True) and c.command("H", 1)
+    c.sample(0, 0)
+    assert c.iir.committed[0] and c.ctl.crcs[0]
+    # a load that is given up does not delay a later switch
+    assert _commit(c, e, e, (F0, 0, 0), warm=100, load=True)
+    c.sample(0, 0)
+    assert c.ctl.settle
+    assert _commit(c, e, e, (F0, 0, 0))
+    _settle(c)
+    assert c.ctl.path[0] == 0 and c.command("V", 1)
+    c.sample(0, 0)
+    assert c.iir.g == 1 << 16                           # fade 0: at once
+    _settle(c)
+    # a change in the way, and a reset
+    assert c.command("Y", DRY | 3 << 4) and not c.command("V", 0)
+    _settle(c)
+    c.reset()
+    assert c.iir.committed == [False, False] and c.ctl.crcs == [0, 0] and not c.command("V", 1)
+
+
+def test_the_default_set_changes_nothing():
+    """docs/filter-sets.md: one tap of one half at 1,024, gain 2, D = 0 and a dry gain of 1: the input
+    1,024 samples later; its bypass the input itself."""
+    c = Chain()
+    e = iir.ChannelEq(gain=2 * iir.UNITY_GAIN, dry=iir.UNITY_GAIN)
+    m = _delta(8192, 1024)
+    assert _load_fir(c, 0, m, m) and _commit(c, e, e, (F0, 0, 0))
+    edge = [FULL - 1, -FULL, 1, -1, 0]
+    x = np.concatenate([_noise(300, 7), np.array([edge, edge[::-1]])], axis=1)
+    c.sample(0, 0)
+    _settle(c)
+    assert np.array_equal(c.run(*x), x)
+    assert c.command("Y", CHAIN)
+    c.run(np.zeros(8), np.zeros(8))
+    y = np.array(c.run(*np.concatenate([x, np.zeros((2, 1024), int)], axis=1)))
+    assert np.array_equal(y[:, 1024:], x)
 
 
 # --- changes ------------------------------------------------------------------------------------
@@ -684,11 +856,11 @@ def test_replay_and_vector_file(tmp_path):
     assert (tmp_path / "v.txt").read_text().splitlines() == [
         f"0 {k} {(1 << 43) >> 32} 0",
         "6 1 1",
-        "4 1 0 1 0 0 0 1",
+        "4 1 0 1 0 0 0 0 0 1",
         f"2 0 {a} -1 {-a} 0 {a} -1 {-a} 1000 -1000 1000 -1000 500 -1000 0 1 1 0 0",   # bank 1 at once
-        "5 0 0 0 0 0 0",
+        "5 0 0 0 0 0 0 0 0",
         f"2 0 {b} 0 {4 << 20} 0 {b} 0 {4 << 20} 3 4 3 4 2 4 1 1 0 0 0",               # 1.5 rounds up
         "3",
-        "4 0 0 0 0 1 1 1",
+        "4 0 0 0 0 0 0 1 1 1",
         "2 -32768 0 0 0 0 0 0 0 5 6 7 8 5 6 0 1 1 0 0",             # after the reset: bank 0, dry
         f"1 {b0} {-(1 << 40) >> 32} 0"]

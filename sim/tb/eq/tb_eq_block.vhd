@@ -7,9 +7,9 @@
 --   s a b ya yb sn so        a sample (op 0): in_valid with in_a = a, in_b = b; eq_lat()
 --                            clocks later expect out_valid with out_a = ya, out_b = yb,
 --                            sat_node = sn, sat_out = so
---   c data ok                a command (op 1 'A', 2 'D', 3 'X', 4 'Y', 5 'H', 6 'J', 7 'Z');
+--   c data ok                a command (op 1 'A', 2 'D', 3 'X', 4 'Y', 5 'H', 6 'J', 7 'Z', 8 'V');
 --                            ok = the verdict expected on the next clock
---   status (op 8)            bank tap src d_a d_b change open crc commits fopen fbank
+--   status (op 10)           bank tap src d_a d_b change open crc0 crc1 commits fopen fbank
 --                            fvalid fcrc0 fcrc1 seals: check the status in this clock (fbank
 --                            only while fopen)
 --   reset (op 9)             rst for this clock; samples still in work give no output
@@ -45,7 +45,7 @@ architecture tb of tb_eq_block is
 
   signal clk       : std_logic := '0';
   signal rst       : std_logic := '1';
-  signal cmd       : std_logic_vector(1 to 7) := (others => '0');
+  signal cmd       : std_logic_vector(1 to 8) := (others => '0');
   signal data      : std_logic_vector(31 downto 0) := (others => '0');
   signal busy, ok, bad : std_logic;
   signal in_valid  : std_logic := '0';
@@ -66,7 +66,7 @@ begin
       G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, start => cmd(1), word => cmd(2), commit => cmd(3),
-      set_tap => cmd(4), f_open => cmd(5), f_word => cmd(6), f_seal => cmd(7),
+      set_tap => cmd(4), f_open => cmd(5), f_word => cmd(6), f_seal => cmd(7), switch => cmd(8),
       data => data, busy => busy, ok => ok, bad => bad,
       in_valid => in_valid, in_a => in_a, in_b => in_b, out_valid => out_valid,
       out_a => out_a, out_b => out_b, sat_node => sat_node, sat_out => sat_out, st => st);
@@ -86,7 +86,7 @@ begin
     -- expected verdict of the command in the last clock: -1 none
     variable vd, vd_q : integer := -1;
     -- status check in this clock
-    variable stv  : integer_vector(0 to 14);
+    variable stv  : integer_vector(0 to 15);
     variable st_p : boolean := false;
     variable n_cmd, n_smp, n_err, n_bad, n_st, n_rst : natural := 0;
 
@@ -119,14 +119,15 @@ begin
       c("d_b", to_integer(st.d_b) = stv(4));
       c("change", (st.change = '1') = (stv(5) = 1));
       c("open", (st.opn = '1') = (stv(6) = 1));
-      c("crc", st.crc = s32(stv(7)));
-      c("commits", st.commits = stv(8));
-      c("fopen", (st.fopen = '1') = (stv(9) = 1));
-      c("fbank", stv(9) = 0 or (st.fbank = '1') = (stv(10) = 1));
-      c("fvalid", to_integer(unsigned(st.fvalid)) = stv(11));
-      c("fcrc0", st.fcrc0 = s32(stv(12)));
-      c("fcrc1", st.fcrc1 = s32(stv(13)));
-      c("seals", st.seals = stv(14));
+      c("crc0", st.crc0 = s32(stv(7)));
+      c("crc1", st.crc1 = s32(stv(8)));
+      c("commits", st.commits = stv(9));
+      c("fopen", (st.fopen = '1') = (stv(10) = 1));
+      c("fbank", stv(10) = 0 or (st.fbank = '1') = (stv(11) = 1));
+      c("fvalid", to_integer(unsigned(st.fvalid)) = stv(12));
+      c("fcrc0", st.fcrc0 = s32(stv(13)));
+      c("fcrc1", st.fcrc1 = s32(stv(14)));
+      c("seals", st.seals = stv(15));
       n_st := n_st + 1;
       st_p := false;
     end procedure;
@@ -151,7 +152,7 @@ begin
       elsif out_valid /= '0' or sat_node /= '0' or sat_out /= '0' then
         fail("out_valid, sat_node or sat_out without a sample");
       end if;
-      if cmd /= "0000000" and busy /= '0' then
+      if cmd /= "00000000" and busy /= '0' then
         fail("busy when a command comes");
       end if;
       if (ok = '1') /= (vd_q = 1) or (bad = '1') /= (vd_q = 0) then
@@ -198,7 +199,7 @@ begin
           read(l, ex(n_ex).sn); read(l, ex(n_ex).so);
           in_valid <= '1';
           n_ex := n_ex + 1;
-        when 1 to 7 =>
+        when 1 to 8 =>
           read(l, v); read(l, w);
           cmd(op) <= '1';
           data    <= s32(v);
@@ -207,7 +208,7 @@ begin
           if w = 0 then
             n_bad := n_bad + 1;
           end if;
-        when 8 =>
+        when 10 =>
           for i in stv'range loop
             read(l, stv(i));
           end loop;

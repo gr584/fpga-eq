@@ -47,7 +47,7 @@ FPGA's error counters, capture --seconds of the 48 kHz stereo output, then check
   * the receiver: locked at the source's rate, channel status = the source's fs code, no
     parity / coding errors, no unlock of the receiver or the tracker, never muted, no late
     sample of the resampler;
-  * the path: the bypass (dry tap) with the delay of 1024 samples, and the FIR's size;
+  * the path: the bypass (dry tap) with no delay, and the FIR's size;
   * the tracker: input period within --period-tol ppm of the NCO's exact period;
   * the status records' peaks before and after the EQ: -1 dBFS within --level-tol dB in
     every record, nothing saturated (also with --no-audio);

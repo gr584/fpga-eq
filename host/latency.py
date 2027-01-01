@@ -22,7 +22,7 @@ is measured from the lags in the second before and the one after the change; the
 The box counts its delay in output samples, the prediction in the source's: with 8,191 samples and
 20 ppm that alone is 0.16 samples, which is taken into account.
 
-It ends with the settings that the box had in the FPGA's reset state: bypass, delay 1,024, input 1.
+It ends with the settings that the box had in the FPGA's reset state: bypass, delay 0, input 1.
 """
 
 from __future__ import annotations
@@ -46,7 +46,7 @@ import selftest as stt  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import eq_iir as iir  # noqa: E402
 from model import fir_coef as fc  # noqa: E402
-from model.eq_fir import CHAIN, D_RESET, DLY, DRY, F0, F1, FIR_ONLY  # noqa: E402
+from model.eq_fir import CHAIN, D_FILTER, D_RESET, DLY, DRY, F0, F1, FIR_ONLY  # noqa: E402
 
 FS = juli.FS
 LEVEL = 0.2                 # the noise's rms; its peaks are clipped at 0.9
@@ -257,7 +257,7 @@ def run(link: stt.Link, rate: int, relocks: int) -> list[tuple]:
             faults.append(f"{what}: {st and st.line()}")
 
     faults: list[str] = []
-    d0, flats = (D_RESET,) * 2, (flat, flat)
+    d0, flats = (D_FILTER,) * 2, (flat, flat)
     n_changes = 14 + relocks
     x = noise(12 + n_changes * (SPAN_S + SETTLE_S + 1.6), rate)
     print(f"playing {len(x) / rate:.0f} s of noise at {rate} Hz from the VT1708S")

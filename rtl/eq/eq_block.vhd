@@ -6,8 +6,8 @@
 -- dry, FIR only). After a reset: bank 0, delayed input, tap dry, unity gain: the output is
 -- the input G_FIR_D samples later, bit for bit.
 --
---   commands   one-clock strobes (start 'A', word 'D', commit 'X', set_tap 'Y', f_open 'H',
---              f_word 'J', f_seal 'Z'), at most one at a time and none while busy; `data`
+--   commands   one-clock strobes (start 'A', word 'D', commit 'X', set_tap 'Y', switch 'V',
+--              f_open 'H', f_word 'J', f_seal 'Z'), at most one at a time and none while busy; `data`
 --              holds while busy; ok or bad one clock after the strobe (eq_ctl)
 --   audio      in_valid (T_IN) with in_a / in_b (registered with in_valid) once per output
 --              sample; out_a / out_b final at out_valid, eq_lat() clocks later. A change
@@ -29,7 +29,7 @@ entity eq_block is
     G_STAGE_LOG2   : positive := 5;       -- 2^G biquads per channel
     G_FIR_SEG_LOG2 : positive := 10;      -- the FIR: 2^n taps per segment,
     G_FIR_SEGS     : positive := 8;       -- segments per channel,
-    G_FIR_D        : natural  := 1024     -- delay after a reset, samples
+    G_FIR_D        : natural  := 0        -- delay after a reset, samples
   );
   port (
     clk, rst   : in  std_logic;
@@ -37,6 +37,7 @@ entity eq_block is
     word       : in  std_logic;
     commit     : in  std_logic;
     set_tap    : in  std_logic;
+    switch     : in  std_logic;
     f_open     : in  std_logic;
     f_word     : in  std_logic;
     f_seal     : in  std_logic;
@@ -59,7 +60,7 @@ architecture rtl of eq_block is
   signal src      : src_arr_t;
   signal d        : fir_d_arr_t;
   signal cmt      : std_logic_vector(1 downto 0);
-  signal sw_req, sw_bank, sw_clear : std_logic;
+  signal sw_req, sw_bank, sw_clear, sw_keep, sw_stay : std_logic;
   signal sw_tap   : tap_t;
   signal sw_warm  : unsigned(15 downto 0);
   signal sw_fade  : unsigned(3 downto 0);
@@ -83,14 +84,15 @@ begin
       G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, start => start, word => word, commit => commit,
-      set_tap => set_tap, f_open => f_open, f_word => f_word, f_seal => f_seal,
+      set_tap => set_tap, switch => switch, f_open => f_open, f_word => f_word, f_seal => f_seal,
       data => data, busy => busy, ok => ok, bad => bad,
       t_in => in_valid, src => src, d => d, committed => cmt,
       eng_busy => sw_busy, eng_bank => cur_bank, sw_req => sw_req, sw_bank => sw_bank,
-      sw_tap => sw_tap, sw_clear => sw_clear, sw_warm => sw_warm, sw_fade => sw_fade,
+      sw_tap => sw_tap, sw_clear => sw_clear, sw_keep => sw_keep, sw_stay => sw_stay,
+      sw_warm => sw_warm, sw_fade => sw_fade,
       cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
       fw_en => fw_en, fw_bank => fw_bank, fw_addr => fw_addr, fw_data => fw_data,
-      st_change => st.change, st_crc => st.crc, st_commits => st.commits, st_open => st.opn,
+      st_change => st.change, st_crc0 => st.crc0, st_crc1 => st.crc1, st_commits => st.commits, st_open => st.opn,
       st_fopen => st.fopen, st_fbank => st.fbank, st_fvalid => st.fvalid,
       st_fcrc0 => st.fcrc0, st_fcrc1 => st.fcrc1, st_seals => st.seals);
 
@@ -120,7 +122,8 @@ begin
     port map (
       clk => clk, rst => rst, in_valid => f_vld, in_n0 => n0, in_dry => dly,
       committed => cmt, sw_req => sw_req, sw_bank => sw_bank, sw_tap => sw_tap,
-      sw_clear => sw_clear, sw_warm => sw_warm, sw_fade => sw_fade, sw_busy => sw_busy,
+      sw_clear => sw_clear, sw_keep => sw_keep, sw_stay => sw_stay, sw_warm => sw_warm,
+      sw_fade => sw_fade, sw_busy => sw_busy,
       cur_bank => cur_bank, cur_tap => st.tap,
       cw_en => cw_en, cw_addr => cw_addr, cw_data => cw_data,
       busy => i_busy, out_valid => out_valid, out_a => out_a, out_b => out_b,

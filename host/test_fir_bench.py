@@ -82,7 +82,7 @@ class Sim(stt.Link):
             self.ok, self.bad = self.ok + good, self.bad + (not good)
 
     def command(self, c: str, d: int) -> bool:
-        if c in "ADXYHJZ":
+        if c in "ADXYVHJZ":
             return self.chain.command(c, d)
         if c == "W":
             self.wave, self.phase, self.noise = d, 0, White()
@@ -107,12 +107,12 @@ class Sim(stt.Link):
         for at, v, n in (
                 (0, pr.ST_VERSION, 1), (1, 0x0B | self.asked << 4 | self.mute << 5, 1), (2, 0x33, 1),
                 (3, 3 | self.byp << 2, 1), (4, 90_625_000, 4), (8, self.base + self.y.shape[1], 4), (40, self.ok, 4), (44, self.bad, 4),
-                (53, self.wave | 0x30, 1), (75, 0x0D, 1), (76, c.crc, 4), (80, c.commits, 4),
-                (84, tap | bank << 2 | c.change << 3 | src << 4 | c.open << 6
+                (53, self.wave | 0x30, 1), (75, 0x0D, 1), (76, c.crcs[0], 4), (80, c.crcs[1], 4), (84, c.commits, 4),
+                (88, tap | bank << 2 | c.change << 3 | src << 4 | c.open << 6
                  | (c.fopen is not None) << 7, 1),
-                (85, 0x20 | c.fvalid[0] | c.fvalid[1] << 1, 1), (86, N_TAPS, 2), (88, d_a, 2),
-                (90, d_b, 2), (92, c.fcrc[0], 4), (96, c.fcrc[1], 4), (100, c.seals, 4),
-                (120, self.chain.iir.n_out_sat, 4), (124, self.chain.iir.n_node_sat, 4), (134, 0x80, 1)):
+                (89, 0x20 | c.fvalid[0] | c.fvalid[1] << 1, 1), (90, N_TAPS, 2), (92, d_a, 2),
+                (94, d_b, 2), (96, c.fcrc[0], 4), (100, c.fcrc[1], 4), (104, c.seals, 4),
+                (124, self.chain.iir.n_out_sat, 4), (128, self.chain.iir.n_node_sat, 4), (138, 0x80, 1)):
             p[at:at + n] = int(v).to_bytes(n, "little")
         self.asked = False
         body = bytes([pr.T_STATUS, self.seq % 256, len(p)]) + bytes(p)
@@ -147,14 +147,26 @@ def _follower(seed: int = 3):
     return b, f
 
 
+def test_begins_while_an_eq_plays():
+    """A set-up in the middle of a soak: the slot that played before must not come back unknown."""
+    b, f = _follower()
+    eq = fb.random_eq(random.Random(4), 5)
+    f.change(fb.eq_cmds(eq, eq, (DLY, 9, 9)), "an EQ without a FIR")
+    f.link.send("W", pr.WAVE_SILENCE)
+    f = fb.Follower(b, b)
+    f.begin()
+    f.start()
+    f.change([("V", pr.switch_data(1 - f.model.iir.cur_bank))], "to the other slot")
+
+
 def test_random_rounds():
     """The soak's rounds, every kind of them, and the saturation counters at the end."""
     b, f = _follower()
     rng, kinds = random.Random(5), set()
-    for _ in range(45):
+    for _ in range(55):
         kinds.add(fb.random_round(f, rng, ""))
         f.steady()
-    assert kinds == {"refused FIR", "tap", "EQ, handoff", "EQ, cleared", "source", "new FIR"}
+    assert kinds == {"refused FIR", "tap", "EQ, handoff", "EQ, cleared", "source", "new FIR", "other slot"}
     f.end()
     assert f.compared > 30 * fb.FS and f.n_changes > 35
 

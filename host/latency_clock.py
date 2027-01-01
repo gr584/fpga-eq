@@ -15,7 +15,7 @@ box, so the figure is the box's latency PLUS the cards' delays: an upper bound i
 positions truthfully. To see that the method measures the box at all, the filter delay is set to
 several values; the figure must follow each by exactly that much.
 
-It ends with bypass, delay 1,024, input 1, as latency.py.
+It ends with bypass, delay 0, input 1, as latency.py.
 """
 
 from __future__ import annotations
@@ -38,12 +38,12 @@ import selftest as stt  # noqa: E402
 import selftest_proto as pr  # noqa: E402
 from model import eq_iir as iir  # noqa: E402
 from model import fir_coef as fc  # noqa: E402
-from model.eq_fir import D_RESET, DLY, DRY  # noqa: E402
+from model.eq_fir import D_FILTER, DLY, DRY  # noqa: E402
 
 FS = juli.FS
 SKIP_S = 1.5            # of the recording: lock and unmute
 FIXED = 42              # samples of the box besides its delay (docs/test-rig.md, "Latency"), calculated
-DELAYS = (0, D_RESET, 4096)
+DELAYS = (0, D_FILTER, 4096)
 
 BUILD = ("d=$(mktemp -d) && { cat > $d/a.c && gcc -O2 -Wall -o $d/a $d/a.c -lasound -lm && echo $d "
          "|| { rm -rf $d; exit 1; }; }")
@@ -168,9 +168,9 @@ def main(argv=None) -> int:
     print("besides the delay: " + ", ".join(f"{d}: {np.mean(v):.1f} ({np.min(v):.1f} .. {np.max(v):.1f})"
                                             for d, v in zip(res, rest)))
     m = float(np.mean(rest))
-    print(f"== with the default delay of {D_RESET}: box and both cards {D_RESET + m:.0f} samples = "
-          f"{(D_RESET + m) / FS * 1e3:.2f} ms (calculated for the box alone: {D_RESET + FIXED} = "
-          f"{(D_RESET + FIXED) / FS * 1e3:.2f} ms)")
+    print(f"== with the default delay of {D_FILTER}: box and both cards {D_FILTER + m:.0f} samples = "
+          f"{(D_FILTER + m) / FS * 1e3:.2f} ms (calculated for the box alone: {D_FILTER + FIXED} = "
+          f"{(D_FILTER + FIXED) / FS * 1e3:.2f} ms)")
     return 0
 
 

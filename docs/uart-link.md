@@ -9,7 +9,7 @@ top level wraps ([cmoda7/README.md](../cmoda7/README.md): pins, clock, build, LE
 button, results on the board). The byte layouts below were checked against the RTL
 (`eq_board_core.vhd`, [`selftest_pkg.vhd`](../rtl/system/selftest_pkg.vhd),
 [`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd)) and the host's parser
-([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-28 (format 11); where they
+([`host/selftest_proto.py`](../host/selftest_proto.py)) on 2026-12-31 (format 12); where they
 disagree with this page, the RTL wins.
 
 Times in clocks are given for the Cmod A7's 90.625 MHz core clock (clock plan D,
@@ -78,7 +78,7 @@ seconds first. The board's button does the same without the host
 
 With `--input 3` (default) the host first sends `I` 3, `W` 0, `L` 0, `K` 3 (known
 generator state) and loads a flat EQ (identity filters, unity gain, the delayed input as
-source, D = 1,024) with bypass on, then
+source, D = 0) with bypass on, then
 per rate: lock, capture (the recording between two marks, each at least 0.3 s after the
 last command, plus every status record that arrived meanwhile and one requested right
 after), the dual-sine checks, `--robust` (glitches, non-audio), `--eq` and `--gen`
@@ -94,7 +94,7 @@ byte 75 and refuses an EQ it does not know. An incomplete upload (`A`, 3 `D`, `X
 rejected and changes nothing; `Y` 0 and an EQ designed at the two dual-sine tones (A:
 peak −6 dB, Q 2 at its tone, gain −2 dB; B: low shelf +4 dB at 300 Hz and peak +3 dB,
 Q 1 at its tone, gain −4 dB; another dry gain) committed with clear and a crossfade over 2^6 samples: once
-the change is over (byte 84 b3 clear), the requested record shows its CRC, the other
+the change is over (byte 88 b3 clear), the requested record shows its CRC, the other
 bank, one more commit, bypass off; each tone's level = the quantized EQ's response at
 its exact frequency times the gain word, within `--level-tol`, with frequency and THD+N
 as for the dual sine; `Y` 1: the dry gain word alone; a small edit (A's peak −5 dB)
@@ -309,7 +309,7 @@ the PC on USB for debugging while the XIAO runs (done 2026-12-14).
   stay at or below half the clock (an assertion), so at most about 2.8 Mbaud.
 - **One transmitter drives both TX pins**, each through its own output register in the
   IOB: both hosts receive the same packets, at the same baud rate. That is all the FPGA
-  sends: a 235-byte status record every 21.3 ms (2.35 ms, 11.0 % of the link), plus one
+  sends: a 239-byte status record every 21.3 ms (2.39 ms, 11.2 % of the link), plus one
   when a `T` asks for it.
 - Each port has its own receiver and frame assembler. A frame with a good checksum waits
   in its port until the decoder is free (no frame being decoded, no command waiting for
@@ -349,12 +349,13 @@ record. Generator settings apply from the next source frame.
 | `K` 0x4B | routing | d ≤ 3, no sequence runs | bit 0 channel A on, bit 1 channel B on |
 | `P` 0x50 | gap | 1 ≤ d ≤ 65535, no sequence runs | the sequence's gaps and the impulses' period, in units of 64 samples (`gap_units()`); a new period starts with the next impulse |
 | `O` 0x4F | b15..0 segments, b16 loud | b1..0 ≠ 0, b31..17 = 0, no sequence runs | the measurement sequence (`seq_options()`) |
-| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **muted, with all settings and the EQ at their defaults**: the dry tap at unity gain, D = 1,024, both FIR banks invalid. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
-| `A` 0x41 | bit 0 = clear, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 84 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the bank not in use (word pointer 0, CRC restarted); the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
+| `B` 0x42 | cycles | 1 ≤ d < 2^24 | a test: holds the PLL in reset for d cycles of the watchdog's clock (CFGMCLK, about 65 MHz: 15 ns to 0.26 s), so the design loses its clock, counts a lock loss and starts again **muted, with all settings and the EQ at their defaults**: the dry tap at unity gain, D = 0, both slots empty, both FIR banks invalid. No answer: a `T` right after it is lost with the rest. More than 2^20 cycles (about 16 ms) set off the watchdog too |
+| `A` 0x41 | bit 0 = clear, bit 1 = load only, bits 7..4 = fade code (crossfade over 2^code samples), bits 31..16 = warm-up (× 16 samples) | no change is pending or running (byte 88 b3 clear); otherwise rejected and any open upload closed | start an EQ upload into the spare slot, the bank not in use, which it empties (word pointer 0, CRC restarted); with bit 1 the `X` loads the slot and starts its filters, but the other one plays on; the parameters are kept for the commit; with bit 0 the new bank's filters restart from silence, otherwise they take over the active bank's history |
 | `D` 0x44 | coefficient word | an upload is open and not full | write the word at the pointer, pointer + 1; otherwise rejected and the upload closed |
 | `X` 0x58 | CRC-32 | the upload is complete (2^(n + 5) words for 2^n biquads per channel: 1024 for 32) and d = its CRC, no change is pending or running, its path is possible (the source is not an invalid FIR bank, D < 8,192), and without clear the current bank has been committed and source and D stay as they are | the engine switches to the uploaded bank, with the source and delays in its path words and the parameters of `A`: warm-up, then crossfade; otherwise rejected, nothing changes; the upload is closed either way |
+| `V` 0x56 | bit 0 = the slot to play, bits 7..4 = fade code | no change is pending or running, that slot is loaded and not the active one | switches to a loaded slot with no upload; the tap stays. After a load only, the crossfade waits until the slot's filters have run for the warm-up of its `A` |
 | `Y` 0x59 | bits 1..0 = tap: 0 chain (FIR and IIR), 1 dry (the bypass), 2 FIR only; bits 7..4 = fade code | no change is pending or running; tap ≠ 3; until the first `X` after a reset only tap 1 | the tap, crossfaded. Dry is the input, D samples later, times the dry gain word (on after configuration and reset, then at unity) |
-| `H` 0x48 | FIR bank: 0 = F0, 1 = F1 | d ≤ 1 and that bank is not in use, nor needed by a change that waits or runs | open an upload into the bank, which becomes invalid; closes an open EQ upload. Rejected or not, an open FIR upload ends |
+| `H` 0x48 | FIR bank: 0 = F0, 1 = F1 | d ≤ 1 and that bank is not in use, nor needed by a change that waits or runs | open an upload into the bank, which becomes invalid; closes an open EQ upload and empties the spare slot if that uses the bank. Rejected or not, an open FIR upload ends |
 | `J` 0x4A | 32 bits of the tap stream | a FIR upload is open and not full | the next word (18 bits per tap, LSB first, channel A's 8,192 taps, then B's: 9,216 words); otherwise rejected and the upload closed |
 | `Z` 0x5A | CRC-32 | the FIR upload is complete, d = the CRC of the `H` word and the `J` words, and Σ\|m\| < 2^21 in each channel | the bank is valid; a later `X` can name it as its source. The upload is closed either way |
 
@@ -376,7 +377,7 @@ little-endian bytes (`selftest_proto.eq_upload()` builds the frames: 1026 for th
 build's 32 biquads, 72 ms at 1 Mbaud). `model.eq_iir.start_data()` and `bypass_data()`
 make the data of `A` and `Y` (`fir_coef.tap_data()` for all taps), `selftest_proto.fir_upload()`
 the frames of a FIR bank (9,218, 0.645 s). A host sends a change, then `T`, and waits for a record
-without the change flag (byte 84 b3) before the next change. Formats and the reasons:
+without the change flag (byte 88 b3) before the next change. Formats and the reasons:
 [eq-iir-design.md](eq-iir-design.md#4-commands).
 
 ## Record format
@@ -384,14 +385,15 @@ without the change flag (byte 84 b3) before the next change. Formats and the rea
 FPGA → hosts (both ports), parsed by [`host/selftest_proto.py`](../host/selftest_proto.py)
 (`Parser`) and, on the XIAO, by its twin in `esp32/components/fpga_proto`:
 
-    A5 5A 54 seq 228 payload[228] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
+    A5 5A 54 seq 232 payload[232] crc_hi crc_lo     CRC-16/CCITT-FALSE over type..payload
 
-The status record (type `T` 0x54, 235 bytes) is the only packet: one every 1024 outputs
+The status record (type `T` 0x54, 239 bytes) is the only packet: one every 1024 outputs
 (21.3 ms; `G_STATUS_LOG2` = 10, every 85 ms until 2026-12-26) and one for a `T` command. `seq` counts the records sent, so a gap means records
 lost on the way to the host.
 
-**Format 11** (since 2026-12-28; new in it: byte 3 b3, the reset's mute; the layout is format
-10's). Byte 0 is the format version, in every later format too.
+**Format 12** (since 2026-12-31; new in it: a checksum for each slot, bytes 76 to 83, which
+moved everything behind them by 4 bytes; until step S5 of [filter-sets.md](filter-sets.md#10-order-of-work)
+the board has format 11, so its host tools are those of commit 51dd544). Byte 0 is the format version, in every later format too.
 The hosts decode only their own format; a record with a good CRC but another length or
 version is counted (`Parser.wrong_format`, the API's `link.wrong_format`, a message on the
 page), so a half-done update shows. There is no compatibility with older formats (user
@@ -400,7 +402,7 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 
 | Byte | Field |
 |---|---|
-| 0 | format version (11) |
+| 0 | format version (12) |
 | 1 | b0 rx locked, b1 tracker locked, b2 muted automatically (no valid input), b3 internal source on (rate code ≠ 0), b4 this record answers a `T`, b5 the user's mute is on (`M`), b6 its fade runs, b7 a resampled sample came too late for the EQ since the last `C` (cannot happen by design) |
 | 2 | b2..0 rx rate code, b6..4 internal source rate code |
 | 3 | b1..0 selected input (1 DIP pin 36, 2 DIP pin 21, 3 generator); b2 the resampler is bypassed (`I` 0x13); b3 the mute is the reset's: no `M` has come since; b4 activity on DIP pin 36; b5 activity on DIP pin 21 |
@@ -421,55 +423,55 @@ little-endian; 16- and 32-bit ones lie on multiples of their size.
 | 68..69 / 70..71 | sweep lo / hi (Q5.11) |
 | 72..74 | sweep step `S` (24 bits) |
 | 75 | EQ: b2..0 log2 of the biquads per channel (5: 32 biquads); b3 kind, always 1 = the Cmod A7's EQ |
-| 76..79 | EQ: CRC-32 of the active bank's upload (0: no commit since reset) |
-| 80..83 | EQ commits accepted |
-| 84 | path: b1..0 tap (0 chain, 1 dry = bypass, 2 FIR only); b2 active IIR bank; b3 a change is pending or running; b5..4 source (1 F0, 2 F1, 3 the delayed input); b6 an EQ upload is open; b7 a FIR upload is open |
-| 85 | FIR: b0 F0 valid, b1 F1 valid, b2 bank of the open (or last) upload; b7..4 latency of the processing in output periods (2), without D |
-| 86..87 | FIR taps per channel (8,192) |
-| 88..89 / 90..91 | D_A / D_B of the current path, samples |
-| 92..95 / 96..99 | the CRC-32 that sealed F0 / F1; 0 while invalid |
-| 100..103 | FIR seals accepted |
-| 104..107 / 108..111 | peak \|sample\| of channel A / B at the EQ's input since the last record, 0 .. 2^23 |
-| 112..115 / 116..119 | the same after the EQ, before the mute |
-| 120..123 / 124..127 | output samples that saturated / that had a saturated node in an IIR bank in use, since the last `C` |
-| 128..129 | generator `P` |
-| 130 | measurement sequence: b2..0 segment, from 0 (in a gap the next one; after the last sweep it stays); b3 running, to the end of the last gap; b4 loud (`O` b16) |
-| 131 | sequences started (mod 256) |
-| 132..133 | generator `O`, b15..0 |
-| 134..227 | the board sensors, below |
+| 76..79 / 80..83 | EQ: CRC-32 of slot 0's / slot 1's upload (0: empty) |
+| 84..87 | EQ commits accepted |
+| 88 | path: b1..0 tap (0 chain, 1 dry = bypass, 2 FIR only); b2 the active slot; b3 a change is pending or running; b5..4 source (1 F0, 2 F1, 3 the delayed input); b6 an EQ upload is open; b7 a FIR upload is open |
+| 89 | FIR: b0 F0 valid, b1 F1 valid, b2 bank of the open (or last) upload; b7..4 latency of the processing in output periods (2), without D |
+| 90..91 | FIR taps per channel (8,192) |
+| 92..93 / 94..95 | D_A / D_B of the current path, samples |
+| 96..99 / 100..103 | the CRC-32 that sealed F0 / F1; 0 while invalid |
+| 104..107 | FIR seals accepted |
+| 108..111 / 112..115 | peak \|sample\| of channel A / B at the EQ's input since the last record, 0 .. 2^23 |
+| 116..119 / 120..123 | the same after the EQ, before the mute |
+| 124..127 / 128..131 | output samples that saturated / that had a saturated node in an IIR bank in use, since the last `C` |
+| 132..133 | generator `P` |
+| 134 | measurement sequence: b2..0 segment, from 0 (in a gap the next one; after the last sweep it stays); b3 running, to the end of the last gap; b4 loud (`O` b16) |
+| 135 | sequences started (mod 256) |
+| 136..137 | generator `O`, b15..0 |
+| 138..231 | the board sensors, below |
 
-During a change byte 84 (tap, bank, source) and D still show the old path until the change is
+During a change byte 88 (tap, bank, source) and D still show the old path until the change is
 over. The peaks' window is the same as the sensors' (below), so the largest value of a second
 is the largest of its records.
 
 **Board sensors,** the last 94 bytes, filled by
-[`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) (byte 134 + i = its byte i); all
+[`cmoda7_sensors.vhd`](../cmoda7/rtl/cmoda7_sensors.vhd) (byte 138 + i = its byte i); all
 zeros in a core without sensors:
 
 | Byte | Field |
 |---|---|
-| 134 | b0 XADC results read since the last reset, b1 the two clock counts are valid (a gate done), b7 the board has sensors |
-| 135 | the counts' gate: 2^n system clock cycles (26: 0.74 s at 90.625 MHz) |
-| 136..137 / 138..139 | die temperature / VAUX12 (DIP pin 16): the latest reading |
-| 140..141 | lock tests (`B` commands) since configuration, mod 65536 |
-| 142..143 | readings of each of the four rails in this record's window (about 105); 0: none, and bytes 144..175 mean nothing |
-| 144..159 | the lowest and the highest reading in the window (2 × 16 bits each): VAUX4 (DIP pin 15, the 3.3 V rail), VCCINT, VCCAUX, VCCBRAM |
-| 160..175 | the sum of the window's readings, 32 bits each, in the same order: sum / readings = the average |
-| 176..179 | cycles of the board's 12 MHz (the USB chip's) in the last gate; 0: it does not run |
-| 180..183 | cycles of CFGMCLK, the clock of the watchdog and the lock monitor, in the last gate |
-| 184..187 | build identifier: the git commit the bitstream was built from. Bits 27..0 = the hash's first 7 hex digits; bits 31..28 = 0xC clean, 0xD built with uncommitted changes, anything else unknown. From the FPGA's USR_ACCESS register, which [`cmoda7/build.sh`](../cmoda7/README.md#build-and-program) sets |
-| 188..191 | uptime: seconds since configuration; the design's reset does not clear it. It counts the system clock, so it stands still while the PLL is unlocked |
-| 192..195 | seconds since the design's last reset, to within 1 s: since the last PLL lock loss, or equal to the uptime if there was none |
-| 196..199 | PLL lock losses since configuration |
-| 200..203 | watchdog resets of the PLL since configuration |
-| 204..207 | how long the PLL was unlocked at the longest loss, in CFGMCLK cycles (0: no loss yet). 1 to 3 cycles too long, by the synchroniser |
-| 208..227 | one of the last 32 lock losses ([below](#stored-lock-losses)): |
-| 208..211 | its number, counted from 1 since configuration (the latest one's = bytes 196..199); 0: an empty slot, and the rest is 0 |
-| 212..215 | the uptime (bytes 188..191) when the lock went |
-| 216..219 | CFGMCLK cycles since configuration when the lock went, mod 2^32 (it wraps after about 65 s): the exact time between losses close together |
-| 220..223 | how long the PLL was unlocked, in CFGMCLK cycles, 1 to 3 too long; it stops at 2^32 − 1, about 65 s |
-| 224..225 | watchdog resets during it (65535: that many or more) |
-| 226..227 | b0: a lock test (`B`) made it; the rest 0 |
+| 138 | b0 XADC results read since the last reset, b1 the two clock counts are valid (a gate done), b7 the board has sensors |
+| 139 | the counts' gate: 2^n system clock cycles (26: 0.74 s at 90.625 MHz) |
+| 140..141 / 142..143 | die temperature / VAUX12 (DIP pin 16): the latest reading |
+| 144..145 | lock tests (`B` commands) since configuration, mod 65536 |
+| 146..147 | readings of each of the four rails in this record's window (about 105); 0: none, and bytes 148..179 mean nothing |
+| 148..163 | the lowest and the highest reading in the window (2 × 16 bits each): VAUX4 (DIP pin 15, the 3.3 V rail), VCCINT, VCCAUX, VCCBRAM |
+| 164..179 | the sum of the window's readings, 32 bits each, in the same order: sum / readings = the average |
+| 180..183 | cycles of the board's 12 MHz (the USB chip's) in the last gate; 0: it does not run |
+| 184..187 | cycles of CFGMCLK, the clock of the watchdog and the lock monitor, in the last gate |
+| 188..191 | build identifier: the git commit the bitstream was built from. Bits 27..0 = the hash's first 7 hex digits; bits 31..28 = 0xC clean, 0xD built with uncommitted changes, anything else unknown. From the FPGA's USR_ACCESS register, which [`cmoda7/build.sh`](../cmoda7/README.md#build-and-program) sets |
+| 192..195 | uptime: seconds since configuration; the design's reset does not clear it. It counts the system clock, so it stands still while the PLL is unlocked |
+| 196..199 | seconds since the design's last reset, to within 1 s: since the last PLL lock loss, or equal to the uptime if there was none |
+| 200..203 | PLL lock losses since configuration |
+| 204..207 | watchdog resets of the PLL since configuration |
+| 208..211 | how long the PLL was unlocked at the longest loss, in CFGMCLK cycles (0: no loss yet). 1 to 3 cycles too long, by the synchroniser |
+| 212..231 | one of the last 32 lock losses ([below](#stored-lock-losses)): |
+| 212..215 | its number, counted from 1 since configuration (the latest one's = bytes 200..203); 0: an empty slot, and the rest is 0 |
+| 216..219 | the uptime (bytes 192..195) when the lock went |
+| 220..223 | CFGMCLK cycles since configuration when the lock went, mod 2^32 (it wraps after about 65 s): the exact time between losses close together |
+| 224..227 | how long the PLL was unlocked, in CFGMCLK cycles, 1 to 3 too long; it stops at 2^32 − 1, about 65 s |
+| 228..229 | watchdog resets during it (65535: that many or more) |
+| 230..231 | b0: a lock test (`B`) made it; the rest 0 |
 
 - **Readings** are XADC result registers (the 12-bit result in bits 15..4, full scale
   65536), each the XADC's average of 16 samples. The **window** runs from one record to the
@@ -477,7 +479,7 @@ zeros in a core without sensors:
   wants the lowest value of a second takes the lowest of its records
   ([`stat_window.vhd`](../rtl/common/stat_window.vhd)). A reset does not clear it, so the first
   record after a lock loss still holds the readings from just before the loss. The exception:
-  a record cut off by the loss itself (it is being sent 2.35 of every 21.3 ms) takes its
+  a record cut off by the loss itself (it is being sent 2.39 of every 21.3 ms) takes its
   readings with it.
 - **The clock counts** take X501 as the reference, because it clocks the design through the
   PLL: frequency = count × clock / gate. So the 12 MHz is what is measured, not X501, and its
@@ -495,7 +497,7 @@ round through all 32 slots. So:
 
 - A new loss is always in the first record after it, and no command is needed to get the others:
   a host that misses some, or that has just started, has them all after 32 records (0.7 s).
-- A host takes a loss if `1 ≤ number ≤ last` and `last − number < 32` (last = bytes 196..199), and
+- A host takes a loss if `1 ≤ number ≤ last` and `last − number < 32` (last = bytes 200..203), and
   keeps it in slot number mod 32, unless it is there already. If the same number comes with other
   contents, or a lower one than the slot holds, the FPGA was configured again: its numbers start
   at 1 again, and the host clears its copy. Usually the uptime or the count of losses shows that

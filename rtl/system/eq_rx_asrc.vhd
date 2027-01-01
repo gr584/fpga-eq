@@ -6,8 +6,8 @@
 --                                                             -> spdif_tx -> spdif_o
 -- The EQ is eq_block (rtl/eq/: a FIR of G_FIR_SEGS * 2^G_FIR_SEG_LOG2 taps, then
 -- 2^G_EQ_STAGE_LOG2 biquads per channel, crossfaded changes), driven by the EQ commands
--- (eq_start 'A', eq_word 'D', eq_commit 'X', eq_set_tap 'Y', eq_fopen 'H', eq_fword 'J',
--- eq_fseal 'Z'). After configuration and reset it plays its dry tap: the input, G_FIR_D
+-- (eq_start 'A', eq_word 'D', eq_commit 'X', eq_set_tap 'Y', eq_switch 'V', eq_fopen 'H',
+-- eq_fword 'J', eq_fseal 'Z'). After configuration and reset it plays its dry tap: the input, G_FIR_D
 -- samples later, bit for bit; the eq_* command inputs default to idle.
 --
 -- soft_mute (rtl/common/) silences the output on request (mt_set, 'M'), with a short
@@ -99,7 +99,7 @@ entity eq_rx_asrc is
     G_EQ_STAGE_LOG2 : positive := 5;    -- the EQ: 2^G biquads per channel,
     G_FIR_SEG_LOG2  : positive := 10;   -- FIR: 2^G taps per segment,
     G_FIR_SEGS      : positive := 8;    -- segments per channel,
-    G_FIR_D         : natural  := 1024  -- delay after a reset, samples
+    G_FIR_D         : natural  := 0     -- delay after a reset, samples
   );
   port (
     clk, rst     : in  std_logic;
@@ -114,6 +114,7 @@ entity eq_rx_asrc is
     eq_word      : in  std_logic := '0';
     eq_commit    : in  std_logic := '0';
     eq_set_tap   : in  std_logic := '0';
+    eq_switch    : in  std_logic := '0';
     eq_fopen     : in  std_logic := '0';
     eq_fword     : in  std_logic := '0';
     eq_fseal     : in  std_logic := '0';
@@ -418,7 +419,7 @@ begin
       G_FIR_SEGS => G_FIR_SEGS, G_FIR_D => G_FIR_D)
     port map (
       clk => clk, rst => rst, start => eq_start, word => eq_word, commit => eq_commit,
-      set_tap => eq_set_tap, f_open => eq_fopen, f_word => eq_fword, f_seal => eq_fseal,
+      set_tap => eq_set_tap, switch => eq_switch, f_open => eq_fopen, f_word => eq_fword, f_seal => eq_fseal,
       data => eq_data, busy => eq_busy, ok => eq_ok, bad => eq_bad,
       in_valid => t_in, in_a => ei_a, in_b => ei_b,
       out_valid => eq_valid, out_a => eq_a, out_b => eq_b,

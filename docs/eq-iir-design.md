@@ -187,7 +187,7 @@ With the FIR came more conditions for `X` (the path in the image) and the comman
   frames.
 - **Why a whole bank:** the shadow bank never has to be a copy of the active one, so no
   copy engine is needed, and the CRC of the last accepted upload identifies the whole
-  active bank. It is in status bytes 76..79 and tells a host (the XIAO after a restart)
+  active bank. The status record has it for both banks (bytes 76..83) and tells a host (the XIAO after a restart)
   whether the FPGA holds the settings it expects.
 - **CRC-32** as zlib's (reflected polynomial 0xEDB88320, init and final xor
   0xFFFFFFFF), over the words as little-endian bytes, computed one bit per clock (32
@@ -202,11 +202,11 @@ With the FIR came more conditions for `X` (the path in the image) and the comman
 - **"A change runs"** (`st_change`) is the engine's `sw_busy` or a request that waits for T_IN
   or is on its way to it. A host sends a command, then `T`, and waits for a record without the flag before
   the next change; the XIAO does that anyway after every commit.
-- **Status** (format 11, [uart-link.md](uart-link.md#record-format)): byte 84 has the tap,
+- **Status** (format 12, [uart-link.md](uart-link.md#record-format)): byte 88 has the tap,
   the active bank, its source and "upload open" (the active side: during a change still the
   old one), and b3 = a change is pending or running; byte 75: b2..0 = log2 of the biquads
-  per channel (5), b3 = the EQ's kind, always 1 (this EQ). Bytes 76..83: the CRC of the
-  last accepted upload and the commit counter. Rejected commands count with the others
+  per channel (5), b3 = the EQ's kind, always 1 (this EQ). Bytes 76..83: the CRC of each bank's
+  upload (0: empty); 84..87 the commit counter. Rejected commands count with the others
   (the record's command counters).
 
 ## 5. Engine

@@ -42,6 +42,9 @@ node, or node 0 for bypass), times that bank's gain word. A change:
     the terms of age 1 and 2 and the remainder come from the active bank, in the next
     sample the terms of age 2). Then `warm` samples with the output still all cur
     (the restarted filters settle), then the crossfade.
+    Two variants (Request.keep, .stay): the other bank goes on with its own history, for a bank
+    that has been running on its coefficients since its last restart; or only the restart,
+    with no change of the output.
   * bypass change: the next side is the same bank with the other tap; no restart.
   * crossfade: g rises by 2^16 / 2^fade per sample, linearly in amplitude, so the
     output reaches the next side in 2^fade samples (fade 0: at once). In the sample
@@ -52,7 +55,7 @@ requests while one is pending or running are ignored (`busy`); the command layer
 rejects commands that would need one. A change never starts in the sample in which
 the previous one ends, so a handoff always reads a bank whose whole history belongs
 to it. A bank receives coefficient writes only while it is neither cur nor part of a
-change; its history is then garbage, which no output ever uses (a change into it
+change; its history is then garbage, which no output ever uses (the next request for it
 restarts it first). After configuration and after a reset, the first sample clears
 both banks.
 """
@@ -221,13 +224,13 @@ def bank_crc(words: Sequence[int]) -> int:
     return zlib.crc32(b"".join((w & 0xFFFFFFFF).to_bytes(4, "little") for w in words))
 
 
-def start_data(clear: bool = False, fade: int = 0, warm: int = 0) -> int:
+def start_data(clear: bool = False, fade: int = 0, warm: int = 0, load: bool = False) -> int:
     """The 'A' (start) command's data word: bit 0 = restart the new bank cleared (else
-    from the active bank's history), bits 7..4 = fade code (2^fade samples), bits
+    from the active bank's history), bit 1 = load only (the output stays), bits 7..4 = fade code (2^fade samples), bits
     31..16 = warm-up in units of 16 samples."""
     if not (0 <= fade <= FADE_MAX and 0 <= warm < (1 << 16)):
         raise ValueError("fade code 0..15, warm-up code 0..65535")
-    return int(bool(clear)) | fade << 4 | warm << 16
+    return int(bool(clear)) | int(bool(load)) << 1 | fade << 4 | warm << 16
 
 
 def bypass_data(on: bool, fade: int = 0) -> int:
@@ -284,6 +287,8 @@ class Request:
     clear: bool = False         # switch: restart cleared (else handoff)
     warm: int = 0               # warm-up code (x 16 samples)
     fade: int = 0               # fade code (2^fade samples)
+    keep: bool = False          # bank switch: the other bank's history stays (clear: no matter)
+    stay: bool = False          # only restart the other bank: no change (keep: False)
 
 
 class _BankState:
@@ -400,7 +405,7 @@ class EqIir:
         if not was_trans and self.pend is not None:
             start, self.pend = self.pend, None
         self.pend, self.late = self.pend or self.late, None
-        if start is not None:
+        if start is not None and not start.stay:
             self.trans = True
             self.n_changes += 1
             if start.switch:
@@ -422,8 +427,8 @@ class EqIir:
                 self.bank[b].zero()
                 self.valid[b] = True
             self.clr_pd = False
-        if start is not None and start.switch:
-            nb = self.nxt_bank
+        if start is not None and start.switch and not start.keep:
+            nb = 1 - self.cur_bank
             if start.clear:
                 self.bank[nb].zero()
             else:
@@ -550,14 +555,19 @@ class EqCtl:
         self.open = False
         self.params = Request(True)
         self.words: list[int] = []
-        self.crc = 0                # CRC of the active bank's upload (0: none since reset)
+        self.crcs = [0, 0]          # per bank: the CRC of its upload (0: none since reset)
         self.commits = 0            # 32 bits
 
     def reset(self) -> None:
         self.open = False
         self.words = []
-        self.crc = 0
+        self.crcs = [0, 0]
         self.commits = 0
+
+    @property
+    def crc(self) -> int:
+        """Of the active bank's upload."""
+        return self.crcs[self.e.cur_bank]
 
     @property
     def change(self) -> bool:
@@ -568,7 +578,8 @@ class EqCtl:
             self.open = False
             return False
         self.open, self.words = True, []
-        self.params = Request(True, clear=bool(data & 1), fade=(data >> 4) & 15,
+        self.crcs[1 - self.e.cur_bank] = 0
+        self.params = Request(True, clear=bool(data & 1), stay=bool(data & 2), fade=(data >> 4) & 15,
                               warm=(data >> 16) & 0xFFFF)
         return True
 
@@ -592,7 +603,7 @@ class EqCtl:
         self.open = False
         if good:
             assert self.e.request(self.params)
-            self.crc = crc & 0xFFFFFFFF
+            self.crcs[1 - self.e.cur_bank] = crc & 0xFFFFFFFF
             self.commits = (self.commits + 1) & 0xFFFFFFFF
         return good
 

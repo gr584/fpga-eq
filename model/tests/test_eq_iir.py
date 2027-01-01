@@ -472,7 +472,7 @@ def test_eq_ctl_model():
     assert m.start(eq.start_data(clear=True, fade=2))
     for x in w:
         m.word(x)
-    assert m.commit(eq.bank_crc(w)) and m.crc == eq.bank_crc(w) and m.commits == 1
+    assert m.commit(eq.bank_crc(w)) and m.crcs == [0, eq.bank_crc(w)] and m.commits == 1
     assert m.change and e.pend == Rq(True, clear=True, fade=2)
     assert not m.start(0) and not m.set_bypass(0)               # a change is pending
     for _ in range(5):

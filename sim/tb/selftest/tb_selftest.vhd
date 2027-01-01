@@ -52,7 +52,8 @@
 --              over; 'Y' 1 at G_EQ_T2_US. G_EQ_STAGE_LOG2 sets the EQ's size
 --   measure    'I' 16#13#, which must silence the dual sine; from G_BY_T1_US on the commands of
 --              G_EQ_FILE: a measurement sequence, others refused meanwhile, impulses, a
---              sequence ended by 'I' 16#13#
+--              sequence ended by 'I' 16#13#. With other commands also 'slots' (vunit_cfg.py): two
+--              sets loaded, switched to and fro with 'V'
 --   fir        'I' 16#13#, silence; at G_BY_T1_US the commands of G_EQ_FILE up to its first 'Y':
 --              a FIR upload, an EQ upload with the FIR as its source, 'Y' 0; at G_BY_T2_US
 --              white noise; at G_BY_T3_US the rest of the file, an upload of F1, and a long

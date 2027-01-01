@@ -9,7 +9,8 @@ are in model/fir_coef.py.
                computed, and the delay taps
     ChainIir   eq_iir.EqIir with an input node per bank, the dry node, three taps, the dry
                gain word and the "committed" flags
-    ChainCtl   the commands H J Z (FIR) and A D X Y
+    ChainCtl   the commands H J Z (FIR) and A D X Y V: two slots (the IIR banks with their paths),
+               loaded and switched
     Chain      all of it, one output sample per `sample()`
 
 Numbers (integers): a tap m is 18-bit, h = m * 2^-17. y[n] = sum m[k] x[n - k], exact; its low
@@ -26,14 +27,15 @@ input just given, so the dry tap is x[n - D].
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from typing import Sequence
 
 import numpy as np
 
 from model import eq_iir as iir
-from model.eq_iir import (K_DRY, NODE_F, SAMPLE_W, STAGE_LOG2, UNITY_GAIN, EqCtl, EqIir, Request,
-                          bank_crc, coef_addr, run_nodes)
+from model.eq_iir import (K_DRY, NODE_F, SAMPLE_W, STAGE_LOG2, UNITY_GAIN, WARM_UNIT, EqCtl, EqIir,
+                          Request, bank_crc, coef_addr, run_nodes)
 
 TAP_W = 18
 TAP_F = 17                  # h = m / 2^17
@@ -43,7 +45,8 @@ NODE_SHIFT = NODE_F - TAP_F         # y * 2^3 is sample * 2^20
 SEG_LOG2 = 10               # taps per segment, 2^n (G_SEG_LOG2)
 SEGS = 8                    # segments per channel (G_SEGS)
 N_TAPS = SEGS << SEG_LOG2   # 8192
-D_RESET = 1024              # G_FIR_D
+D_RESET = 0                 # G_FIR_D: the bypass without the filters' delay
+D_FILTER = 1024             # where a filter's main peak sits by default
 LATENCY = 2                 # output periods from a sample's tick to its output (Cmod A7)
 
 KEEP, F0, F1, DLY = range(4)        # sources (path word; KEEP: the current one, with its delays)
@@ -164,7 +167,12 @@ class ChainIir(EqIir):
 
 class ChainCtl(EqCtl):
     """The command layer on a ChainIir and an EqFir. Every command method returns the
-    verdict (`word` as EqCtl's)."""
+    verdict (`word` as EqCtl's).
+
+    A slot is an IIR bank with its source and delays. It is loaded if the bank is committed: from
+    the hand-over of its 'X' until an 'A', or an 'H' for the FIR bank that it uses, empties it
+    (the active slot can't be emptied). `settle`: samples that the spare slot still needs after
+    a load without a switch; what is left of them is the warm-up of a 'V'."""
 
     def __init__(self, eng: ChainIir, fir: EqFir, d_reset: int = D_RESET):
         if not 0 <= d_reset < fir.n:
@@ -182,6 +190,7 @@ class ChainCtl(EqCtl):
         self.src = [DLY, DLY]           # per IIR bank
         self.d = [[self.d_reset] * 2, [self.d_reset] * 2]
         self.req: tuple | None = None   # accepted, not handed on yet
+        self.settle = 0
         self.fopen: int | None = None   # the FIR bank being uploaded
         self.fcount = 0
         self.fvalid = [False, False]
@@ -215,6 +224,13 @@ class ChainCtl(EqCtl):
             used.add(self.req[1])
         return F0 + k in used
 
+    def _empty(self) -> None:
+        """The spare slot holds nothing whole any more."""
+        b = 1 - self.e.cur_bank
+        self.e.committed[b] = False
+        self.crcs[b] = 0
+        self.settle = 0
+
     # --- FIR upload ---
     def _close_fir(self) -> None:
         self.fopen = self.f.busy_bank = None
@@ -225,6 +241,9 @@ class ChainCtl(EqCtl):
         if data >> 1 or self.fir_in_use(data & 1):
             return False
         self.open = False               # an IIR upload may name this bank
+        # (a commit that waits for T_IN gives the spare slot another path: nothing to empty)
+        if self.src[1 - self.e.cur_bank] == F0 + (data & 1) and not (self.req and self.req[0].switch):
+            self._empty()
         self.fopen = self.f.busy_bank = data & 1
         self.f.touched.add(data & 1)
         self.fvalid[data & 1] = False
@@ -265,7 +284,14 @@ class ChainCtl(EqCtl):
             self.seals = (self.seals + 1) & 0xFFFFFFFF
         return good
 
-    # --- path changes ('A' and 'D' are EqCtl's start() and word()) ---
+    # --- path changes ('D' is EqCtl's word()) ---
+    def start(self, data: int) -> bool:
+        """'A'."""
+        good = super().start(data)
+        if good:
+            self._empty()
+        return good
+
     def _image_path(self) -> tuple[int, int, int]:
         """(source, D_A, D_B) of the uploaded image."""
         lo = [self.words[2 * coef_addr(0, ch, 0, iir.K_PATH, self.e.sl)] for ch in (0, 1)]
@@ -290,7 +316,7 @@ class ChainCtl(EqCtl):
         if not self.params.clear and not (self.e.committed[cur] and (src, *d) == now):
             return False
         self.req = self.params, src, d
-        self.crc = crc & 0xFFFFFFFF
+        self.crcs[1 - cur] = crc & 0xFFFFFFFF
         self.commits = (self.commits + 1) & 0xFFFFFFFF
         return True
 
@@ -302,16 +328,28 @@ class ChainCtl(EqCtl):
         self.req = Request(False, bypass=tap, fade=(data >> 4) & 15), None, None
         return True
 
+    def switch(self, data: int) -> bool:
+        """'V': to slot data & 1, loaded already."""
+        b = 1 - self.e.cur_bank
+        if self.change or data & 1 != b or not self.e.committed[b]:
+            return False
+        self.req = Request(True, keep=True, fade=(data >> 4) & 15), self.src[b], self.d[b]
+        return True
+
     def set_bypass(self, data: int) -> bool:
         raise TypeError("ChainCtl has taps: set_tap()")
 
     def hand_over(self) -> None:
         """T_IN: a waiting request reaches the path registers and the engine together."""
+        left, self.settle = self.settle, max(0, self.settle - 1)
         if self.req is None:
             return
         rq, src, d = self.req
         self.req = None
         if rq.switch:
+            if rq.keep:                 # left - 1 samples, in units of 16
+                rq = replace(rq, warm=(left + WARM_UNIT - 2) // WARM_UNIT)
+            self.settle = rq.warm * WARM_UNIT if rq.stay else 0
             b = 1 - self.e.cur_bank
             self.src[b], self.d[b] = src, list(d)
             self.e.committed[b] = True
@@ -337,7 +375,7 @@ class Chain:
         if letter == "D":
             return c.word(data)[0]
         return {"H": c.fir_open, "J": c.fir_word, "Z": c.fir_seal, "A": c.start, "X": c.commit,
-                "Y": c.set_tap}[letter](data)
+                "Y": c.set_tap, "V": c.switch}[letter](data)
 
     def t_in(self, xa: int, xb: int) -> None:
         for v in (xa, xb):
@@ -388,8 +426,8 @@ class Replay:
          ("r",)                  reset (it clears the "committed" flags, too)
     File lines (decimal; a 48-bit word as hi = bits 47..32 signed and lo = bits 31..0 as a
     signed 32-bit integer): 0 addr hi lo | 1 addr hi lo | 2 (hi lo) x 4 dry x 4 ya yb bank tap
-    change sat_node sat_out | 3 | 4 switch tap clear warm fade late ok | 5 switch tap clear
-    warm fade ok | 6 bank committed."""
+    change sat_node sat_out | 3 | 4 switch tap clear keep stay warm fade late ok | 5 switch tap
+    clear keep stay warm fade ok | 6 bank committed."""
 
     def __init__(self, stage_log2: int = STAGE_LOG2):
         self.e = ChainIir(stage_log2)
@@ -402,6 +440,10 @@ class Replay:
     def busy(self) -> bool:
         """A change is pending or running, or a late request waits."""
         return self.e.busy or self.late is not None
+
+    @staticmethod
+    def _fields(q: Request) -> str:
+        return " ".join(str(int(v)) for v in (q.switch, q.bypass, q.clear, q.keep, q.stay, q.warm, q.fade))
 
     def __call__(self, op: tuple) -> None:
         e = self.e
@@ -420,14 +462,13 @@ class Replay:
                 self.late = req
             else:
                 ok = e.request(req)
-                fl = f"{int(req.switch)} {int(req.bypass)} {int(req.clear)} {req.warm} {req.fade}"
+                fl = self._fields(req)
                 self.lines.append(f"5 {fl} {int(ok)}" if when == "during" else f"4 {fl} 0 {int(ok)}")
         elif op[0] in ("s", "n"):
             if self.late is not None:
                 lt = self.late
                 ok = e.request(lt, True)
-                self.lines.append(f"4 {int(lt.switch)} {int(lt.bypass)} {int(lt.clear)} "
-                                  f"{lt.warm} {lt.fade} 1 {int(ok)}")
+                self.lines.append(f"4 {self._fields(lt)} 1 {int(ok)}")
                 self.late = None
             if op[0] == "s":
                 dry = [[op[1], op[2]]] * 2

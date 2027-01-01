@@ -10,7 +10,7 @@ which put a FIR in front of that: there the expected level is the quantized filt
 response at the tone frequency (from model/eq_iir.py, fir_coef.py) instead of the source's,
 and the analysis starts EQ_SETTLE outputs after the unmute: the unmute is a hard step (the
 source's sine starts mid-wave), and the filters ring on it for a few dozen outputs, as any
-filter would. `fir_full` has the board's FIR (8 x 1,024 taps, D = 1,024). The post_check
+filter would. `fir_full` has the board's FIR (8 x 1,024 taps, no delay after the reset) and a filter at 1,024. The post_check
 analyses the logs (out.txt, spdif_o.txt); an output n belongs to the mute and lock state D
 outputs before, and it is taken as valid from D outputs after the unmute on:
 
@@ -64,7 +64,7 @@ FAST = dict(G_KP_LAST=10, G_DWELL_OFS=1)
 
 
 D_SMALL = 16                         # tb_eq_system's G_FIR_D
-FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=1024)      # as on the board
+FULL_FIR = dict(G_FIR_SEG_LOG2=10, G_FIR_SEGS=8, G_FIR_D=0)         # as on the board
 
 
 def _load(out: Path, delay: int = D_SMALL):
@@ -425,7 +425,7 @@ def configure(vu, lib, root):
                       G_EQ_FILE=EQ_FILE),
         pre_config=_eq_pre(D_SMALL),
         post_check=_check("tone", 200, eq=True, fir=True))
-    d_full = FULL_FIR["G_FIR_D"]
+    d_full = 1024                       # the filter's peak
     tb.test("tone").add_config(
         name="44100Hz_-200ppm_fir_full_planD",
         generics=dict(G_FS_HZ=44100, G_PPM=-200, G_N_OUT=SETTLE + N_SHORT + 8 + d_full + FIR_TAIL + EQ_SETTLE,

@@ -98,16 +98,16 @@ def _status(seq: int, **kw) -> pr.Status:
     p = bytearray(pr.LEN_STATUS)
     p[0], p[1] = pr.ST_VERSION, 0x03
     p[4:8] = (90_625_000).to_bytes(4, "little")
-    p[134], p[135] = 0x83, 26
-    p[136:138] = (2570 << 4).to_bytes(2, "little")                     # 43 C
-    p[142:144] = (600).to_bytes(2, "little")
+    p[138], p[139] = 0x83, 26
+    p[140:142] = (2570 << 4).to_bytes(2, "little")                     # 43 C
+    p[146:148] = (600).to_bytes(2, "little")
     f = {"up": 100, "since": 100, "loss": 0, "dip": 4051} | kw
     for i, c in enumerate((f["dip"], 1365, 2451, 1365)):             # 3.28, 1.0, 1.8, 1.0 V
-        for at, v, n in ((144 + 4 * i, (c - 1) << 4, 2), (146 + 4 * i, (c + 1) << 4, 2),
-                         (160 + 4 * i, 600 * (c << 4), 4)):
+        for at, v, n in ((148 + 4 * i, (c - 1) << 4, 2), (150 + 4 * i, (c + 1) << 4, 2),
+                         (164 + 4 * i, 600 * (c << 4), 4)):
             p[at:at + n] = v.to_bytes(n, "little")
-    for at, v in ((176, 8_886_120), (180, 48_000_000), (188, f["up"]), (192, f["since"]),
-                  (196, f["loss"]), (208, f["loss"]), (212, f["up"]), (220, 453)):
+    for at, v in ((180, 8_886_120), (184, 48_000_000), (192, f["up"]), (196, f["since"]),
+                  (200, f["loss"]), (212, f["loss"]), (216, f["up"]), (224, 453)):
         p[at:at + 4] = v.to_bytes(4, "little")
     return pr.Status.parse(seq, bytes(p))
 

@@ -5,8 +5,9 @@ times faster, so that hours of recorded output can be compared with it (host/fir
     c.command("A", ...)         # the commands are Chain's own
     ya, yb = c.run_fast(xa, xb)
 
-What is left out: a bank that no output uses is not computed. Its history never reaches an output
-(a change into it restarts it first), and the model marks it as not valid. EqIir.sat, a coverage
+What is left out: a bank that no output uses and that is not committed is not computed. Its history
+never reaches an output (the next request for it restarts it first), and the model marks it as not
+valid. A committed one runs on: 'V' switches back to it. EqIir.sat, a coverage
 counter, is not kept either. Everything else (histories, remainders, a change in progress, both
 saturation counters) is written back after each call, so sample() and run_fast() can take turns.
 
@@ -136,6 +137,7 @@ class FastChain(Chain):
         f.pos = f.room
         f.touched = set() if f.busy_bank is None else {f.busy_bank}
         self._nodes = {}
+        self.ctl.settle = max(0, self.ctl.settle - (x.shape[1] - 1))     # (hand_over() took one)
 
     def _inputs(self, hist: np.ndarray, b: int, ch: int) -> tuple[np.ndarray, np.ndarray]:
         """(node 0, dry node) of IIR bank b for the whole block."""
@@ -162,24 +164,28 @@ class FastChain(Chain):
             e.trans, e.g = False, 0
         elif not e.trans and e.pend is not None:
             rq, e.pend = e.pend, None
-            e.trans = True
-            e.n_changes += 1
-            e.nxt_bank = 1 - e.cur_bank if rq.switch else e.cur_bank
-            e.nxt_bypass = e.cur_bypass if rq.switch else rq.bypass
-            e.warm, e.step, e.g = rq.warm * WARM_UNIT, FULL >> rq.fade, 0
-            if rq.switch and rq.clear:
-                e.bank[e.nxt_bank].zero()
-            elif rq.switch:
-                assert e.valid[e.cur_bank], "handoff from a bank without a history"
-                e.bank[e.nxt_bank].copy_from(e.bank[e.cur_bank])
-            e.valid[e.nxt_bank] = True
+            other = 1 - e.cur_bank
+            if not rq.stay:
+                e.trans = True
+                e.n_changes += 1
+                e.nxt_bank = other if rq.switch else e.cur_bank
+                e.nxt_bypass = e.cur_bypass if rq.switch else rq.bypass
+                e.warm, e.step, e.g = rq.warm * WARM_UNIT, FULL >> rq.fade, 0
+            if rq.switch and not rq.keep:
+                if rq.clear:
+                    e.bank[other].zero()
+                else:
+                    assert e.valid[e.cur_bank], "handoff from a bank without a history"
+                    e.bank[other].copy_from(e.bank[e.cur_bank])
+                e.valid[other] = True
         if not e.trans:
             e.nxt_bank, e.nxt_bypass = e.cur_bank, e.cur_bypass
             k = 1 if e.pend is not None else left
         else:
             k = min(left, e.warm + (FULL - e.g) // e.step)
         used = {e.cur_bank, e.nxt_bank}
-        for b in {0, 1} - used:
+        spare = {b for b in {0, 1} - used if e.committed[b] and e.valid[b]}
+        for b in {0, 1} - used - spare:
             e.valid[b] = False
         assert all(e.valid[b] for b in used), "output from garbage"
 
@@ -193,6 +199,8 @@ class FastChain(Chain):
                 ns = node_sat if e.committed[b] else np.zeros(k, dtype=np.uint8)
                 last = self._run_bank(b, ch, x0, ns)
                 taps[b] = (last, dry, x0)           # CHAIN, DRY, FIR_ONLY
+            for b in spare:
+                self._run_bank(b, ch, self._inputs(hist, b, ch)[0][i:i + k], np.zeros(k, dtype=np.uint8))
             vc = taps[e.cur_bank][e.cur_bypass]
             vn = taps[e.nxt_bank][e.nxt_bypass]
             y = np.zeros(k, dtype=np.int64)

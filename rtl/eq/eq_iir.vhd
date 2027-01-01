@@ -32,6 +32,9 @@
 --                  sample: sw_clear = '1' cleared (history terms and remainder count as
 --                  0: age 1 and 2 in that sample, age 2 in the next), '0' from the active
 --                  bank's history (the same terms are read from the active bank)
+--                  sw_keep = '1': they go on with their own history (sw_clear: no matter), for
+--                  a bank that has run on its coefficients since its last restart
+--   sw_stay = '1'  (with sw_bank = '1') only the restart of the other bank: no change follows
 --   sw_bank = '0'  same bank, tap = sw_tap
 --   then sw_warm * 16 samples with the output all cur, then g rises by 2^(16 - sw_fade)
 --   per sample (the output reaches the next side in 2^sw_fade samples); in the sample
@@ -90,7 +93,9 @@ entity eq_iir is
     sw_req    : in  std_logic;            -- strobe, ignored while sw_busy
     sw_bank   : in  std_logic;            -- '1' to the other bank, '0' same bank
     sw_tap    : in  tap_t;                -- the next tap for sw_bank = '0'
-    sw_clear  : in  std_logic;            -- sw_bank = '1': restart cleared, else handoff
+    sw_clear  : in  std_logic;            -- sw_bank = '1': restart cleared, else handoff,
+    sw_keep   : in  std_logic;            -- or no restart,
+    sw_stay   : in  std_logic;            -- or nothing but the restart
     sw_warm   : in  unsigned(15 downto 0);    -- warm-up, x 16 samples
     sw_fade   : in  unsigned(3 downto 0);     -- crossfade over 2^sw_fade samples
     sw_busy   : out std_logic;            -- a request is pending or a change running
@@ -177,6 +182,8 @@ architecture rtl of eq_iir is
   signal p_bank  : std_logic := '0';
   signal p_tap   : tap_t := TAP_DRY;
   signal p_clear : std_logic := '0';
+  signal p_keep  : std_logic := '0';
+  signal p_stay  : std_logic := '0';
   signal p_warm  : unsigned(15 downto 0) := (others => '0');
   signal p_fade  : unsigned(3 downto 0) := (others => '0');
   signal trans   : std_logic := '0';
@@ -554,6 +561,8 @@ begin
         p_bank  <= sw_bank;
         p_tap   <= sw_tap;
         p_clear <= sw_clear;
+        p_keep  <= sw_keep;
+        p_stay  <= sw_stay;
         p_warm  <= sw_warm;
         p_fade  <= sw_fade;
       end if;
@@ -580,7 +589,7 @@ begin
           start := trans = '0' and pend = '1';
           if start then
             pend    <= '0';
-            v_trans := '1';
+            v_trans := not p_stay;
             if p_bank = '1' then
               v_nb := not v_cb;
               v_ny := v_cy;
@@ -603,7 +612,7 @@ begin
           for bk in 0 to 1 loop
             zc(bk) := clr_pd;
             xc(bk) := '0';
-            if start and p_bank = '1' and bi(v_nb) = bk then
+            if start and p_bank = '1' and p_keep = '0' and bi(not v_cb) = bk then
               if p_clear = '1' then
                 zc(bk) := '1';
               else
