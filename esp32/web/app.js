@@ -184,6 +184,29 @@ function renderEvents(a, age) {
   $("events-note").textContent = `${losses} ${own} Newest first.`;
 }
 
+// The last time the XIAO had no address for over a minute: it keeps this in its flash, without a date.
+const WIFI_CAUSES = {
+  starting: "nothing had happened yet",
+  no_start: "its Wi-Fi driver did not start",
+  refused: "its Wi-Fi driver refused to connect",
+  no_answer: "a try to connect never came to an end",
+  not_joined: "it could not join the network, or lost it",
+  no_address: "it joined the network, but got no address",
+  stuck: "its Wi-Fi driver hung",
+};
+
+function renderOutage(x) {
+  $("wifi-note").hidden = !x;
+  if (!x) return;
+  const why = [WIFI_CAUSES[x.cause] || x.cause,
+               ...(x.reason !== null ? [`reason ${x.reason}${x.reason_text ? `: ${x.reason_text}` : ""}`] : []),
+               ...(x.error !== null ? [x.error] : [])];
+  const did = [...(x.wifi_restarts ? [count(x.wifi_restarts, "restart of the Wi-Fi", "restarts of the Wi-Fi")] : []),
+               ...(x.xiao_restarted ? ["the XIAO restarting itself"] : [])];
+  $("wifi-note").textContent = `The XIAO's last time without Wi-Fi for over a minute${x.test ? " (a test)" : ""}: ` +
+    `${why.join("; ")}. ${did.length ? `It took ${did.join(" and ")}. ` : ""}Firmware then: ${x.firmware}.`;
+}
+
 // The list is loaded only while its page is open: at once, when its numbers change (and three
 // times after that: the FPGA's stored losses and the rails' readings follow within a second),
 // and now and then.
@@ -311,6 +334,7 @@ function setSwitch(id, name, on) {
 function render(s) {
   const f = s.fpga;
   setText("firmware", s.firmware);
+  renderOutage(s.wifi.last_outage);
   setText("wifi", s.wifi.connected ? `${s.wifi.ip}, ${s.wifi.rssi_dbm} dBm` : "not connected",
           s.wifi.rssi_dbm < -80 ? "warn" : "");
   setText("records", `${s.link.records}, lost ${s.link.records_lost}, CRC errors ${s.link.crc_errors}` +

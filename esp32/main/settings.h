@@ -62,6 +62,9 @@ int settings_set_in(const fpga_status_t *st, int slot);
  * functions take a command over once the FPGA has. */
 void settings_begin(void);
 void settings_end(void);
+/* Before a restart of the XIAO: settings_begin(), but only if the FPGA has its settings (or a test wants it left
+ * alone), and false after wait_ms. */
+bool settings_hold(uint32_t wait_ms);
 void settings_note_input(uint8_t input);
 void settings_note_bypass(bool on);
 void settings_note_mute(bool on);

@@ -100,7 +100,8 @@ class Api:
 
 
 def wait_back(api: Api, want_sha: str, want_slot: str, limit_s: float) -> dict | None:
-    """Poll /api/status until the new app answers and has marked itself valid."""
+    """Poll /api/status until the new app answers and has marked itself valid, or another one answers: after 5 minutes without
+    Wi-Fi the XIAO goes back to the app before."""
     t0 = time.monotonic()
     time.sleep(2)
     last = None
@@ -112,6 +113,9 @@ def wait_back(api: Api, want_sha: str, want_slot: str, limit_s: float) -> dict |
             if app.get("elf_sha256") == want_sha and app.get("slot") == want_slot \
                     and not app.get("on_trial"):
                 print(f"      back after {time.monotonic() - t0:.1f} s")
+                return st
+            if app.get("elf_sha256") != want_sha and time.monotonic() - t0 > 15:
+                print(f"      {app.get('version')} is back after {time.monotonic() - t0:.0f} s, not the new one: {st['wifi'].get('last_outage')}")
                 return st
         except (OSError, http.client.HTTPException, ValueError):
             pass
@@ -176,7 +180,7 @@ def main() -> int:
     ap.add_argument("--password", help="default: EQ_PASSWORD, then esp32/main/wifi_secrets.h")
     ap.add_argument("--refusals", action="store_true",
                     help="check that bad uploads are refused; installs nothing")
-    ap.add_argument("--wait", type=float, default=60, help="seconds to wait for the restart")
+    ap.add_argument("--wait", type=float, default=420, help="seconds to wait for the restart; an update that does not get on the network is undone after 5 minutes")
     args = ap.parse_args()
 
     password = password_from_args(args.password)

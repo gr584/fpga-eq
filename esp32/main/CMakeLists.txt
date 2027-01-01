@@ -1,5 +1,5 @@
 idf_component_register(
-    SRCS "main.c" "board.c" "wifi.c" "web.c" "ota.c" "fpga_link.c" "fpga_uart.c" "fpga_mock.c"
+    SRCS "main.c" "board.c" "wifi.c" "online.c" "web.c" "ota.c" "fpga_link.c" "fpga_uart.c" "fpga_mock.c"
          "lock_wire.c" "monitor.c" "settings.c" "sets.c"
     INCLUDE_DIRS "."
     EMBED_FILES "../web/index.html" "../web/app.js" "../web/sets.js" "../web/style.css"

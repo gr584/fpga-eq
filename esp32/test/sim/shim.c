@@ -3,6 +3,7 @@
  *   eq_sim PORT DIR    serves http://localhost:PORT with the storage in DIR/store
  *
  * SIM_NO_STORAGE=1: the storage can't be opened until it has been formatted.
+ * The Wi-Fi: see wifi_shim.c. Whatever its state, the web server answers.
  * SIM_LOSSES=n: for n seconds the PLL loses its lock every now and then, at any moment.
  * A file DIR/no-writes: the flash can't be written.
  * A file DIR/lose-X: it loses it once, just before the next command X arrives, which is then the first one after
@@ -27,6 +28,7 @@
 #include "lock_wire.h"
 #include "fpga_transport.h"
 #include "monitor.h"
+#include "online.h"
 #include "ota.h"
 #include "settings.h"
 #include "web.h"
@@ -480,8 +482,6 @@ bool board_rail_now(board_rail_t rail, float *volts) { *volts = rail == BOARD_RA
 bool board_rail_recent_min(board_rail_t rail, float *volts) { return board_rail_now(rail, volts); }
 uint32_t board_adc_restarts(void) { return 0; }
 const char *board_reset_reason(void) { return "power-on"; }
-bool wifi_connected(void) { return true; }
-bool wifi_info(char *ip, size_t n, int *rssi) { snprintf(ip, n, "127.0.0.1"); *rssi = -50; return true; }
 void ota_running(ota_info_t *info) { *info = (ota_info_t){"ota_0", "sim", "", ""}; }
 bool ota_on_trial(void) { return false; }
 esp_err_t ota_open(size_t size, ota_job_t **job, char *why, size_t n) { (void)size; (void)job; snprintf(why, n, "no updates here"); return ESP_FAIL; }
@@ -614,6 +614,18 @@ static void second(void *arg)
     monitor_second();
 }
 
+/* The loop of main.c. */
+static void main_loop(void *arg)
+{
+    (void)arg;
+    for (unsigned tick = 1;; tick++, vTaskDelay(5)) {
+        online_tick();
+        if (tick % 100 == 0) {
+            wifi_log_status();
+        }
+    }
+}
+
 int main(int argc, char **argv)
 {
     must(argc == 3, "usage: eq_sim PORT DIR");
@@ -624,12 +636,15 @@ int main(int argc, char **argv)
     mkdir("store", 0777);
     s_broken = getenv("SIM_NO_STORAGE") != NULL;
     monitor_init();
+    online_init();
     fpga_link_start();
     monitor_start();
     esp_timer_handle_t every;
     must(!esp_timer_create(&(esp_timer_create_args_t){.callback = second}, &every) && !esp_timer_start_periodic(every, 1000000), "no timer");
     settings_start();
+    wifi_start();
     web_start();
+    must(xTaskCreate(main_loop, "main", 3584, NULL, 1, NULL) == pdPASS, "no thread");
     if (getenv("SIM_LOSSES")) {
         must(xTaskCreate(losses, "losses", 4096, getenv("SIM_LOSSES"), 1, NULL) == pdPASS, "no thread");
     }

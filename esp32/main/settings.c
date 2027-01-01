@@ -506,6 +506,20 @@ void settings_end(void)
     xSemaphoreGive(s_op);
 }
 
+bool settings_hold(uint32_t wait_ms)
+{
+    if (!xSemaphoreTake(s_op, pdMS_TO_TICKS(wait_ms))) {
+        return false;
+    }
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool still = !s_pending || esp_timer_get_time() < s_pause_until;
+    xSemaphoreGive(s_lock);
+    if (!still) {
+        settings_end();
+    }
+    return still;
+}
+
 void settings_note_input(uint8_t input)
 {
     if (input == FPGA_INPUT_OPTICAL || input == FPGA_INPUT_COAX) {

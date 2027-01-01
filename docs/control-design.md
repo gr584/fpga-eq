@@ -261,6 +261,9 @@ the firmware never overwrites the filter sets; LittleFS keeps the user's data on
   and Wi-Fi credentials, a file system for the filter sets. Built
   2026-12-07 ([esp32/partitions.csv](../esp32/partitions.csv)): two 1.5 MB app slots,
   24 KB NVS, 832 KB LittleFS, 64 KB core dump; rollback on in the bootloader.
+- **Staying on the network** (user decision, 2026-12-31): without an address the XIAO tries again every 10 s, restarts
+  the Wi-Fi driver every minute, and itself after 5 minutes
+  ([esp32/README.md](../esp32/README.md#staying-on-the-network)).
 - **Start-up,** and after every reset of the FPGA: what is sent when is in
   [Apply, Save, Restore and Mute](#apply-save-restore-and-mute).
 - **Watching the FPGA** (built 2026-12-24, `main/monitor.c`, `lock_wire.c`): the FPGA's

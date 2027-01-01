@@ -29,6 +29,8 @@
  *                              the last command frames sent (EQ_DEBUG_API)
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
+ *   PUT  /api/debug/wifi       {"off": n}: off the network until the n-th restart of the
+ *                              Wi-Fi, one a minute; 0: restart it now (EQ_DEBUG_API)
  *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
  *   GET  /, /events, /set       the page; its script shows the part for the address
  *   GET  /app.js, /sets.js, /style.css
@@ -57,6 +59,7 @@
 #include "fpga_link.h"
 #include "mdns.h"
 #include "monitor.h"
+#include "online.h"
 #include "ota.h"
 #include "sets.h"
 #include "sdkconfig.h"
@@ -371,6 +374,31 @@ static cJSON *app_json(const ota_info_t *info)
     return o;
 }
 
+/* The last time without an address for over a minute, from the flash; null: none yet. */
+static cJSON *outage_json(void)
+{
+    online_note_t n;
+    online_note(&n);
+    if (!n.known) {
+        return cJSON_CreateNull();
+    }
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddStringToObject(o, "cause", wifi_cause_name(n.cause));
+    add_number_or_null(o, "reason", n.reason != 0, n.reason);
+    cJSON_AddStringToObject(o, "reason_text", wifi_reason_text(n.reason));
+    if (n.err != ESP_OK) {
+        cJSON_AddStringToObject(o, "error", esp_err_to_name(n.err));
+    } else {
+        cJSON_AddNullToObject(o, "error");
+    }
+    cJSON_AddStringToObject(o, "firmware", n.firmware);
+    cJSON_AddBoolToObject(o, "ended", n.ended);
+    cJSON_AddNumberToObject(o, "wifi_restarts", n.wifi_restarts);
+    cJSON_AddBoolToObject(o, "xiao_restarted", n.xiao_restarted);
+    cJSON_AddBoolToObject(o, "test", n.test);
+    return o;
+}
+
 static cJSON *status_json(void)
 {
     cJSON *o = cJSON_CreateObject();
@@ -409,6 +437,10 @@ static cJSON *status_json(void)
     cJSON_AddBoolToObject(w, "connected", wifi_info(ip, sizeof ip, &rssi));
     cJSON_AddStringToObject(w, "ip", ip);
     cJSON_AddNumberToObject(w, "rssi_dbm", rssi);
+    wifi_state_t ws;
+    wifi_state(&ws);
+    cJSON_AddNumberToObject(w, "restarts", ws.restarts_total);
+    cJSON_AddItemToObject(w, "last_outage", outage_json());
 
     monitor_t *m = malloc(sizeof *m);    /* too big for this task's stack */
     if (!m) {
@@ -828,6 +860,24 @@ static esp_err_t post_debug_commands(httpd_req_t *req)
     free(cmds);
     free(values);
     return res;
+}
+
+static esp_err_t put_debug_wifi(httpd_req_t *req)
+{
+    cJSON *body = read_json(req, BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "off");
+    const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= 1000 &&
+                    v->valuedouble == (double)(unsigned)v->valuedouble;
+    const unsigned n = ok ? (unsigned)v->valuedouble : 0;
+    cJSON_Delete(body);
+    if (!ok) {
+        return send_error(req, "400 Bad Request", "\"off\" must be a whole number, 0 to 1000");
+    }
+    wifi_test_off(n);
+    return send_json(req, "200 OK", status_json());
 }
 #endif
 
@@ -1467,6 +1517,7 @@ void web_start(void)
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},
         {.uri = "/api/debug/commands", .method = HTTP_POST, .handler = post_debug_commands},
+        {.uri = "/api/debug/wifi", .method = HTTP_PUT, .handler = put_debug_wifi},
 #endif
         {.uri = "/*", .method = HTTP_GET, .handler = get_file}, /* last: matches all */
     };

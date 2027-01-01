@@ -147,6 +147,15 @@ def check_xiao(st: dict) -> None:
                 print(f"      note: {name} outside {lo}..{hi} V (dividers not fitted?)")
 
 
+def check_wifi(api: Api, st: dict) -> None:
+    w = st["wifi"]
+    check(w["connected"] and isinstance(w["restarts"], int), f"Wi-Fi driver restarted {w['restarts']} times since the XIAO's start")
+    x = w["last_outage"]
+    check(x is None or x["cause"] in ("starting", "no_start", "refused", "no_answer", "not_joined", "no_address", "stuck") and x["ended"],
+          f"its last time without Wi-Fi: {x}")
+    check(api.call("PUT", "/api/debug/wifi", {"off": -1})[0] == 400, "a wrong request to leave the network is refused")
+
+
 def check_monitor(st: dict) -> None:
     m, k = st["monitor"], st["link"]
     check(m["state"] == "running" and not k["stale"] and k["age_ms"] < 500 and m["uart_output_on"],
@@ -802,6 +811,7 @@ def main() -> int:
 
     compare_record(api)
     check_xiao(st)
+    check_wifi(api, st)
     check_monitor(st)
     check_events(api)
     try:

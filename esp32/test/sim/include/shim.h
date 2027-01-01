@@ -24,6 +24,9 @@ void shim_log(char level, const char *tag, const char *format, ...) __attribute_
 uint32_t esp_get_free_heap_size(void);
 uint32_t esp_get_minimum_free_heap_size(void);
 int64_t esp_timer_get_time(void);
+typedef void (*shutdown_handler_t)(void);
+esp_err_t esp_unregister_shutdown_handler(shutdown_handler_t h);
+void esp_restart(void) __attribute__((noreturn));
 typedef struct { void (*callback)(void *); const char *name; void *arg; } esp_timer_create_args_t;
 typedef struct shim_timer *esp_timer_handle_t;
 esp_err_t esp_timer_create(const esp_timer_create_args_t *args, esp_timer_handle_t *out);

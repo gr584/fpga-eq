@@ -37,7 +37,8 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/board.c` | the XIAO's pins: RF switch, antenna select, LED; the chip's temperature sensor; the two supply rails on the ADC (D1, D2), 10,000 samples a second each, averaged over 20 ms |
 | `main/lock_wire.c` | the FPGA's PLL lock on D8: level, dips and their length ([control-board.md](../docs/control-board.md#the-lock-wire)) |
 | `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, its stored lock losses and the XIAO's own events, its supplies over each second; lets the UART output float unless the lock has been steady for 100 ms ([control-board.md](../docs/control-board.md#when-the-xiao-talks-to-the-fpga)) |
-| `main/wifi.c` | Wi-Fi station |
+| `main/wifi.c` | Wi-Fi station: joins, tries again, restarts the driver ([below](#staying-on-the-network)) |
+| `main/online.c` | restarts the XIAO if it stays without Wi-Fi, and keeps a note of why in NVS |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
@@ -49,6 +50,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` and `host/sets.py` |
 | `test/` | tests on the PC: [below](#tests-on-the-pc) |
 | `host/preview.py` | shows the page on the PC from `web/`, with the real XIAO's data; nothing built or flashed |
+| `host/wifi_bench.py` | tries the way back to the network on the box: the driver's restart, a minute and five minutes without Wi-Fi |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
 
 ## Wi-Fi credentials
@@ -171,6 +173,7 @@ backup stays in the PC's folder for temporary files, and no other such run start
   (`test/sim/`, with the address and undefined-behaviour sanitizers) and driven over HTTP: all of `check_api.py`, restarts, lock losses at any
   moment, damaged files, no storage. `sim/sets_test.c` cuts the power, or lets the flash fail, at every step of every change of
   the files. `lfs_full.c` fills LittleFS itself with 8 sets beside 8 others.
+- **`test_wifi.py`:** `main/wifi.c` and `main/online.c` against a driver that misbehaves (`sim/wifi_shim.c`), 50 times faster than on the XIAO.
 - **`test_fir_scan.py`:** the C code's reading of a FIR upload against the model's golden vectors.
 
 To try something by hand: `bash esp32/test/sim/build.sh /tmp/eqsim`, then there `mkdir d; ./eq_sim 8099 d`, and the page is at
@@ -181,7 +184,7 @@ To try something by hand: `bash esp32/test/sim/build.sh /tmp/eqsim`, then there 
 | Field | What |
 |---|---|
 | `firmware`, `app` | version; running slot, version, build time, ELF SHA-256, `on_trial` |
-| `wifi` | address, signal |
+| `wifi` | address, signal; `restarts` of the driver since the XIAO's start; `last_outage`: the note of the last time without an address for over a minute, `null` if there is none ([below](#staying-on-the-network)) |
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `heap`: free memory now and at its lowest, bytes; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total`: the XIAO's own [events](#the-events) since its start |
 | `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `load_error`: why the saved settings can't be used (the box then started muted); `saved`, `unsaved_changes`, `storage_ok`; the chosen `input`, `set` (its number) and `bypass`; `fpga_differs`: which of `input`, `bypass`, `set` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
@@ -232,8 +235,8 @@ A refused upload installs nothing, but one that got past the head check has over
 the spare slot, which held the previous app.
 
 The new app runs on trial and marks itself valid once the Wi-Fi has an address; if it
-never does, the next reset (power, button, or `python -m esptool --port COM4 --after
-hard-reset chip-id`) goes back to the previous app. `ota.py` waits for the restart and
+has none for 5 minutes, the XIAO restarts and the bootloader goes back to the previous app
+(as it does at any other reset before that). `ota.py` waits for the restart and
 checks `/api/status`: the new slot, the image's ELF SHA-256 and `on_trial` false.
 
 Tested on the XIAO 2026-12-13 (at −85 dBm): updates both ways (`ota_0` → `ota_1` →
@@ -243,13 +246,38 @@ refused, the running app unchanged); rollback: a build without Wi-Fi credentials
 installed over Wi-Fi, ran on trial, and after a reset over USB the bootloader went back
 to the previous app; an update into the slot it had left then worked.
 
+## Staying on the network
+
+Wi-Fi is the only way to the box, so the XIAO has to find back by itself (user decision, 2026-12-31;
+before, an update had left it off the network until the power was cut, for a reason that nobody could tell):
+
+| Without an address | What it does |
+|---|---|
+| every 10 s | tries to join again (a try that gets no answer is given up after 20 s) |
+| every minute | restarts the whole Wi-Fi driver, whatever the reason |
+| after 5 minutes | restarts itself, again and again; an app on trial is undone by that |
+
+- **The sound goes on:** the FPGA plays without the XIAO, and a restarted XIAO sends it nothing
+  unless the FPGA was reset. Settings that were chosen but not saved are forgotten by the XIAO, though the FPGA
+  still plays them. It does not restart while the FPGA waits for its settings, for a minute at most.
+- **A hung driver** holds up only the task that calls it (`main/wifi.c`), which asks it for the signal every 2 s, so it is noticed
+  within 17 s even with an address. The main task, which never calls it,
+  restarts the XIAO, without ESP-IDF's `esp_wifi_stop()` on the way, which would hang as well. If the main task itself
+  stops for a minute, a watchdog restarts the XIAO (`last_reset`: `watchdog`).
+- **The note** (`wifi.last_outage`, and on the events page): `cause`: `not_joined` (with the driver's
+  `reason`), `no_address` (joined, but none came), `refused` or `no_start` (with the `error`), `no_answer`, `stuck`;
+  `firmware` that it happened to; `ended`; what it took: `wifi_restarts`, `xiao_restarted`; `test`. It is
+  written after a minute, so it is there even if somebody cuts the power then.
+- **To try it:** `PUT /api/debug/wifi {"off": n}` leaves the network until the n-th restart of the driver
+  (0: restart it now); `host/wifi_bench.py` does and checks it.
+
 ## Flash layout
 
 [partitions.csv](partitions.csv), 4 MB:
 
 | Partition | Offset | Size | Use |
 |---|---|---|---|
-| nvs | 0x9000 | 24 KB | Wi-Fi calibration |
+| nvs | 0x9000 | 24 KB | Wi-Fi calibration; the note of the last time without Wi-Fi |
 | otadata | 0xF000 | 8 KB | which app slot boots |
 | phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
 | ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app (with the web page), two slots for updates over Wi-Fi |
