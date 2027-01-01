@@ -119,7 +119,7 @@ def test_records_judged():
     assert not s.log.problems and not s.reset_seen
     s.on_record(_status(3))
     assert s.log.problems == {"usb records lost": 2 - 1}             # one event, two records
-    s.on_record(_status(4, dip=3900))                                # 3.16 V, below its limit
+    s.on_record(_status(4, dip=3830))                                # 3.10 V, below its limit
     s.on_record(_status(5, dip=3900))
     s.on_record(_status(6))
     assert s.log.problems == {"usb records lost": 1, "reading": 1}

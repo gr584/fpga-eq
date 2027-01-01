@@ -597,7 +597,22 @@ static void losses(void *arg)
     }
 }
 
-static void second(void *arg) { (void)arg; monitor_second(); }
+/* A file DIR/low-rail: one record with 3.0 V on DIP pin 15; DIR/configured: one as after the FPGA's configuration. */
+static void second(void *arg)
+{
+    (void)arg;
+    fpga_status_t st;
+    const bool low = !__real_unlink("low-rail"), configured = !__real_unlink("configured");
+    if ((low || configured) && fpga_link_status(&st, NULL)) {
+        if (low) {
+            st.sensors.win[FPGA_RAIL_DIP15].lo = (uint16_t)(3.0 / 3.32 * 65536);
+        } else {
+            st.sensors.uptime_s = 0;
+        }
+        monitor_record(&st);
+    }
+    monitor_second();
+}
 
 int main(int argc, char **argv)
 {

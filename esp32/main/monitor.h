@@ -80,6 +80,7 @@ typedef struct {
     bool tx_on;                 /* the UART output to the FPGA is driven: commands go out */
     uint32_t lost;              /* records missing by their sequence numbers */
     fpga_window_t window;       /* the FPGA's rails over the last second that had records */
+    double lowest[FPGA_RAILS];  /* their lowest readings since the XIAO's start or the FPGA's configuration; 0: none */
     double last_out_us;         /* the FPGA's last and longest time unlocked; 0: none, not */
     double max_out_us;          /* received yet, or its clock not measured yet */
     double wd_clock_hz;         /* CFGMCLK as last measured; 0: not yet */

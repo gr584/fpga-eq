@@ -1,8 +1,7 @@
 # Filter sets: FIR and EQ as one, two slots in the FPGA
 
-Status 2026-12-31: **the FPGA part, the firmware, the page and the PC script are written and tested on this PC;
-nothing is on the board** ([10](#10-order-of-work)). On the box is the older scheme: FIRs stored one by one, and settings that carry
-an EQ (firmware f87c15f; its description is in git, commit 2d04002). Where this document and
+Status 2026-12-31: **built, installed on both boards and tested there** ([10](#10-order-of-work), [11](#11-tests)). The scheme before it, FIRs stored one
+by one and settings that carry an EQ, is described in git (commit 2d04002). Where this document and
 [control-design.md](control-design.md) differ, this one is right.
 
 It comes from the user's decisions of 2026-12-31 ([9](#9-decisions)). The engines themselves stay as they
@@ -59,8 +58,10 @@ are: [eq-fir-design.md](eq-fir-design.md) (FIR, path changes), [eq-iir-design.md
   The old set plays on until the crossfade. Times of the uploads: 1 Mbaud, calculated. Settling takes up to
   about 0.5 s for usual filters, and 1 to 2 s with narrow ones at the lowest frequencies (25 Hz, Q 8: 0.75 s;
   20 Hz, Q 10: 1.4 s; calculated with `model.eq_iir.warm_code()` for 90 dB). Every set carries its own value.
-- **After a power-up or a lock loss** the box is silent until its set is back. Measured with today's
-  firmware: 0.9 to 1.3 s with a FIR.
+  Measured over the page's API on the box, 2026-12-31: 0.08 s to the set in the spare slot (median of 150, 0.15 s at most), 0.57 s with
+  the FIR there already, 0.8 to 1.3 s with a new FIR.
+- **After a power-up or a lock loss** the box is silent until its set is back. Measured:
+  0.9 to 1.0 s.
 
 ## 3. FPGA
 
@@ -260,9 +261,9 @@ every start the XIAO empties the directory that doesn't count.
 | **Filter sets** | Bypass, then one button per set, "Default" first. The chosen one is coloured; "Active": the one in the active slot, "Ready": the one in the spare slot. View opens the set's own page |
 | **One set** (`/set?id=3`, a page of its own) | Apply, and Disable, which applies "Default" and works only while this set is the chosen one; FIR, preamp, delay; the curves of level and delay, and the EQ's bands; Rename, Delete. Editing the bands would go here |
 | **Settings** | Save, Restore, Export, Import; the chosen set with its FIR and EQ, whether it is saved, whether the FPGA has it |
-| **FPGA** | new: slot 0 and slot 1, with the name of their set. A checksum is shown only if no set has it. The number of commits moves here |
+| **FPGA** | new: slot 0 and slot 1, with the name of their set, or "Deleted set" and the checksum if it is not on the box any more. The number of commits moves here |
 
-The cards EQ, Presets and FIR filters go. The Settings card says what was **chosen**, from the XIAO; the FPGA
+The cards EQ, Presets and FIR filters go. Deleting a set leaves the FPGA alone. The Settings card says what was **chosen**, from the XIAO; the FPGA
 card says what is **loaded**, from the FPGA's records.
 
 **The two curves** are what the set does, FIR and EQ together, 120 points an octave. The browser calculates them from the words
@@ -344,13 +345,11 @@ Settled while writing this, to be changed if the user wants it otherwise:
 | S1 | this document | 2026-12-31 |
 | S2 | the page, in the preview, with made-up sets: `uv run python esp32/host/preview.py --fake sets` | 2026-12-31, for the user to judge |
 | S3 | FPGA: model, RTL, simulation, `selftest_proto.py`, the host tests that use the record or the delay after a reset | 2026-12-31, in simulation: everything of [11](#11-tests)'s first point, also through the board core and its UART; `host/fir_bench.py` has the slots for the board. Full build: see [cmoda7/README.md](../cmoda7/README.md) |
-| S4 | XIAO firmware, `host/sets.py` and the [tools that change with it](#8-pc-script), tested against the mock FPGA | 2026-12-31: the firmware's own C code runs on this PC with the mock FPGA (`esp32/test/sim/`), and `esp32/test/test_sim.py` and `esp32/host/check_api.py` test it over HTTP. It builds for the XIAO; not installed |
-| S5 | both boards together, **on the user's go-ahead**: FPGA build into the flash, firmware over Wi-Fi; then the tests on the board | |
+| S4 | XIAO firmware, `host/sets.py` and the [tools that change with it](#8-pc-script), tested against the mock FPGA | 2026-12-31: the firmware's own C code runs on this PC with the mock FPGA (`esp32/test/sim/`), and `esp32/test/test_sim.py` and `esp32/host/check_api.py` test it over HTTP. |
+| S5 | both boards together: FPGA build into the flash, firmware over Wi-Fi; then the tests on the board | 2026-12-31, both from commit ba4f5f1: [results](#on-the-board). Open: a soak of a night and a day with this build |
 
-- Don't install one of the two boards' builds alone: they have another status format than what is on the boards.
-- S5 changes both sides of the link at once. The firmware first: an FPGA of another format only shows as
-  such, and OTA updates go on working.
-- S5's FPGA build is to be the final one before the box moves, from a clean commit.
+- When the status format changes, both sides of the link change at once. The firmware first: an FPGA of another format only
+  shows as such, and OTA updates go on working.
 
 ## 11. Tests
 
@@ -368,6 +367,19 @@ Settled while writing this, to be changed if the user wants it otherwise:
   the chosen and the saved set renamed.
 - **On the board:** every set bit for bit against the model through the resampler bypass; switching times;
   lock losses while loading, switching and importing; the restored pair of slots; then the soaks.
+
+### On the board
+
+2026-12-31, FPGA and firmware from commit ba4f5f1:
+
+| Test | Result |
+|---|---|
+| `esp32/host/check_api.py --flash --lock-test` | all 237 checks. 8 full sets imported over 8 others in 10.3 s |
+| `host/sets_bench.py` | two sets loaded, switched and restored after a lock loss: every sample equal to the model |
+| 60 lock losses in 70 s, at random moments while sets were applied and backups imported | never unmuted without a set; at the end the set chosen last played, and all files were whole |
+| `host/selftest.py --rates 44.1k,48k,88.2k,96k --fir`, `--lock-test` | pass, the FIR and all path changes bit for bit |
+| `host/latency.py`, `host/latency_clock.py` (optical input) | no change of the latency; 22.38 ms with a set, 1.05 ms in bypass, both sound cards' small delays included |
+| `host/soak.py --optical` | half an hour through 8,192 taps and 32 biquads per channel: 1,785 s of audio without a fault, no lock loss, no lost record. **Failed on one reading,** 12 s before the end: the XIAO's ADC had the 3.3 V rail at 3.199 V for a moment (limit 3.2), while the FPGA's measurement of the same rail stayed at 3.279 to 3.288 V. Noise of the XIAO's ADC under Wi-Fi load, seen before ([control-board.md](control-board.md#rail-results)); why it rose in the last minute is not known. **Passed the second time,** the same evening: 1,790 s of audio without a fault, the XIAO's lowest reading 3.268 V. The soak's limit is ±5 % since then ([why](cmoda7-wiring.md#6-33-v-power-budget)), which made no difference to this run |
 
 ## 12. Left out
 

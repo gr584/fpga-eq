@@ -423,11 +423,12 @@ Written to the flash and verified; the board booted it. **The optical loopback w
 audio with this build was checked the next day, below. (Earlier builds that day had the optical pins on DIP
 10 and 20, then 39 and 29; all carry the same build identifier, `172df19-dirty`.)
 
-2026-12-31, **two slots** ([docs/filter-sets.md](../docs/filter-sets.md#3-fpga); status format 12), built but **not loaded into the board**:
-a build with uncommitted changes on commit 51dd544: setup +0.357 ns (the enable of the status record's shift register, 94 %
-routing, as on 2026-12-27), hold +0.019 ns, 8,086 LUTs (38.9 %), 11,071 registers, 36 block RAM tiles, 49 DSPs. The
-bitstream and flash image in `cmoda7/build/` are this build's; the ones in the board's flash are kept beside them as
-`cmoda7_top_172df19-dirty.*`. It needs the XIAO firmware of step S4.
+2026-12-31, **two slots** ([docs/filter-sets.md](../docs/filter-sets.md#3-fpga); status format 12), a build of commit ba4f5f1:
+setup +0.357 ns (the enable of the status record's shift register, 94 %
+routing, as on 2026-12-27), hold +0.019 ns, 8,086 LUTs (38.9 %), 11,071 registers, 36 block RAM tiles, 49 DSPs. Written to the
+flash and verified, together with the XIAO's firmware of the same commit; all tests pass
+([results](../docs/filter-sets.md#on-the-board)). Kept in `cmoda7/build/` as `cmoda7_top_ba4f5f1.*`, the build before it as
+`cmoda7_top_172df19-dirty.*`.
 
 2026-12-30, **audio with this build, and the optical input from another clock:** the full self-test with
 audio passes at every rate on the generator (THD+N about −108 dB). Input 1 from the test bed's VT1708S

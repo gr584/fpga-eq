@@ -13,7 +13,7 @@ XIAO over Wi-Fi; firmware updates over Wi-Fi with a password and rollback (2026-
 Since 2026-12-14 the XIAO is wired to the Cmod A7 (DIP pins 4 and 5, powered from VU)
 and the real UART link works ([control-board.md](control-board.md#checks-and-tests)).
 Since 2026-12-31 the FIR and EQ come as **filter sets** made on the PC: [filter-sets.md](filter-sets.md), which
-wins over this document where they differ (written and tested in simulation, not installed yet).
+wins over this document where they differ.
 Not yet: editing bands on the page with the filter design it needs, WebSocket, the password on the other
 changing requests. The wiring is in [control-board.md](control-board.md).
 
@@ -546,7 +546,7 @@ list).
    (status, input, bypass); OTA updates 2026-12-13 ([esp32/README.md](../esp32/README.md)).
    Not yet: the C filter design, WebSocket. **Done** 2026-12-26: Mute, with
    the FPGA's `M`; 2026-12-28: Apply, Save, Restore, Export and Import, and the
-   restoring after an FPGA reset ([5](#apply-save-restore-and-mute)); 2026-12-31, not installed yet: filter sets instead of
+   restoring after an FPGA reset ([5](#apply-save-restore-and-mute)); 2026-12-31: filter sets instead of
    presets ([filter-sets.md](filter-sets.md#10-order-of-work)).
 5. **Web page**, tested over the network. **Started** 2026-12-07: a status page with
    input select and bypass, since then also the XIAO's and the Cmod A7's sensors; not

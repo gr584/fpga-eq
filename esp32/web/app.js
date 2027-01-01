@@ -53,11 +53,11 @@ function inLimits(v, key) {
   return v >= lo && v <= hi;
 }
 
-// A rail over the last second: average (lowest–highest).
-function rail(id, w, key, digits, note) {
+// A rail over the last second: average (lowest–highest), and its lowest since the start.
+function rail(id, w, key, digits, low, note) {
   if (!w) return setText(id, "not available");
   const n = (v) => v.toFixed(digits);
-  setText(id, `${n(w.avg)} V (${n(w.min)}–${n(w.max)})${note || ""}`,
+  setText(id, `${n(w.avg)} V (${n(w.min)}–${n(w.max)})${note || ""}${low ? `, lowest ${n(low)}` : ""}`,
           inLimits(w.min, key) && inLimits(w.max, key) ? "" : "warn");
 }
 
@@ -68,9 +68,8 @@ function renderXiao(x) {
   setText("xiao-temp", x.temperature_c === null ? "not available" : `${x.temperature_c.toFixed(1)} °C`,
           x.temperature_c > 80 ? "warn" : "");
   // good to about 0.1 V: two decimals
-  const low = (v) => (v === null ? "" : `, lowest ${v.toFixed(2)}`);
-  rail("xiao-5v", x.rail_5v_v, "rail_5v_v", 2, low(x.rail_5v_lowest_v));
-  rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v", 2, low(x.rail_3v3_lowest_v));
+  rail("xiao-5v", x.rail_5v_v, "rail_5v_v", 2, x.rail_5v_lowest_v);
+  rail("xiao-3v3", x.rail_3v3_v, "rail_3v3_v", 2, x.rail_3v3_lowest_v);
 }
 
 // Whether the FPGA runs, from its records, the lock wire and the 3.3 V rail.
@@ -239,10 +238,10 @@ function renderSensors(s) {
     setText("sens-temp", `${n.temperature_c.toFixed(1)} °C`,
             inLimits(n.temperature_c, "temperature_c") ? "" : "warn");
   }
-  rail("sens-3v3", n.dip15_v, "dip15_v", 3, n.dip15_full_scale ? ", at the end of the range" : "");
-  rail("sens-vccint", n.vccint_v, "vccint_v", 3);
-  rail("sens-vccaux", n.vccaux_v, "vccaux_v", 3);
-  rail("sens-vccbram", n.vccbram_v, "vccbram_v", 3);
+  rail("sens-3v3", n.dip15_v, "dip15_v", 3, n.dip15_lowest_v, n.dip15_full_scale ? ", at the end of the range" : "");
+  rail("sens-vccint", n.vccint_v, "vccint_v", 3, n.vccint_lowest_v);
+  rail("sens-vccaux", n.vccaux_v, "vccaux_v", 3, n.vccaux_lowest_v);
+  rail("sens-vccbram", n.vccbram_v, "vccbram_v", 3, n.vccbram_lowest_v);
 
   // The board's 12 MHz (the USB chip's) measured with X501, the 50 MHz that clocks the FPGA.
   const ppm = n.ref_12mhz_ppm;
@@ -295,8 +294,9 @@ function renderSlots(f) {
     const slot = f && f.slots ? f.slots[k] : null;
     if (!slot) setText(`slot-${k}`, "unknown");
     else if (slot.crc === null) setText(`slot-${k}`, "empty");
-    else setText(`slot-${k}`, (slot.set === null ? `no set of this box (${slot.crc})` : setName(slot.set)) + (k === f.slot ? ", active" : ", ready"),
-                 slot.set === null ? "warn" : "");
+    else if (slot.set !== null) setText(`slot-${k}`, setName(slot.set) + (k === f.slot ? ", active" : ", ready"));
+    // it goes on running in the FPGA; only the USB port or the debug API could load one that never was on the box
+    else setText(`slot-${k}`, `Deleted set (${slot.crc})` + (k === f.slot ? ", active" : ""), k === f.slot ? "warn" : "");
   }
 }
 

@@ -108,8 +108,10 @@ MAX_LEVEL_DB = 0.02         # level against the EQ's computed response
 MAX_SHIFT = 0.01            # phase against the first block, in samples
 MAX_ZEROS = 2               # run of A = B = 0
 # Limits of the slow readings: outside is a problem (reported on entering). The rails by
-# their lowest and highest reading; ref: the USB chip's 12 MHz against X501, ppm
-LIMITS = {"dip15": (3.20, 3.315), "vu": (4.50, 5.25), "v33": (3.20, 3.40), "ref": (-50, 50),
+# their lowest and highest reading; ref: the USB chip's 12 MHz against X501, ppm. The 3.3 V rail: +-5 %, which the
+# FPGA's I/O banks need (DS181), more than any other part on it (docs/cmoda7-wiring.md section 6); dip15 ends at 3.32 V,
+# where the XADC does
+LIMITS = {"dip15": (3.135, 3.315), "vu": (4.50, 5.25), "v33": (3.135, 3.465), "ref": (-50, 50),
           "temp": (5, 80)}
 RESET_S = 2.0               # what else a reset disturbs (cut-off records) is seen within this
 RAILS_N = 141               # records in the 3 s before a loss (one per 21.3 ms)

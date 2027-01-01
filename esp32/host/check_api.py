@@ -164,6 +164,8 @@ def check_monitor(st: dict) -> None:
         for key, lo, hi in (("dip15_v", 3.135, 3.465), ("vccint_v", 0.95, 1.05),
                             ("vccaux_v", 1.71, 1.89), ("vccbram_v", 0.95, 1.05)):
             check_window(n[key], lo, hi, f"FPGA {key[:-2]}, last second")
+            low = n[key[:-2] + "_lowest_v"]
+            check(low is not None and lo <= low <= n[key]["min"], f"  its lowest since the start: {low} V")
 
 
 def check_events(api: Api) -> dict:

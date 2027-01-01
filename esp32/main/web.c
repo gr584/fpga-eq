@@ -256,8 +256,9 @@ static void add_window(cJSON *o, const char *name, bool valid, double lo, double
     cJSON_AddNumberToObject(w, "max", hi);
 }
 
-/* A record's board sensors in units, the rails over window w; null if the board has none. */
-static cJSON *sensors_json(const fpga_status_t *st, const fpga_window_t *w)
+/* A record's board sensors in units, the rails over window w, and with their lowest values unless that is NULL;
+ * null if the board has none. */
+static cJSON *sensors_json(const fpga_status_t *st, const fpga_window_t *w, const double *lowest)
 {
     const fpga_sensors_t *s = &st->sensors;
     if (!s->present) {
@@ -278,10 +279,16 @@ static cJSON *sensors_json(const fpga_status_t *st, const fpga_window_t *w)
     static const char *const RAIL[FPGA_RAILS] = {
         [FPGA_RAIL_DIP15] = "dip15_v", [FPGA_RAIL_VCCINT] = "vccint_v",
         [FPGA_RAIL_VCCAUX] = "vccaux_v", [FPGA_RAIL_VCCBRAM] = "vccbram_v"};
+    static const char *const LOWEST[FPGA_RAILS] = {
+        [FPGA_RAIL_DIP15] = "dip15_lowest_v", [FPGA_RAIL_VCCINT] = "vccint_lowest_v",
+        [FPGA_RAIL_VCCAUX] = "vccaux_lowest_v", [FPGA_RAIL_VCCBRAM] = "vccbram_lowest_v"};
     fpga_reading_t r;
     for (int i = 0; i < FPGA_RAILS; i++) {
         const bool ok = fpga_window_rail(w, i, &r);
         add_window(o, RAIL[i], ok, r.lo, r.avg, r.hi);
+        if (lowest) {
+            add_number_or_null(o, LOWEST[i], lowest[i] > 0, lowest[i]);
+        }
     }
     fpga_window_rail(w, FPGA_RAIL_DIP15, &r);
     cJSON_AddBoolToObject(o, "dip15_full_scale", r.full_scale);
@@ -428,7 +435,7 @@ static cJSON *status_json(void)
     if (have) {
         cJSON_AddNumberToObject(l, "age_ms", age_ms);
         cJSON_AddItemToObject(o, "fpga", fpga_json(&st));
-        cJSON_AddItemToObject(o, "fpga_sensors", sensors_json(&st, &m->window));
+        cJSON_AddItemToObject(o, "fpga_sensors", sensors_json(&st, &m->window, m->lowest));
     } else {
         cJSON_AddNullToObject(l, "age_ms");
         cJSON_AddNullToObject(o, "fpga");
@@ -745,7 +752,7 @@ static esp_err_t get_debug_record(httpd_req_t *req)
         fpga_window_t w;
         fpga_window_clear(&w);
         fpga_window_add(&w, &st.sensors);
-        cJSON_AddItemToObject(o, "sensors", sensors_json(&st, &w));
+        cJSON_AddItemToObject(o, "sensors", sensors_json(&st, &w, NULL));
         const fpga_loss_t *x = &st.sensors.loss;
         if (x->id) {                    /* the stored lock loss that this record carries */
             cJSON *j = cJSON_AddObjectToObject(o, "lock_loss");

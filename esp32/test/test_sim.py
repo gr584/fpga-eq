@@ -461,6 +461,21 @@ def test_without_storage(sim):
     assert ca.plays(sets.play(sim.host, 0), 0) and not sim.status()["fpga"]["mute"]["on"]
 
 
+def test_the_lowest_of_a_rail(sim):
+    """A dip in one record is kept, also through a lock loss, until the FPGA is configured again."""
+    sim.start()
+    low = lambda st: st["fpga_sensors"]["dip15_lowest_v"]           # noqa: E731
+    sim.until(lambda st: st["fpga_sensors"]["dip15_v"] and low(st) == st["fpga_sensors"]["dip15_v"]["min"])
+    sim.sims.sh(f"touch {sim.dir}/low-rail")
+    sim.until(lambda st: abs(low(st) - 3.0) < 0.001)
+    sim.lose_lock()
+    time.sleep(2.5)
+    st = sim.status()
+    assert abs(low(st) - 3.0) < 0.001 and st["fpga_sensors"]["dip15_v"]["min"] > 3.2 and st["fpga_sensors"]["vccint_lowest_v"] > 0.95
+    sim.sims.sh(f"touch {sim.dir}/configured")
+    sim.until(lambda st: low(st) > 3.2)
+
+
 def test_old_files_go(sim):
     """What the firmware before the sets kept makes room."""
     sim.sims.sh(f"mkdir -p {sim.dir}/store && cd {sim.dir}/store && echo '{{}}' > settings.json && echo x > old.fir && echo y > old.pre")

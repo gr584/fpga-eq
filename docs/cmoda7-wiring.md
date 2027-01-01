@@ -537,6 +537,21 @@ for up to 1 A, but only within the regulator's budget. A plan to feed the breadb
   (2026-12-11 and 12) and 3.282–3.284 V with the coax output on pin 43 (2026-12-23;
   [cmoda7/README.md](../cmoda7/README.md#on-the-board)). `host/selftest.py --sensors`
   checks it against 3.135–3.465 V.
+- **How low may it go?** No part on the rail needs 3.2 V. The FPGA's I/O banks are the strictest:
+
+  | Part | Lowest supply | Source |
+  |---|---|---|
+  | FPGA I/O banks (LVCMOS33) | **3.135 V** (3.3 V − 5 %; at most 3.465 V) | DS181, Table 2, note 5 |
+  | USB chip FT2232HQ | 3.0 V (VREGIN, VPHY); 2.97 V (VCCIO) | FTDI FT_000061 v2.21, Tables 5.2 and 5.4 |
+  | X501 | 2.97 V | ACHL datasheet |
+  | Optical modules U201, U202 | 2.7 V | datasheets ([optical-board.md](optical-board.md)) |
+  | Flash MX25L3233F | 2.65 V | distributors' data, the datasheet not read |
+  | SRAM IS61WV5128BLL-10 (not used) | 2.4 V | ISSI's table, from a search result |
+
+  These are the limits up to which the makers promise the data, not points at which something stops. The XIAO is not on
+  this rail. So `host/soak.py` takes ±5 %, too (since 2026-12-31; 3.2 V before, where the XIAO's noisy ADC gave false
+  alarms, [control-board.md](control-board.md#rail-results)). Of the FPGA's own reading the upper limit stays 3.315 V,
+  because its ADC ends at 3.32 V.
 - **The JA-12 jumper** carries X501, the divider, the optical modules and later the coax input (≈ 66 mA); any
   usual jumper wire drops only a few millivolts at that (our estimate).
 - **The XIAO is not on this rail:** its 5V pad runs from VU (DIP pin 24), which comes

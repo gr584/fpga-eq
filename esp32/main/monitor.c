@@ -105,6 +105,20 @@ static float dip15_recent_min(void)
     return a ? (float)now.lo : b ? (float)before.lo : 0;
 }
 
+/* A record's readings into the lowest since the start. With s_lock held. */
+static void keep_lowest(const fpga_sensors_t *n)
+{
+    fpga_window_t w;
+    fpga_reading_t r;
+    fpga_window_clear(&w);
+    fpga_window_add(&w, n);
+    for (int i = 0; i < FPGA_RAILS; i++) {
+        if (fpga_window_rail(&w, i, &r) && (!s_mon.lowest[i] || r.lo < s_mon.lowest[i])) {
+            s_mon.lowest[i] = r.lo;
+        }
+    }
+}
+
 /* with s_lock held */
 static void add_event(event_t *e)
 {
@@ -217,6 +231,7 @@ void monitor_record(const fpga_status_t *st)
             add_event(&e);
             memset(&s_log, 0, sizeof s_log);
             memset(s_seen, 0, sizeof s_seen);
+            memset(s_mon.lowest, 0, sizeof s_mon.lowest);   /* its supplies came up anew */
             loss = fpga_loss_log_add(&s_log, n);
         }
         if (!first && !conf) {          /* else the losses until now happened unseen */
@@ -234,6 +249,7 @@ void monitor_record(const fpga_status_t *st)
         if (loss == FPGA_LOSS_NEW) {
             date_loss(n, now);
         }
+        keep_lowest(n);
     }
     s_wire_dips = wire.dips;
     s_silent = false;
