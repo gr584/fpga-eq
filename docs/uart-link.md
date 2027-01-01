@@ -130,8 +130,9 @@ through the EQ with cleared filters, so that model and hardware start in the sam
 `--fir` adds the FIR's bench ([`host/fir_bench.py`](../host/fir_bench.py), about a minute, also on its
 own): the taps read back through impulses, white noise followed through every kind of path change, and
 refused uploads, all bit for bit ([eq-fir-design.md](eq-fir-design.md#10-tests)). `host/fir_bench.py
---soak 1` does an hour of random changes. [`host/fir_load.py`](../host/fir_load.py) is for use: it loads
-filters from WAV, `.npy` or text files, with an EQ behind them if wanted, and plays them.
+--soak 1` does an hour of random changes. [`host/fir_load.py`](../host/fir_load.py) loads
+filters from WAV, `.npy` or text files over USB for tests, with an EQ behind them if wanted, and plays them; for use,
+[`host/sets.py`](../host/sets.py) stores them on the XIAO ([filter-sets.md](filter-sets.md#8-pc-script)).
 
 `--sensors` only checks the board sensors in the status record ([below](#record-format)):
 supplies (the lowest and highest reading of the window must be within the limits),

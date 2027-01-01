@@ -42,8 +42,8 @@ watched (the FPGA's state and events, the rails, the 12 MHz) and nothing is chan
 load is not mixed up with the time of day.
 
 --optical: as in use. The test bed's VT1708S plays into input 1, on a clock of its own, through a FIR of
-8,192 taps and 32 biquads per channel. The filter is stored in the XIAO and applied as its settings, and
-after a lock loss the XIAO restores them: the soak only waits for that. The tones' frequency and phase
+8,192 taps and 32 biquads per channel. They are a filter set, stored in the XIAO and played from there, and
+after a lock loss the XIAO restores it: the soak only waits for that. The tones' frequency and phase
 are measured second by second, because the two clocks drift. The timing between them also moves a
 little, up to 7 ns, which is no fault but shows as noise: the limits are wider (OPTICAL). The load is only
 the web pages, without EQ uploads.
@@ -88,6 +88,7 @@ import fir_load as fl  # noqa: E402
 import juli  # noqa: E402
 import selftest as stt  # noqa: E402
 import selftest_proto as pr  # noqa: E402
+import sets  # noqa: E402
 from model import fir_coef as fc  # noqa: E402
 from model import eq_iir as iir  # noqa: E402
 from model.eq_fir import CHAIN, F0  # noqa: E402
@@ -241,8 +242,8 @@ NORMAL = (MAX_ERR_DB, MAX_RMS_DB, MAX_LEVEL_DB, MAX_SHIFT)
 # choice above that)
 OPTICAL = (-87.0, -98.0, 0.05, 0.02)
 OPT_TONES = ((997.0, -3.0), (1499.0, -3.0))     # A, B; whole numbers of periods in a second
-OPT_FIR = "soak"                                # the filter's name in the XIAO
-PLAIN = {"format": 2, "input": 1, "bypass": True, "fir": None, "eq": None}
+OPT_SET = "soak"                                # the filter set's name
+PLAIN = {"input": 1, "set": 0, "bypass": True}
 
 
 def bad_block(m: dict, limits: tuple = NORMAL) -> bool:
@@ -258,18 +259,18 @@ def optical_tones() -> np.ndarray:
                             axis=1)).astype(np.int32)
 
 
-def optical_plan() -> fl.Plan:
-    """The filter of --optical: 8,192 taps and 32 biquads on each channel, all different."""
+def optical_set() -> sets.FilterSet:
+    """The filters of --optical: 8,192 taps and 32 biquads on each channel, all different."""
     def bands(k: int) -> list[dict]:
         f = 30.0 * (15000 / 30.0) ** (np.arange(32) / 31)
         return [{"type": "peak", "f": round(float(x), 1), "q": 2.0 + (i + k) % 3, "gain_db": (-1) ** (i + k) * 2.0}
                 for i, x in enumerate(f)]
     g = np.random.default_rng(1)                # small taps all along, so that none is idle
-    return fl.plan([fc.example_filter(8192, d) + g.normal(0, 2e-4, 8192) for d in (1024, 1000)],
-                   {"link": False, "channels": {"L": bands(0), "R": bands(1)}}, delays=(1024, 1000))
+    return sets.make(OPT_SET, [fc.example_filter(8192, d) + g.normal(0, 2e-4, 8192) for d in (1024, 1000)],
+                     {"link": False, "channels": {"L": bands(0), "R": bands(1)}})[0]
 
 
-def optical_levels(p: fl.Plan) -> list[float]:
+def optical_levels(p: sets.FilterSet) -> list[float]:
     """The tones' expected levels at the output, dBFS."""
     return [db + 20 * float(np.log10(np.abs(fc.chain_response(fc.fir_response(t, [f]), e.stages, e.gain, [f]))[0]))
             for (f, db), t, e in zip(OPT_TONES, p.taps, p.eq)]
@@ -732,11 +733,12 @@ class Soak:
             if st is None or not self.plays_filter(st):
                 if self.n_blocks:
                     self.log.problem("settings", f"not what they were: {s}")
-                have = {f["name"]: f["crc"] for f in get("/api/firs")["firs"]}
-                if have.get(OPT_FIR) not in (None, f"{fc.words_crc(fc.fir_image(*self.plan.taps)):08x}"):
-                    fl.xiao(host, "PUT", "/api/settings", PLAIN)            # an older soak's filter
-                    fl.xiao(host, "DELETE", f"/api/firs/{OPT_FIR}")
-                fl.store(host, OPT_FIR, self.plan, input_=1)
+                old = {x["name"]: x["id"] for x in sets.listing(host)}.get(OPT_SET)
+                if old is not None and s["set"] == old and not self.n_blocks:   # an older soak's, perhaps another filter
+                    sets.play(host, 0)
+                n = sets.put(host, self.set)
+                fl.xiao(host, "PUT", "/api/input", {"input": 1}, 5.0)
+                sets.play(host, n)
         except (fl.LoadError, *NET_ERRORS, ValueError) as e:
             self.log.problem("set-up", f"through the XIAO: {type(e).__name__}: {e}")
             return False
@@ -762,7 +764,7 @@ class Soak:
             if st is None:
                 self.log.problem("set-up", f"it does not play: {self.last.line()}; source: {self.src.problem() or 'plays'}")
                 return False
-        return self.start_audio([FreeTone(f, lv) for (f, _), lv in zip(OPT_TONES, optical_levels(self.plan))])
+        return self.start_audio([FreeTone(f, lv) for (f, _), lv in zip(OPT_TONES, optical_levels(self.set))])
 
     def configure(self) -> bool:
         """Generator, EQ and a fresh start of the audio checks; False if it failed."""
@@ -984,17 +986,24 @@ class Soak:
         return 1 if self.log.problems else 0
 
     def end_optical(self, before: dict, mute: bool) -> None:
-        """The settings and the mute from before, and the test's filter deleted."""
-        for method, path, body in (("PUT", "/api/settings", before), ("PUT", "/api/mute", {"mute": mute}),
-                                   ("DELETE", f"/api/firs/{OPT_FIR}", None)):
+        """Input, set, bypass and mute from before, and the test's set deleted."""
+        host = self.args.host
+
+        def delete() -> None:
+            for s in sets.listing(host):
+                if s["name"] == OPT_SET:
+                    fl.xiao(host, "DELETE", f"/api/sets/{s['id']}")
+        for what, do in (("the set from before", lambda: sets.put_back(host, before)),
+                         ("the mute", lambda: fl.xiao(host, "PUT", "/api/mute", {"mute": mute})),
+                         ("the soak's set", delete)):
             end = time.monotonic() + 90
             while True:
                 try:
-                    fl.xiao(self.args.host, method, path, body)
+                    do()
                     break
                 except (fl.LoadError, *NET_ERRORS, ValueError) as e:
                     if time.monotonic() > end:
-                        self.log.problem("clean-up", f"{method} {path}: {type(e).__name__}: {e}")
+                        self.log.problem("clean-up", f"{what}: {type(e).__name__}: {e}")
                         return              # what follows would fail too
                     time.sleep(3.0)
 
@@ -1012,13 +1021,13 @@ class Soak:
         # the soak sets up by itself, except with --optical
         pause = contextlib.nullcontext() if self.optical else stt.NoRestoring(self.args.host, self.log.line)
         if self.optical:
-            self.plan = optical_plan()
-            w = fc.fir_image(*self.plan.taps)
-            self.crcs = [(fc.fir_crc(k, w), iir.bank_crc(iir.bank_image(*self.plan.eq, path=(F0 + k, *self.plan.delays))))
-                         for k in (0, 1)]
+            self.set = optical_set()
+            w, img = fc.fir_image(*self.set.taps), self.set.images()
+            self.crcs = [(fc.fir_crc(k, w), iir.bank_crc(img[k])) for k in (0, 1)]
             for i in range(10):
                 try:
-                    before = fl.xiao(self.args.host, "GET", "/api/settings", timeout=5.0)
+                    before = sets.state(self.args.host, 5.0)
+                    used = next((x["name"] for x in sets.listing(self.args.host) if x["id"] == before["set"]), None)
                     break
                 except (fl.LoadError, *NET_ERRORS, ValueError) as e:
                     self.log.line(f"  the XIAO does not answer: {type(e).__name__}: {e}")
@@ -1026,7 +1035,7 @@ class Soak:
             else:
                 self.log.problem("set-up", "the XIAO does not answer: no soak")
                 return 1
-            if (before["fir"] or {}).get("name") == OPT_FIR:
+            if used == OPT_SET:
                 self.log.line("  the settings are those of a soak that was cut off: at the end the plain input")
                 before = PLAIN
             if self.data:

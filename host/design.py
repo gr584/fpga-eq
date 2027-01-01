@@ -9,7 +9,7 @@ file must hold sweeps on A and on B, measured with the bypass on (--path dry).
 It writes a folder, measurements/designs/<name>/:
 
     report.html         what was measured, what the correction does, all checks
-    min, B, A, align    .npy: the FIR (channels A and B); .json: its EQ for fir_load.py
+    min, B, A, align    .npy: the FIR (channels A and B); .json: its EQ, both for sets.py
     design.json         the numbers
 
 The variants (model/fir_design.py) have the same magnitude: "min" is minimum phase, "B" also corrects the
@@ -260,8 +260,8 @@ def main(argv=None) -> int:
         print(f"note: without --port (from the speakers' data) nothing is boosted below {fd.SAFE_PORT:.0f} Hz, and there is no variant A")
     print(f"{folder / 'report.html'}\nto load one of them, for example:")
     best = "B" if "B" in d.variants else "min"
-    print(f"  uv run python host/fir_load.py \"{folder / best}.npy\" --eq \"{folder / best}.json\" --delay {d.delays[0]},{d.delays[1]} "
-          f"--store {args.name}-{best}")
+    print(f"  uv run python host/sets.py add {args.name}-{best} \"{folder / best}.npy\" --eq \"{folder / best}.json\" "
+          f"--peak {d.delay[0]:.2f},{d.delay[1]:.2f}")
     return 0 if ok else 1
 
 

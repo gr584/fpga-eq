@@ -21,8 +21,9 @@ with the Cmod A7, powered from its VU, with no USB cable: updates go over Wi-Fi 
 The link to the real FPGA works: `host/check_api.py` passed over it the same day
 ([control-board.md](../docs/control-board.md#checks-and-tests)). Until then the FPGA was
 the **mock** (in software), still available in menuconfig. Since 2026-12-28 it
-keeps the settings and restores them after every reset of the FPGA. Not yet: the EQ's bands and
-filter design, presets, WebSocket, the password on the other changing requests.
+keeps the settings and restores them after every reset of the FPGA. Since 2026-12-31 it has the
+[filter sets](../docs/filter-sets.md), **tested on the PC only, not installed yet** (it needs the FPGA's build with status
+format 12). Not yet: editing bands on the page, WebSocket, the password on the other changing requests.
 
 **OTA (2026-12-13):** firmware updates over Wi-Fi (`POST /api/ota`, with the password)
 work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
@@ -40,13 +41,13 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
-| `main/firs.c` | the stored FIR filters: one file each, checked and read back ([control-design.md](../docs/control-design.md#stored-firs)) |
-| `main/presets.c` | the named presets: a FIR's name and an EQ in one file each ([control-design.md](../docs/control-design.md#presets)) |
-| `main/settings.c` | the input, bypass, FIR and EQ: applied, saved in `storage`, and sent to the FPGA again after its every reset, before it unmutes ([control-design.md](../docs/control-design.md#apply-save-restore-and-mute)) |
+| `main/sets.c` | the filter sets and what is saved, on LittleFS: checks, files, the built-in "Default", Export and Import ([filter-sets.md](../docs/filter-sets.md#storage)) |
+| `main/settings.c` | the input, filter set and bypass: chosen, saved, and sent to the FPGA again after its every reset, before it unmutes; loads and switches the FPGA's two slots ([control-design.md](../docs/control-design.md#apply-save-restore-and-mute)) |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
 | `web/` | the page (`index.html`, `app.js`, `sets.js`, `style.css`), embedded in the firmware |
-| `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` |
+| `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` and `host/sets.py` |
+| `test/` | tests on the PC: [below](#tests-on-the-pc) |
 | `host/preview.py` | shows the page on the PC from `web/`, with the real XIAO's data; nothing built or flashed |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
 
@@ -96,10 +97,6 @@ uv run python esp32/host/preview.py --fake events --port 8089    # one of each, 
 uv run python esp32/host/preview.py --fake sets --port 8090      # the filter sets
 ```
 
-**Since 2026-12-31 the page is ahead of the firmware:** it is made for the filter sets
-([filter-sets.md](../docs/filter-sets.md)), which `main/` doesn't have yet (step S4). Until then look at
-it with `--fake sets`, and don't install a build. The presets described under [API](#api) go away with that step.
-
 The preview serves `web/` from the disk, so a reload shows the latest edit, and passes the
 API on to the real XIAO: the values are live, and the page's buttons act on the board.
 `--fake` shows states the board is not in: `sets` (the [filter sets](../docs/filter-sets.md), kept in the
@@ -129,21 +126,19 @@ part for the address.
 | `GET /api/status` | everything the page shows ([fields below](#the-status)) |
 | `GET /api/events` | what happened ([fields below](#the-events)) |
 | `PUT /api/input` `{"input": 1\|2\|3}` | 1 = optical (`spdif_in1` on DIP pin 36, the default after reset), 2 = coax (`spdif_in2` on DIP pin 21), 3 = the FPGA's test generator |
-| `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass. After a reset of the FPGA it can't go off until an EQ has been uploaded (**409**, with this reason) |
+| `PUT /api/bypass` `{"bypass": true\|false}` | EQ bypass. After a reset of the FPGA it can't go off until a set has been loaded (**409**, with this reason) |
 | `PUT /api/mute` `{"mute": true\|false}` | silences the output or lets it sound again, faded over 1024 samples (21.3 ms); kept through a lock loss, but not through a power-down |
-| `GET /api/settings` | the applied settings, the file that Export gives: `{"format": 2, "input": 1\|2, "bypass": …, "fir": null \| {"name", "crc"}, "eq": null \| {"crc", "warmup", "image"}}`. `image`: the 1,024 words of an upload (`model.eq_iir.bank_image()`) as 8,192 hex digits, little-endian (`model.eq_coef.image_hex()`), its source the delayed input, or F0 with a FIR; `crc`: their CRC-32 in hex; `warmup`: × 16 samples, at most 15,000 (`eq_iir.warm_code()`) |
-| `PUT /api/settings`, such a file | checked whole (**400** with the reason, nothing changed), then applied; answers when the crossfades are over. Without an EQ the bypass must be on |
-| `PUT /api/eq`, its `eq` object | the EQ alone; the FIR stays, and the EQ must be made for it (**409**) |
-| `GET /api/firs` | the stored FIRs: `{"firs": [{"name", "crc", "in_use", "presets"}], "max": 16}`; `in_use`: by the applied or saved settings; `presets`: the names of those that use it |
-| `PUT /api/firs/<name>`, body: 36,864 bytes | stores one: the 9,216 words of its upload (`model.fir_coef.fir_image()`), little-endian; `host/fir_load.py --store` does it. **400** with the reason; **409** if the settings or a preset use another one of this name, or 16 are stored |
-| `GET /api/firs/<name>`, `DELETE /api/firs/<name>` | its words back; delete it (**409**: in use) |
-| `GET /api/presets` | the stored [presets](../docs/control-design.md#presets): `{"presets": [{"name", "fir", "eq_crc"}], "max": 12}`; `fir`: its FIR's name or `null` |
-| `POST /api/presets/<name>/store` | stores the applied FIR and EQ under this name, also in place of an older preset; answers with the list. **409**: no EQ is applied, or 12 are stored |
-| `POST /api/presets/<name>/apply` | plays one: its FIR and EQ, the bypass off; input, mute and the saved settings stay |
-| `GET`, `PUT`, `DELETE /api/presets/<name>` | one as a settings file; store the FIR and EQ of such a file without playing them; delete it |
-| `POST /api/settings/save` | writes the applied settings to the flash, if it has others |
+| `GET /api/sets` | the [filter sets](../docs/filter-sets.md): `{"sets": [{"id", "name", "builtin", "fir", "bands": [left, right], "delay": [left, right], "preamp_db", "in_use", "crc"}], "max": 8, "damaged": []}`, sorted by name, "Default" (0) first. `delay`: samples; `in_use`: chosen or saved; `damaged`: numbers of places with a file that can't be read (the next set stored takes one) |
+| `GET /api/sets/<id>` | the same for one, with `list` (its bands per channel) and `eq` (the 1,024 words of its upload as hex digits) |
+| `GET /api/sets/<id>/fir` | the FIR's 9,216 words, little-endian |
+| `POST /api/sets`, body: a set's file | stores it without playing it, in the place of the set with the same name if there is one; answers with its entry. `host/sets.py` makes the file. **400** with the reason if anything in it is wrong; **409**: the set of this name is chosen or saved and has other contents, or 8 are stored |
+| `POST /api/sets/<id>/play` | plays it, with the bypass off; the input stays. Answers when the crossfade is over |
+| `POST /api/sets/<id>/rename` `{"name": …}` | **409** if another set has the name |
+| `DELETE /api/sets/<id>` | also a damaged one. **409** if it is chosen, saved or built in |
+| `GET /api/backup` | Export: all sets and what is saved, one file (at most about 340 KB) |
+| `PUT /api/backup`, such a file | Import: replaces everything and plays what the file has saved. **400**: nothing has changed |
+| `POST /api/settings/save` | writes the chosen input, set and bypass to the flash, if it has others |
 | `POST /api/settings/restore` | applies the saved ones (**409**: there are none) |
-| `DELETE /api/settings` | forgets the saved ones |
 | `PUT /api/settings/pause` `{"seconds": n}` | for tests: leaves the FPGA alone after a reset for so long (0: no longer) |
 | `GET /api/debug/record` | the latest record as received (hex) and decoded (`decoded`, `sensors`, and `lock_loss`: the stored loss in this record, `null`: an empty slot), the last 8 command frames sent |
 | `POST /api/debug/commands` `{"commands": [["A", 0], ["D", 123], …]}` | raw commands (up to 1100, a whole Cmod A7 bank), then `T`; answers with the record |
@@ -163,12 +158,23 @@ uv run python esp32/host/check_api.py --host eq.local
 uv run python esp32/host/check_api.py --host eq.local --lock-test   # also drops the PLL's lock
 ```
 
-It uploads random numbers as an EQ (with the bypass on), so at the end, also after an error,
-it loads a flat EQ and puts the applied settings, the input, bypass and mute back. An EQ that was not
-applied through the API is gone. `--flash` also checks Save, Restore and Delete.
+It uploads random numbers as an EQ (with the bypass on) and stores three quiet test sets, which it deletes again. At the
+end, also after an error, the input, set, bypass and mute from before are back. `--flash` also checks Save, Restore, Export and
+Import, which replaces everything on the box: it exports a backup first and takes that in again at the end; if that fails, the
+backup stays in the PC's folder for temporary files, and no other such run starts until it is gone.
 
-`uv run pytest esp32/test` checks the C code's reading of a FIR upload against the model's golden vectors
-(with gcc, here through WSL).
+### Tests on the PC
+
+`uv run pytest esp32/test` (gcc, here through WSL; takes about 5 minutes):
+
+- **`test_sim.py`:** the firmware's own web server, sets, settings, link and monitor with the mock FPGA, built for the PC
+  (`test/sim/`, with the address and undefined-behaviour sanitizers) and driven over HTTP: all of `check_api.py`, restarts, lock losses at any
+  moment, damaged files, no storage. `sim/sets_test.c` cuts the power, or lets the flash fail, at every step of every change of
+  the files. `lfs_full.c` fills LittleFS itself with 8 sets beside 8 others.
+- **`test_fir_scan.py`:** the C code's reading of a FIR upload against the model's golden vectors.
+
+To try something by hand: `bash esp32/test/sim/build.sh /tmp/eqsim`, then there `mkdir d; ./eq_sim 8099 d`, and the page is at
+`http://127.0.0.1:8099/`. What it can't show is the XIAO itself: its stacks, memory, flash and timing.
 
 ### The status
 
@@ -178,9 +184,9 @@ applied through the API is gone. `--flash` also checks Save, Restore and Delete.
 | `wifi` | address, signal |
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `heap`: free memory now and at its lowest, bytes; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total`: the XIAO's own [events](#the-events) since its start |
-| `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `saved`, `unsaved_changes`, `storage_ok`; the applied `input`, `bypass`, `fir` (its name, or `null`), `eq_crc` (`null`: no EQ); `fpga_differs`: which of `input`, `bypass`, `eq`, `fir` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
+| `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `load_error`: why the saved settings can't be used (the box then started muted); `saved`, `unsaved_changes`, `storage_ok`; the chosen `input`, `set` (its number) and `bypass`; `fpga_differs`: which of `input`, `bypass`, `set` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
 | `link` | transport, records, CRC errors, `records_lost` (gaps in the sequence numbers), `age_ms` of the last record; **`stale`: true if that is more than 0.5 s old: `fpga` and `fpga_sensors` are then the last known values, not the present ones** |
-| `fpga` | the latest record: input, lock and rate, `muted` (by itself: no valid input), `mute` (`on`, `fading` while its fade runs, `by_reset`: it is the FPGA's own after a reset, until the settings are back), errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), `path` (`tap`: `chain`, `dry` or `fir`; `source`: `f0`, `f1` or `delay`; `delay` of each channel), `fir` (`taps`; `banks`: the checksums of F0 and F1, `null`: no filter; `upload_open`), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, bank, CRC, commits; `null` before the first |
+| `fpga` | the latest record: input, lock and rate, `muted` (by itself: no valid input), `mute` (`on`, `fading` while its fade runs, `by_reset`: it is the FPGA's own after a reset, until the settings are back), errors, `commands` (counted by the FPGA since its last reset, 32 bits each: `frames_usb`, `frames_xiao`, the frames that came in whole on each port, and the commands `accepted` and `rejected`, a damaged frame counting as rejected), `path` (`tap`: `chain`, `dry` or `fir`; `source`: `f0`, `f1` or `delay`; `delay` of each channel), `fir` (`taps`; `banks`: the checksums of F0 and F1, `null`: no filter; `upload_open`), EQ kind (`"Cmod A7"`, or `"unknown"` for any other), size, words per upload, bypass, commits; `slot`: the active one; `slots`: of each `set` (its number, `null`: none of this box) and `crc` (`null`: empty); `null` before the first |
 | `fpga_sensors` | `build`: the git commit of the FPGA's bitstream, written like the firmware's version (`"0ec0e0e"`, `"0ec0e0e-dirty"`), `null` if it has none; `uptime_s` since configuration, `since_reset_s` since the last lock loss; `temperature_c`; `dip15_v` (the 3.3 V rail), `vccint_v`, `vccaux_v`, `vccbram_v` as `{min, avg, max}` over the last second, from about 5,000 readings; `dip15_full_scale`: a reading reached the end of the range (3.32 V), so `avg` and `max` may be too low; `dip16_v`; `ref_12mhz_hz`, `ref_12mhz_ppm`: the USB chip's 12 MHz measured against the 50 MHz oscillator X501, which is the reference (0 Hz: it does not run); `watchdog_clock_hz`; `pll_lock_losses`, `watchdog_resets`, `lock_tests`, `longest_outage_cycles`; `null` before the first record or without sensors |
 
 ### The events
@@ -247,17 +253,17 @@ to the previous app; an update into the slot it had left then worked.
 | otadata | 0xF000 | 8 KB | which app slot boots |
 | phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
 | ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app (with the web page), two slots for updates over Wi-Fi |
-| storage | 0x320000 | 832 KB | LittleFS: the saved settings (`settings.json`) and the stored FIRs (`<name>.fir`) and the presets (`<name>.pre`); a USB flash does not touch it |
+| storage | 0x320000 | 832 KB | LittleFS: the filter sets and what is saved ([filter-sets.md](../docs/filter-sets.md#storage)); a USB flash does not touch it |
 | coredump | 0x3F0000 | 64 KB | the last crash (`idf.py coredump-info`) |
 
 The web page is in the app, not in `storage`: an OTA update replaces firmware and page
-together, and flashing never overwrites the presets.
+together, and flashing never overwrites the filter sets.
 
 Only a USB flash can change this table, not an OTA update; after a change, flash with
 `idf.py -p COM4 erase-flash flash`. Rollback is on in the bootloader: an app that an OTA
 update installed runs on trial and marks itself valid once the Wi-Fi has an address;
-otherwise the next reset goes back to the previous app. The app is 1.04 MB,
-69 % of a slot (with OTA, 2026-12-13).
+otherwise the next reset goes back to the previous app. The app is 1.29 MB,
+82 % of a slot (2026-12-31).
 
 ## On the board
 

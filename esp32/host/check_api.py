@@ -9,9 +9,9 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 - the command frames the firmware sends equal selftest_proto.command();
 - PUT /api/input, /api/bypass and /api/mute take effect and refuse bad requests; the bypass
   can't go off before the first upload after a reset;
-- the settings: import, export, the EQ alone, what is refused, what the FPGA has otherwise;
-- the stored FIRs: store, read back, use in the settings with the FPGA's bank chosen by the XIAO,
-  what is refused (too large, too short, one that is used), delete;
+- the filter sets (host/sets.py): store, list, read back, play, which slot and FIR bank they go to, that nothing is
+  sent twice, rename, delete, and what is refused; the settings: input, set and bypass, and what the FPGA has
+  otherwise;
 - EQ uploads through the raw command API: a whole bank with zlib's CRC-32 commits (the
   mock's CRC-32 matches zlib), a wrong CRC and a short upload are rejected;
 - the XIAO's uptime, temperature and two supply rails are there; the FPGA's
@@ -21,12 +21,13 @@ Needs the firmware's debug API (Kconfig EQ_DEBUG_API). With the mock FPGA it che
 On the real FPGA (UART) the same checks apply, but they change its input, bypass, mute
 and EQ.
 The uploaded EQ is random numbers, which would be loud noise: it is uploaded with the bypass
-on (its gain is 1), and at the end, also after an error or Ctrl+C, a flat EQ is loaded and the
-applied settings, the input, bypass and mute are set back. An EQ that was not applied through
-the API is lost (the FPGA can't be asked for it), and a FIR that played is switched out.
+on (its gain is 1). The test sets are harmless and quiet; they are deleted again. At the end, also after an error
+or Ctrl+C, the input, set, bypass and mute from before are back. What was loaded into the FPGA without the
+API is lost.
 --lock-test also drops the PLL's lock on purpose (three times), which stops the audio and resets the
 FPGA: it must be muted then until the XIAO has restored the settings.
---flash also saves settings (with a FIR), restores and deletes them; the ones saved before are saved again.
+--flash also saves settings and takes in backups, which replaces everything on the box. It exports a backup first and takes
+that in again at the end.
 """
 
 from __future__ import annotations
@@ -40,7 +41,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import zlib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -49,9 +49,8 @@ sys.path[:0] = [str(ROOT / "host"), str(ROOT)]
 import numpy as np  # noqa: E402
 
 import selftest_proto as sp  # noqa: E402
-from model import eq_coef, eq_iir  # noqa: E402
-from model import fir_coef  # noqa: E402
-from model.eq_fir import D_RESET, N_TAPS  # noqa: E402
+import sets  # noqa: E402
+from model import eq_iir, fir_coef  # noqa: E402
 
 failures = 0
 
@@ -73,7 +72,10 @@ class Api:
         req = urllib.request.Request(self.base + path, data=data, method=method,
                                      headers={"Content-Type": "application/json"})
         try:
-            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+            # a backup is long, and the limit is for all of it
+            with urllib.request.urlopen(req, timeout=max(self.timeout, 120.0) if path == "/api/backup" else self.timeout) as r:
+                if r.headers.get_content_type() == "application/octet-stream":
+                    return r.status, r.read()
                 return r.status, json.load(r)
         except urllib.error.HTTPError as e:
             return e.code, json.load(e)
@@ -109,9 +111,9 @@ def compare_record(api: Api) -> None:
         "eq": ({"kind": "Cmod A7" if s.eq_kind == sp.EQ_KIND_A7 else "unknown",
                 "biquads": 1 << s.eq_stage_log2,
                 "bank_words": sp.eq_bank_words(s.eq_kind, s.eq_stage_log2),
-                "bypass": s.eq_bypass, "bank": s.eq_bank, "crc": f"{s.eq_crc:08x}",
-                "commits": s.eq_commits, "upload_open": s.eq_open,
+                "bypass": s.eq_bypass, "commits": s.eq_commits, "upload_open": s.eq_open,
                 "change_running": s.eq_change}, d["eq"]),
+        "slots": ((s.eq_bank, [f"{c:08x}" if c else None for c in s.slot_crc]), (d["slot"], [x["crc"] for x in d["slots"]])),
     }
     bad = [k for k, (py, c) in pairs.items() if py != c]
     check(not bad, "the firmware's decoding equals selftest_proto.Status"
@@ -211,10 +213,10 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     if not a["fpga_sensors"]["watchdog_clock_hz"]:
         time.sleep(2.0)
         a = api.call("GET", "/api/status")[1]
-    code, ref = store(api, TESTS[0], test_fir(1))
-    want = example(3.0, fir={k: ref[k] for k in ("name", "crc")})
-    code, _ = api.call("PUT", "/api/settings", want)                    # something to lose
-    check(code == 200, "settings with a FIR and an EQ before the lock test")
+    first, want = (store(api, test_set(n, n)) for n in (1, 2))          # something to lose
+    for n in (first, want):
+        code, st = api.call("POST", f"/api/sets/{n}/play")
+        check(code == 200 and plays(st, n), f"set {n} plays before the lock test")
     code, _ = api.call("PUT", "/api/mute", {"mute": mute})
     check(code == 200, f"mute {'on' if mute else 'off'} before the lock test")
     api.call("PUT", "/api/settings/pause", {"seconds": 60 if paused else 0})
@@ -222,10 +224,10 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     f = a["fpga_sensors"]["watchdog_clock_hz"]
     hold_us = cycles / f * 1e6
     uart = a["link"]["transport"] == "uart"
-    # the reset takes the answer with it (the mock FPGA has no lock wire and answers)
+    # the reset takes the answer with it (a mock FPGA on the XIAO has no lock wire and answers)
     t0 = time.monotonic()
     code, ans = api.call("POST", "/api/debug/commands", {"commands": [["B", cycles]]})
-    check(code == (502 if uart else 200), f"lock test of {hold_us:.1f} us sent: HTTP {code} "
+    check(code == 502 or code == 200 and not uart, f"lock test of {hold_us:.1f} us sent: HTTP {code} "
           f"{ans.get('error', '')}")
     if uart:
         check_gate(api, hold_us)
@@ -264,6 +266,7 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
               f"  the wire's time agrees: {w1['last_us']} us")
     if paused:
         check(b["fpga"]["input"] == 1 and b["fpga"]["eq"]["commits"] == 0 and b["fpga"]["eq"]["bypass"]
+              and [x["crc"] for x in b["fpga"]["slots"]] == [None, None]
               and b["fpga"]["mute"] == {"on": True, "fading": False, "by_reset": True}
               and b["settings"]["state"] == "paused", "  the settings are the defaults, the output is muted")
         api.call("PUT", "/api/settings/pause", {"seconds": 0})
@@ -275,9 +278,14 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     s = b["settings"]
     check(s["restores"] == restores + 1 and s["state"] == "idle" and s["error"] is None
           and not s["fpga_differs"], f"  the settings were restored in {s['last_restore_ms']} ms")
-    check(plays(b["fpga"], want), "  the FPGA has them: input, bypass, EQ")
-    time.sleep(0.1)
-    m = api.call("GET", "/api/status")[1]["fpga"]["mute"]
+    check(plays(b, want), "  the FPGA plays the set again")
+    for _ in range(20):                 # then the other one goes into the spare slot, unheard
+        b = api.call("GET", "/api/status")[1]
+        if first in [x["set"] for x in b["fpga"]["slots"]]:
+            break
+        time.sleep(0.25)
+    check(slots(b) == (want, first) and plays(b, want), f"  and has the one before it ready: {b['fpga']['slots']}")
+    m = b["fpga"]["mute"]
     check(m == {"on": mute, "fading": False, "by_reset": False}, f"  and the mute as it was: {m}")
 
 
@@ -335,328 +343,307 @@ def check_input(api: Api) -> None:
     check(code == 400, "PUT /api/input with broken JSON refused (400)")
 
 
-def flat_eq(n: int) -> tuple[list, str]:
-    """The commands that load a flat EQ (n words) with clear, and its CRC. Its source is the
-    delayed input: a FIR that plays would be too loud with the unity gain."""
-    img = eq_iir.bank_image(eq_iir.ChannelEq(), eq_iir.ChannelEq(), n.bit_length() - 6,
-                            (sp.SRC_DLY, D_RESET, D_RESET))
-    crc = sp.eq_crc(img)                                                # n = 2^(stages + 5)
-    return [("A", 1)] + [("D", w) for w in img] + [("X", crc)], f"{crc:08x}"
+TESTS = ("check-api-1", "check-api-2", "check-api-3")
+RENAMED = "check-api-x"
 
 
-def example(gain_db: float, bypass: bool = False, input_: int = 1, fir: dict | None = None) -> dict:
-    """Settings with a small EQ of its own (gain_db: a peak at 1 kHz, below a preamp). fir: {"name",
-    "crc"} of a stored one, whose scaled peak gain is 1."""
-    ch = eq_iir.ChannelEq([eq_iir.stage_words(eq_iir.peak(1000.0, 1.0, gain_db)),
-                           eq_iir.stage_words(eq_iir.peak(45.0, 8.0, -6.0))],
-                          eq_iir.gain_word_db(-abs(gain_db) - 1.0))
-    img = eq_iir.bank_image(ch, ch, path=(sp.SRC_F0 if fir else sp.SRC_DLY, D_RESET, D_RESET))
-    return {"format": 2, "input": input_, "bypass": bypass, "fir": fir,
-            "eq": {"crc": f"{sp.eq_crc(img):08x}", "warmup": eq_iir.warm_code(ch.stages, db=90.0),
-                   "image": eq_coef.image_hex(img)}}
-
-
-FIRS: dict[str, list[int]] = {}      # the words of the filters this run has stored, by checksum
-
-
-def plays(fpga: dict, s: dict) -> bool:
-    if fpga["input"] != s["input"] or fpga["eq"]["bypass"] != s["bypass"]:
-        return False
-    if s["eq"] is None:                     # the plain input: as after a reset, or a flat EQ
-        return (fpga["path"] == {"tap": "dry", "source": "delay", "delay": [D_RESET, D_RESET]}
-                and fpga["eq"]["crc"] in ("00000000", flat_eq(1024)[1]))
-    if s["fir"] is None:
-        return fpga["path"]["source"] == "delay" and fpga["eq"]["crc"] == s["eq"]["crc"]
-    # the XIAO chooses the bank, and changes the EQ's source to match
-    if fpga["path"]["source"] not in ("f0", "f1"):
-        return False
-    k = int(fpga["path"]["source"][1])
-    img = eq_coef.image_from_hex(s["eq"]["image"])
-    img[12] = img[12] & ~(3 << 16) | (sp.SRC_F0 + k) << 16
-    words = FIRS.get(s["fir"]["crc"])       # None: stored before, so its bank's checksum is not known
-    return (fpga["eq"]["crc"] == f"{sp.eq_crc(img):08x}" and fpga["fir"]["banks"][k] is not None
-            and (words is None or fpga["fir"]["banks"][k] == f"{fir_coef.fir_crc(k, words):08x}"))
-
-
-def test_fir(seed: int) -> bytes:
-    """The words of a harmless filter: a unit tap at 1,024 and small random ones behind it."""
-    h = [np.concatenate([np.zeros(D_RESET), [1.0], 1e-4 * np.random.default_rng(seed + c).normal(size=3000)])
+def test_set(n: int, seed: int, gain_db: float = 3.0) -> sets.FilterSet:
+    """A harmless set of its own: a unit tap at 1,024 and small random ones behind it, a peak at 1 kHz."""
+    h = [np.concatenate([np.zeros(1024), [1.0], 1e-4 * np.random.default_rng(10 * seed + c).normal(size=3000)])
          for c in (0, 1)]
-    words = fir_coef.fir_image(*(fir_coef.quantize(x, fir_coef.scale(x)) for x in h))
-    FIRS[f"{fir_coef.words_crc(words):08x}"] = words
-    return b"".join(w.to_bytes(4, "little") for w in words)
+    band = lambda kind, f, q, g, on=True: {"type": kind, "f": f, "q": q, "gain_db": g, "on": on}    # noqa: E731
+    eq = {"channels": {"L": [band("peak", 1000.0, 1.0, gain_db), band("low_shelf", 45.5, 0.7, -2.5, False)],
+                       "R": [band("peak", 45.0, 8.0, -6.0)]}}
+    return sets.make(TESTS[n - 1], h, eq, -abs(gain_db) - 3.0, (1024, 1026.5), f"fir-{seed}")[0]
 
 
-def store(api: "Api", name: str, data: bytes) -> tuple[int, dict]:
-    return api.call("PUT", f"/api/firs/{name}", raw=data)
+def store(api: Api, s: sets.FilterSet) -> int:
+    """Its number, or 0 if it is refused."""
+    code, ans = api.call("POST", "/api/sets", raw=s.encode())
+    if code != 200:
+        check(False, f"{s.name} stored: {ans}")
+    return ans["id"] if code == 200 else 0
 
 
-TESTS = ("check-api-1", "check-api-2")
+def slots(st: dict) -> tuple:
+    """(the active set, the one in the spare slot)"""
+    f = st["fpga"]
+    return f["slots"][f["slot"]]["set"], f["slots"][1 - f["slot"]]["set"]
 
 
-def forget_tests(api: "Api") -> None:
-    """The presets first: they hold the filters."""
-    for name, kind in [(n, k) for k in ("presets", "firs") for n in (*TESTS, "check-api-3")]:
+def plays(st: dict, n: int) -> bool:
+    return slots(st)[0] == n and st["settings"]["set"] == n and not st["fpga"]["eq"]["bypass"] \
+        and st["settings"]["fpga_differs"] in ([], ["input"])
+
+
+def listed(api: Api) -> dict:
+    return {s["name"]: s for s in api.call("GET", "/api/sets")[1]["sets"]}
+
+
+def forget_tests(api: Api) -> None:
+    for name in (*TESTS, RENAMED):
         why = ""
         for _ in range(5):
             try:
-                code, ans = api.call("DELETE", f"/api/{kind}/{name}")
-                if code in (200, 404):
+                s = listed(api).get(name)
+                code, ans = api.call("DELETE", f"/api/sets/{s['id']}") if s else (200, None)
+                if code == 200:
                     break
                 why = f"HTTP {code}: {ans.get('error')}"
             except (OSError, ValueError) as e:
                 why = f"{type(e).__name__}: {e}"
             time.sleep(1.0)
         else:
-            check(False, f"{name} is still in the XIAO's {kind}: {why}")
+            check(False, f"{name} is still on the box: {why}")
 
 
-def check_firs(api: "Api") -> None:
-    names = lambda: [x["name"] for x in api.call("GET", "/api/firs")[1]["firs"]]    # noqa: E731
-    code, ans = api.call("GET", "/api/firs")
-    check(code == 200, f"GET /api/firs: {len(ans['firs'])} of {ans['max']} stored: {ans['firs']}")
-    if len(ans["firs"]) + 3 > ans["max"]:
+def check_sets(api: Api) -> None:
+    code, ans = api.call("GET", "/api/sets")
+    there = ans["sets"]
+    check(code == 200 and there[0]["id"] == 0 and there[0]["builtin"] and [s["name"] for s in there[1:]] == sorted(s["name"] for s in there[1:]),
+          f"GET /api/sets: {len(there) - 1} of {ans['max']} stored: {[s['name'] for s in there]}")
+    if len(there) - 1 + 3 > ans["max"]:
         check(False, "not tested: no room for three more")
         return
-    forget_tests(api)
-    one, two = test_fir(1), test_fir(2)
-    refs = []
-    for name, data in zip(TESTS, (one, two)):
-        t = time.monotonic()
-        code, ans = store(api, name, data)
-        crc = f"{zlib.crc32(data):08x}"
-        check(code == 200 and ans == {"name": name, "crc": crc, "in_use": False, "presets": []},
-              f"PUT /api/firs/{name} in {time.monotonic() - t:.1f} s: {ans}")
-        refs.append({"name": name, "crc": crc})
-    check(set(TESTS) <= set(names()), "  both are in the list")
-    with urllib.request.urlopen(f"{api.base}/api/firs/{TESTS[0]}", timeout=api.timeout) as r:
-        check(r.read() == one, "  GET gives the same bytes back")
+    d = sets.make_flat("x", 0.0)
+    code, one = api.call("GET", "/api/sets/0")
+    img = d.images()
+    check(code == 200 and one["eq"] == np.array(img[0], "<u4").tobytes().hex() and one["list"] == [[], []],
+          '"Default" has the EQ that the model makes')
+    code, fir = api.call("GET", "/api/sets/0/fir")
+    check(code == 200 and fir == np.array(fir_coef.fir_image(*d.taps), "<u4").tobytes(), "  and its FIR")
 
-    a, b = example(3.0, fir=refs[0]), example(-4.0, fir=refs[1])
-    code, st = api.call("PUT", "/api/settings", a)
-    check(code == 200 and plays(st["fpga"], a) and st["settings"]["fir"] == TESTS[0]
-          and st["settings"]["fpga_differs"] == [], f"settings with a FIR: {code} {st.get('error', '')}")
-    if code != 200:
-        return
-    check(api.call("GET", "/api/settings")[1] == a, "  GET /api/settings gives the same file")
-    first = st["fpga"]["path"]["source"]
-    code, st = api.call("PUT", "/api/settings", b)
-    check(code == 200 and plays(st["fpga"], b) and st["fpga"]["path"]["source"] != first,
-          "another FIR goes into the other bank")
-    seals = st["fpga"]["commands"]["accepted"]
-    code, st = api.call("PUT", "/api/settings", a)
-    sent = st["fpga"]["commands"]["accepted"] - seals
-    check(code == 200 and plays(st["fpga"], a) and sent < 2000, f"back to the first, which is still there: {sent} commands")
-    code, st = api.call("PUT", "/api/eq", example(-2.0, fir=refs[0])["eq"])
-    check(code == 200 and plays(st["fpga"], example(-2.0, fir=refs[0])), "PUT /api/eq keeps the FIR")
-    code, ans = api.call("PUT", "/api/eq", example(-2.0)["eq"])
-    check(code == 409, f"  and refuses an EQ made without one (409): {ans.get('error')}")
-    code, ans = api.call("DELETE", f"/api/firs/{TESTS[0]}")
-    check(code == 409, f"  it can't be deleted while it is used (409): {ans.get('error')}")
-    code, ans = store(api, TESTS[0], two)
-    check(code == 409, f"  nor replaced by another one (409): {ans.get('error')}")
-    check(store(api, TESTS[0], one)[0] == 200, "  the same one again is no change")
+    a, b = test_set(1, 1), test_set(2, 2)
+    n = []
+    for s in (a, b):
+        data, t0 = s.encode(), time.monotonic()
+        code, ans = api.call("POST", "/api/sets", raw=data)
+        x = sets.decode(data)
+        check(code == 200 and {k: v for k, v in ans.items() if k != "id"} == {
+            "name": s.name, "builtin": False, "fir": s.fir, "bands": [1, 1], "delay": [1024, 1026.5], "preamp_db": -6,
+            "in_use": False, "crc": f"{x['crc']:08x}"}, f"POST /api/sets, {len(data)} bytes in {time.monotonic() - t0:.1f} s: {ans}")
+        n.append(ans.get("id"))
+    code, one = api.call("GET", f"/api/sets/{n[0]}")
+    check(one["eq"] == np.array(a.images()[0], "<u4").tobytes().hex() and one["list"] == a.bands, "GET gives its EQ and its bands")
+    code, fir = api.call("GET", f"/api/sets/{n[0]}/fir")
+    check(fir == np.array(fir_coef.fir_image(*a.taps), "<u4").tobytes(), "  and its FIR")
+    code, ans = api.call("POST", "/api/sets", raw=a.encode())
+    check(code == 200 and ans["id"] == n[0], "the same set again keeps its number")
 
-    loud = fir_coef.pack(([fir_coef.M_MAX] * 17 + [0] * (N_TAPS - 17)) * 2)
-    for what, name, data in (("a word too short", "check-api-3", one[:-4]), ("empty", "check-api-3", b""),
-                             ("a word too long", "check-api-3", one + b"\0" * 4),
-                             ("taps too large", "check-api-3", b"".join(w.to_bytes(4, "little") for w in loud)),
-                             ("a name with a dot", "a.b", one), ("a name too long", "x" * 25, one)):
-        code, ans = store(api, name, data)
-        check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
-    check("check-api-3" not in names(), "  and nothing of them is stored")
-    for what, body in {"a FIR that is not there": a | {"fir": {"name": "check-api-3", "crc": refs[0]["crc"]}},
-                       "a FIR with another checksum": a | {"fir": refs[0] | {"crc": refs[1]["crc"]}},
-                       "a FIR without an EQ": a | {"eq": None, "bypass": True},
-                       "a FIR and an EQ made without one": a | {"eq": example(3.0)["eq"]},
-                       "an EQ made for a FIR, without it": a | {"fir": None},
-                       "no fir": {k: v for k, v in a.items() if k != "fir"}}.items():
-        code, ans = api.call("PUT", "/api/settings", body)
-        check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
-    none = {"format": 2, "input": 1, "bypass": True, "fir": None, "eq": None}
-    code, st = api.call("PUT", "/api/settings", none)
-    check(code == 200 and plays(st["fpga"], none) and st["fpga"]["eq"]["crc"] == flat_eq(1024)[1]
-          and st["settings"]["fpga_differs"] == [], "settings without an EQ: the plain input, nothing left of the filter")
-    code, st = api.call("PUT", "/api/settings", example(3.0))
-    check(code == 200 and plays(st["fpga"], example(3.0)) and st["settings"]["fir"] is None, "settings without a FIR again")
-    code, ans = api.call("DELETE", f"/api/firs/{TESTS[1]}")
-    check(code == 200 and TESTS[1] not in names(), "deleted, now that it is not used")
-    code, _ = api.call("GET", f"/api/firs/{TESTS[1]}")
-    check(code == 404, "  and gone (404)")
-
-
-def check_presets(api: "Api") -> None:
-    code, ans = api.call("GET", "/api/presets")
-    check(code == 200, f"GET /api/presets: {len(ans['presets'])} of {ans['max']} stored: {ans['presets']}")
-    if len(ans["presets"]) + 2 > ans["max"] or len(api.call("GET", "/api/firs")[1]["firs"]) + 1 > 16:
-        check(False, "not tested: no room for two presets and a FIR")
-        return
-    before = ans["presets"]
-    get = lambda: [p for p in api.call("GET", "/api/presets")[1]["presets"] if p not in before]    # noqa: E731
-    forget_tests(api)
-    one, two = TESTS
-    data = test_fir(3)
-    code, ref = store(api, one, data)
-    ref = {k: ref[k] for k in ("name", "crc")}
-    a, b = example(3.0, fir=ref), example(-4.0)
-    code, st = api.call("PUT", "/api/settings", a)
-    saved = st["settings"]["saved"], api.call("GET", "/api/settings")[1]
-    code, ans = api.call("POST", f"/api/presets/{one}/store")
-    info = {"name": one, "fir": one, "eq_crc": a["eq"]["crc"]}
-    check(code == 200 and get() == [info], f"the applied FIR and EQ stored as a preset: {code} {get()}")
-    code, ans = api.call("PUT", f"/api/presets/{two}", b)
-    check(code == 200 and get() == [info, {"name": two, "fir": None, "eq_crc": b["eq"]["crc"]}],
-          "another one from a file, an EQ alone")
-    check((api.call("GET", "/api/status")[1]["settings"]["saved"], api.call("GET", "/api/settings")[1]) == saved,
-          "  what plays and what is saved stay as they were")
-    check(api.call("GET", f"/api/presets/{one}")[1] == a, "  GET gives the first one as a settings file")
-
-    for name, want in ((two, b), (one, a), (two, b)):
-        t = time.monotonic()
-        code, st = api.call("POST", f"/api/presets/{name}/apply")
-        check(code == 200 and plays(st["fpga"], want) and st["settings"]["fpga_differs"] == [],
-              f"played: {name}, in {time.monotonic() - t:.2f} s {st.get('error', '')}")
+    def play(number: int, what: str) -> dict:
+        com = api.call("GET", "/api/status")[1]["fpga"]
+        t0 = time.monotonic()
+        code, st = api.call("POST", f"/api/sets/{number}/play")
+        check(code == 200 and plays(st, number), f"set {number} plays, {what}: {time.monotonic() - t0:.2f} s")
+        got = st["fpga"]
+        st["new"] = [got["eq"]["commits"] - com["eq"]["commits"],
+                     sum(x != y for x, y in zip(com["fir"]["banks"], got["fir"]["banks"]))]
+        return st
+    api.call("PUT", "/api/input", {"input": 2})
+    st = play(n[0], "loaded")
+    check(st["fpga"]["input"] == 2 and st["settings"]["unsaved_changes"], "  the input stays; unsaved changes")
+    st = play(n[1], "loaded")
+    k = [x["crc"] for x in st["fpga"]["slots"]][st["fpga"]["slot"]]
+    banks = [f"{fir_coef.fir_crc(i, fir_coef.fir_image(*b.taps)):08x}" for i in (0, 1)]
+    i = [x == y for x, y in zip(st["fpga"]["fir"]["banks"], banks)]
+    check(sum(i) == 1 and k == f"{eq_iir.bank_crc(b.images()[i.index(True)]):08x}", f"  its FIR is in F{i.index(True) if any(i) else '?'}, and its EQ says so")
+    for number in (n[0], n[1], n[0]):
+        st = play(number, "switched to")
+        check(st["new"] == [0, 0], "  nothing was sent")
+    c = test_set(3, 1, -2.0)                                    # set 1's FIR with another EQ
+    n.append(store(api, c))
+    st = play(n[2], "its FIR is there already")
+    check(st["new"] == [1, 0] and slots(st) == (n[2], n[0]), f"  only its EQ was sent: {st['new']}")
     api.call("PUT", "/api/bypass", {"bypass": True})
     settle(api)
-    api.call("PUT", "/api/input", {"input": 3})
-    api.call("PUT", "/api/mute", {"mute": True})
-    code, st = api.call("POST", f"/api/presets/{one}/apply")
-    check(code == 200 and plays(st["fpga"], a | {"input": 3}) and st["settings"]["input"] == 1
-          and st["fpga"]["mute"]["on"], "  one switches the bypass off, and leaves the input and the mute alone")
-    api.call("PUT", "/api/mute", {"mute": False})
-    settle(api)
+    st = api.call("GET", "/api/status")[1]
+    check(st["settings"]["bypass"] and st["settings"]["set"] == n[2] and not st["settings"]["fpga_differs"], "the bypass is a setting; the set stays")
+    st = play(n[0], "out of the bypass")
+    st = play(0, '"Default"')
 
-    code, st = api.call("POST", f"/api/presets/{two}/apply")     # so that only the preset holds the FIR
-    for method, raw, what in (("DELETE", None, "deleted"), ("PUT", test_fir(4), "replaced")):
-        code, ans = api.call(method, f"/api/firs/{one}", raw=raw)
-        check(code == 409 and one in ans["error"], f"  a preset's FIR can't be {what} (409): {ans.get('error')}")
-    firs = {x["name"]: x for x in api.call("GET", "/api/firs")[1]["firs"]}
-    check(firs[one]["presets"] == [one] and not firs[one]["in_use"], "  and its list says why")
-    code, ans = api.call("PUT", f"/api/presets/{one}", b)
-    check(code == 200 and get()[0] == {"name": one, "fir": None, "eq_crc": b["eq"]["crc"]}, "a preset replaced")
-    check(api.call("DELETE", f"/api/firs/{one}")[0] == 200, "  and its FIR is free again")
+    code, st = api.call("POST", f"/api/sets/{n[1]}/rename", {"name": TESTS[1]})
+    check(code == 200, "renamed to its own name")
+    code, _ = api.call("POST", f"/api/sets/{n[0]}/play")
+    code, st = api.call("POST", f"/api/sets/{n[0]}/rename", {"name": RENAMED})
+    after = listed(api)
+    check(code == 200 and plays(st, n[0]) and after[RENAMED]["id"] == n[0] and TESTS[0] not in after, "the set that plays is renamed")
+    for name, want in ((TESTS[1], 409), ("default", 400), ("two words", 400), ("x" * 25, 400), ("", 400), (None, 400)):
+        code, ans = api.call("POST", f"/api/sets/{n[0]}/rename", {"name": name})
+        check(code == want and "error" in ans, f"  to {name!r}: refused ({want}): {ans.get('error')}")
+    api.call("POST", f"/api/sets/{n[0]}/rename", {"name": TESTS[0]})
+    before = listed(api)
+    code, ans = api.call("POST", "/api/sets", raw=test_set(1, 7).encode())
+    check(code == 409, f"other contents for the set that plays: refused (409): {ans.get('error')}")
+    for path, want in ((f"/api/sets/{n[0]}", 409), ("/api/sets/0", 409), ("/api/sets/9", 404), ("/api/sets/12", 404), ("/api/sets/", 404)):
+        code, ans = api.call("DELETE", path)
+        check(code == want and "error" in ans, f"DELETE {path}: refused ({want}): {ans.get('error')}")
+    for path in ("/api/sets/9/play", "/api/sets/x/play", f"/api/sets/{n[0]}/stop", "/api/sets/0/rename/x"):
+        check(api.call("POST", path)[0] == 404, f"POST {path}: 404")
+    code, ans = api.call("POST", "/api/sets/0/rename", {"name": "mine"})
+    check(code == 409, '"Default" can\'t be renamed (409)')
 
-    for what, method, path, body, codes in (
-            ("a name with a dot", "PUT", "a.b", b, (400,)), ("a name too long", "PUT", "x" * 25, b, (400,)),
-            ("a FIR that is not there", "PUT", "check-api-3", a, (400,)), ("no settings", "PUT", "check-api-3", {}, (400,)),
-            ("the plain input", "PUT", "check-api-3", b | {"eq": None, "bypass": True}, (409,)),
-            ("one that is not there, played", "POST", "check-api-3/apply", None, (404,)),
-            ("another word", "POST", f"{one}/play", None, (404,)), ("no name", "POST", "/apply", None, (404,)),
-            ("one that is not there, deleted", "DELETE", "check-api-3", None, (404,)),
-            ("one that is not there, read", "GET", "check-api-3", None, (404,))):
-        code, ans = api.call(method, f"/api/presets/{path}", body)
-        check(code in codes and "error" in ans, f"  refused: {what}: {code} {ans.get('error')}")
-    check(len(get()) == 2, "  and nothing of it is stored")
-    for name in TESTS:
-        check(api.call("DELETE", f"/api/presets/{name}")[0] == 200, f"  {name} deleted")
-    check(get() == [], "  the presets are as before")
+    # what is no set
+    good = bytearray(test_set(2, 9).encode())
+    import struct  # noqa: PLC0415
+    import zlib  # noqa: PLC0415
 
-
-def check_settings(api: Api) -> None:
-    one, two = example(3.0), example(-4.0, input_=2)
-    code, st = api.call("PUT", "/api/settings", one)
-    check(code == 200 and plays(st["fpga"], one), "PUT /api/settings: input, bypass and EQ are in the FPGA")
-    check(code == 200 and st["settings"]["fpga_differs"] == [] and not st["fpga"]["eq"]["change_running"]
-          and st["settings"]["eq_crc"] == one["eq"]["crc"], "  and nothing differs")
-    code, ex = api.call("GET", "/api/settings")
-    check(code == 200 and ex == one, "GET /api/settings gives the same file")
-    code, st = api.call("PUT", "/api/eq", two["eq"])
-    check(code == 200 and plays(st["fpga"], one | {"eq": two["eq"]}), "PUT /api/eq changes only the EQ")
-    code, _ = api.call("PUT", "/api/input", {"input": 3})
-    code, st = api.call("PUT", "/api/eq", one["eq"])
-    check(code == 200 and plays(st["fpga"], one | {"input": 3}), "  also while the test source plays")
-    code, st = api.call("PUT", "/api/settings", two)
-    check(code == 200 and plays(st["fpga"], two), "PUT /api/settings with another input")
-
-    word = lambda i, w: two["eq"]["image"][:8 * i] + w.to_bytes(4, "little").hex() \
-        + two["eq"]["image"][8 * i + 8:]                                        # noqa: E731
-
-    def eq(image: str, **kw) -> dict:                                       # with the right CRC
-        return two | {"eq": two["eq"] | {"image": image, "crc": f"{sp.eq_crc(eq_coef.image_from_hex(image)):08x}"} | kw}
-    pole = 2 * eq_iir.coef_addr(0, 1, 3, 4) + 1         # channel B, stage 3, -a2: the high word
-    bad = {"format 1": two | {"format": 1}, "input 3": two | {"input": 3}, "input true": two | {"input": True},
-           "bypass 1": two | {"bypass": 1}, "no eq": {k: v for k, v in two.items() if k != "eq"},
-           "the bypass off without an EQ": two | {"eq": None},
-           "a wrong CRC": two | {"eq": two["eq"] | {"crc": "12345678"}},
-           "a CRC that is no hex": two | {"eq": two["eq"] | {"crc": "-1234567"}},
-           "a short image": two | {"eq": two["eq"] | {"image": two["eq"]["image"][8:]}},
-           "a digit that is none": two | {"eq": two["eq"] | {"image": "g" + two["eq"]["image"][1:]}},
-           "a warm-up too long": two | {"eq": two["eq"] | {"warmup": 15001}},
-           "the source F0": eq(word(12, sp.SRC_F0 << 16 | 1024)),
-           "a delay too long": eq(word(12 + 512, 8192)),
-           "a filter that runs away": eq(word(pole, 0xFFFF0000 | 0xF000 - 0x1))}
-    for what, body in bad.items():
-        code, ans = api.call("PUT", "/api/settings", body)
+    def damaged(at: int, value: bytes, mend: bool = True) -> bytes:
+        x = bytearray(good)
+        x[at:at + len(value)] = value
+        if mend:                                    # with right checksums of head and body
+            x[8:12] = struct.pack("<I", zlib.crc32(x[128:]))
+            x[4:8] = struct.pack("<I", zlib.crc32(x[8:128]))
+        return bytes(x)
+    eq_at = 128 + 16 * 3
+    word = lambda ch, stage, k, high: eq_at + 4 * (2 * eq_iir.coef_addr(0, ch, stage, k) + high)        # noqa: E731
+    loud = test_set(2, 9)
+    loud.taps = [[fir_coef.M_MAX] * 17, loud.taps[1]]
+    wild = test_set(2, 9)
+    off = eq_iir.ChannelEq(stages=[(eq_iir.ONE, 0, 0, 0, -eq_iir.ONE)])
+    wild.images = lambda: [eq_iir.bank_image(off, wild.eq[1], path=(s, 0, 0)) for s in (1, 2)]
+    path = test_set(2, 9)
+    path.images = lambda: [eq_iir.bank_image(*path.eq, path=(s, 5, 0)) for s in (1, 2)]
+    dry = test_set(2, 9)
+    dry.eq[0].dry = eq_iir.UNITY_GAIN // 2
+    bad = {"nothing": b"", "no set": b"x" * 42000, "a head alone": bytes(good[:128]), "one byte short": bytes(good[:-1]), "one word short": bytes(good[:-4]),
+           "one word too long": bytes(good) + bytes(4), "too long for any set": bytes(43000),
+           "a bit wrong in the head": damaged(40, b"\x01", False), "in the bands": damaged(132, b"\x01", False),
+           "in the EQ": damaged(eq_at + 9, b"\x55", False), "in the FIR": damaged(len(good) - 9, b"\x55", False),
+           "an EQ other than its checksum": damaged(eq_at + 9, b"\x55"), "a FIR other than its checksum": damaged(len(good) - 9, b"\x55"),
+           "a band of an unknown type": damaged(128, b"\x09"), "a band that is no number": damaged(132, struct.pack("<f", float("nan"))),
+           "33 bands": damaged(12, b"\x21"), "a name with a space": damaged(48, b"a b"), 'the name "DEFAULT"': damaged(48, b"DEFAULT".ljust(28, b"\0")),
+           "a name without its end": damaged(48, b"x" * 28), "a warm-up too long": damaged(16, struct.pack("<I", 15001)),
+           "a preamp that is no number": damaged(20, struct.pack("<f", float("nan"))), "a newer format": damaged(104, b"\x01"),
+           "taps too large": loud.encode(), "a filter that runs away": wild.encode(), "another path": path.encode(), "another gain of the bypass": dry.encode()}
+    assert word(0, 0, 0, 0) == eq_at
+    for what, data in bad.items():
+        code, ans = api.call("POST", "/api/sets", raw=data)
         check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
-    check(api.call("GET", "/api/settings")[1] == two, "  and the applied settings are the same as before")
+    check(listed(api) == before, "  and the sets are the same as before")
+    st = api.call("GET", "/api/status")[1]
+    check(plays(st, n[0]), "  the sound too")
+    st = play(n[1], "its file is as it was")
 
-    for on in (True, False):
-        api.call("PUT", "/api/bypass", {"bypass": on})
-        check(api.call("GET", "/api/settings")[1] == two | {"bypass": on}, f"PUT /api/bypass {on} is a setting")
-        settle(api)
+    # behind the settings' back
     code, st = api.call("PUT", "/api/input", {"input": 3})
     check(st["settings"]["input"] == 2 and st["settings"]["fpga_differs"] == ["input"],
-          "input 3 is none: the setting stays 2, and the difference shows")
-    cmds, crc = flat_eq(st["fpga"]["eq"]["bank_words"])
-    upload(api, cmds)                                   # behind the settings' back
+          "input 3 is no setting: it stays 2, and the difference shows")
+    code, st = api.call("POST", f"/api/sets/{n[0]}/play")
+    check(code == 200 and st["fpga"]["input"] == 3 and plays(st, n[0]), "  a set plays from the test source, too")
+    api.call("PUT", "/api/bypass", {"bypass": True})
     settle(api)
-    st = api.call("GET", "/api/status")[1]
-    check(st["settings"]["fpga_differs"] == ["input", "eq"], "an EQ through the debug API differs too")
-    code, st = api.call("PUT", "/api/settings", two)
-    check(code == 200 and st["settings"]["fpga_differs"] == [], "the settings applied again")
+    upload(api, flat_eq())
+    st0, st = settle(api), api.call("GET", "/api/status")[1]
+    check(st["settings"]["fpga_differs"] == ["input", "set"] and slots(st)[0] is None, "an EQ through the debug API: no set of the box, and differs")
+    st = play(n[1], "after that")
+    api.call("PUT", "/api/input", {"input": 2})
     code, _ = api.call("PUT", "/api/settings/pause", {"seconds": -1})
     check(code == 400, "PUT /api/settings/pause -1 refused (400)")
+    play(0, "the last one")
+    code, ans = api.call("DELETE", f"/api/sets/{n[1]}")
+    check(code == 200 and n[1] not in [s["id"] for s in ans["sets"]], "DELETE a set that does not play")
+    st = api.call("GET", "/api/status")[1]
+    check(slots(st) == (0, None) and st0 is not None, f"  its slot holds no set of the box any more: {st['fpga']['slots']}")
 
 
-def check_flash(api: Api) -> None:
-    """Save, Restore and Delete, with the settings saved before kept."""
-    before = api.call("GET", "/api/status")[1]["settings"]
-    had, kept = before["saved"], None
-    if before["load_error"] is not None:
-        check(False, f"not tested: the saved settings can't be read ({before['load_error']})")
+def flat_eq(n: int = 1024) -> list:
+    """The commands that load a flat EQ on the delayed input, with clear."""
+    img = eq_iir.bank_image(eq_iir.ChannelEq(), eq_iir.ChannelEq(), n.bit_length() - 6, (sp.SRC_DLY, 0, 0))
+    return [("A", 1)] + [("D", w) for w in img] + [("X", sp.eq_crc(img))]
+
+
+def check_backup(api: Api) -> None:
+    """Save, Restore, Export and Import. What was on the box is taken in again at the end."""
+    file = Path(tempfile.gettempdir()) / "fpga-eq-before-the-test.eqb"
+    if file.exists():
+        check(False, f"not tested: {file} is there, the box's own sets from a run that was cut off. Take it in again "
+                     "(host/sets.py import) if the box doesn't have them, then delete it")
         return
-    backup = Path(tempfile.gettempdir()) / "fpga-eq-saved-settings.json"
-    if had:
-        code, st = api.call("POST", "/api/settings/restore")
-        if code != 200 or st["settings"]["unsaved_changes"]:
-            check(False, "not tested: the saved settings could not be applied, to keep them")
-            return
-        kept = api.call("GET", "/api/settings")[1]
-        backup.write_text(json.dumps(kept))
-    data = test_fir(1)
-    code, ref = store(api, TESTS[0], data)
-    check(code == 200, "a FIR for the settings to be saved")
-    one, two = example(3.0, input_=2, fir={k: ref[k] for k in ("name", "crc")}), example(-4.0)
+    code, kept = api.call("GET", "/api/backup")
+    check(code == 200, f"GET /api/backup: {len(kept)} bytes" if code == 200 else f"GET /api/backup: {kept}")
+    if code != 200:
+        print("      not tested: what is on the box could not be kept")
+        return
+    sets.decode_backup(kept)                    # also that the box would take it in again
+    file.write_bytes(kept)
     try:
-        api.call("PUT", "/api/settings", one)
+        code, ans = api.call("PUT", "/api/backup", raw=sets.encode_backup({}))
+        check(code == 200 and len(listed(api)) == 1 and ans["settings"]["set"] == 0, "an empty backup: only \"Default\" is left")
+        n = store(api, test_set(1, 1))
+        api.call("PUT", "/api/input", {"input": 2})
+        api.call("POST", f"/api/sets/{n}/play")
         code, st = api.call("POST", "/api/settings/save")
         check(code == 200 and st["settings"]["saved"] and not st["settings"]["unsaved_changes"], "saved")
-        code, st = api.call("PUT", "/api/settings", two)
-        check(code == 200 and st["settings"]["unsaved_changes"], "other settings: unsaved changes")
-        code, ans = api.call("DELETE", f"/api/firs/{TESTS[0]}")
-        check(code == 409, "the saved settings' FIR can't be deleted either (409)")
+        api.call("POST", "/api/sets/0/play")
+        code, st = api.call("PUT", "/api/input", {"input": 1})
+        check(st["settings"]["unsaved_changes"], "other settings: unsaved changes")
+        check(api.call("DELETE", f"/api/sets/{n}")[0] == 409, "the saved set can't be deleted (409)")
         code, st = api.call("POST", "/api/settings/restore")
-        check(code == 200 and plays(st["fpga"], one) and not st["settings"]["unsaved_changes"]
-              and api.call("GET", "/api/settings")[1] == one, "restored, whole")
-        code, st = api.call("DELETE", "/api/settings")
-        check(code == 200 and not st["settings"]["saved"], "deleted")
-        code, ans = api.call("POST", "/api/settings/restore")
-        check(code == 409, f"nothing to restore then (409): {ans.get('error')}")
+        check(code == 200 and plays(st, n) and st["fpga"]["input"] == 2 and not st["settings"]["unsaved_changes"], "restored")
+        code, out = api.call("GET", "/api/backup")
+        got, saved = sets.decode_backup(out)
+        check(got == {n: test_set(1, 1).encode()} and saved == (2, n, 0), "the backup has the set as it came, and what is saved")
+
+        # the largest one: 8 sets, all with FIRs of their own, over 8 others
+        for seed in (1, 20):
+            full = {}
+            for k in range(1, 9):
+                s = test_set(1, seed + k)
+                s.name = f"full-{seed}-{k}"
+                s.bands = [(s.bands[0] * 16), (s.bands[1] * 32)]
+                full[k] = s.encode()
+            data, t0 = sets.encode_backup(full, (1, 5, seed == 1)), time.monotonic()
+            code, st = api.call("PUT", "/api/backup", raw=data)
+            now = listed(api)
+            check(code == 200 and [now[f"full-{seed}-{k}"]["id"] for k in range(1, 9)] == list(range(1, 9)) and len(now) == 9,
+                  f"PUT /api/backup, {len(data)} bytes: 8 sets over {'one' if seed == 1 else '8 others'} in {time.monotonic() - t0:.1f} s"
+                  + ("" if code == 200 else f": {st}"))
+            check(code == 200 and st["settings"]["set"] == 5 and slots(st)[0] == 5 and st["settings"]["bypass"] == (seed == 1)
+                  and st["settings"]["saved"] and not st["settings"]["unsaved_changes"] and st["settings"]["error"] is None, "  its set plays, and it is saved")
+        code, ans = api.call("POST", "/api/sets", raw=test_set(1, 1).encode())
+        check(code == 409, f"a ninth set is refused (409): {ans.get('error')}")
+        check(api.call("GET", "/api/backup")[1] == data, "and Export gives the same file back")
+        for _ in range(20):
+            st = api.call("GET", "/api/status")[1]
+            if slots(st)[1] == 0:
+                break
+            time.sleep(0.25)
+        check(slots(st) == (5, 0), f'"Default" is ready beside it: {st["fpga"]["slots"]}')
+
+        # what is no backup
+        x = lambda sets_, saved=(1, 0, 0): sets.encode_backup(sets_, saved)     # noqa: E731
+        twice = data[:20] + data[20:20 + 8 + len(full[1])] * 2
+        import struct  # noqa: PLC0415
+        import zlib  # noqa: PLC0415
+        twice = struct.pack("<4s4I", b"EQB1", 2, 1, 0, 0) + twice[20:]
+        twice += struct.pack("<I", zlib.crc32(twice))
+        wrong = bytearray(data)
+        wrong[100000] ^= 1
+        sick = bytearray(full[2])
+        sick[5000] ^= 1
+        bad = {"nothing": b"", "something else": b"{}" * 500, "a set": full[1], "cut off": data[:-5000], "without its end": data[:-4],
+               "too long": data + bytes(4), "one bit wrong": bytes(wrong), "a damaged set in a good backup": x({1: full[1], 2: bytes(sick)}),
+               "a number twice": twice, "a name twice": x({1: full[1], 2: full[1]}), "the number 9": x({9: full[1]}), "the number 0": x({0: full[1]}),
+               "a saved set that it does not have": x({1: full[1]}, (1, 2, 0)), "the input 3": x({1: full[1]}, (3, 1, 0)),
+               "one byte more": data + b"x"}
+        for what, raw in bad.items():
+            code, ans = api.call("PUT", "/api/backup", raw=raw)
+            check(code == 400 and "error" in ans, f"  refused: {what}: {ans.get('error')}")
+        check(listed(api) == now and api.call("GET", "/api/backup")[1] == data, "  and nothing has changed")
     finally:
         done = False
         for _ in range(6):
             try:
-                done = (api.call("PUT", "/api/settings", kept)[0] == 200
-                        and api.call("POST", "/api/settings/save")[0] == 200) if had else \
-                    api.call("DELETE", "/api/settings")[0] == 200
+                done = api.call("PUT", "/api/backup", raw=kept)[0] == 200
             except (OSError, ValueError):
                 pass
             if done:
                 break
             time.sleep(2.0)
-        check(done, ("the settings saved before are saved again" if had else "nothing is saved, as before") if done
-              else f"the settings saved before are NOT saved again; they are in {backup}" if had else
-              "the test's settings are still saved in the XIAO")
+        if done:
+            file.unlink()
+        check(done, "the box has its own sets and saved settings again" if done else
+              f"NOT back: the box's own sets and saved settings; they are in {file} (host/sets.py import)")
 
 
 def settle(api: Api) -> dict:
@@ -673,19 +660,17 @@ def check_bypass(api: Api) -> None:
     eq = settle(api)["eq"]
     if eq["commits"] == 0:
         code, ans = api.call("PUT", "/api/bypass", {"bypass": False})
-        check(code == 409 and "no EQ" in ans["error"],
+        check(code == 409 and "no filter set" in ans["error"],
               f"PUT /api/bypass False before the first upload refused (409): {ans.get('error')}")
         check(settle(api)["eq"]["bypass"], "  and the bypass is still on")
-    if eq["bank_words"]:
-        cmds, crc = flat_eq(eq["bank_words"])
-        upload(api, cmds)
-        check(settle(api)["eq"]["crc"] == crc, "a flat EQ is loaded")
+    upload(api, flat_eq())
+    check(settle(api)["path"]["source"] == "delay", "a flat EQ is loaded")
     for on in (False, True, False):
         settle(api)
         code, st = api.call("PUT", "/api/bypass", {"bypass": on})
         check(code == 200 and st["fpga"]["eq"]["bypass"] == on, f"PUT /api/bypass {on}")
-    check(last_commands(api)[-2:] == [sp.command("Y", 0).hex(), sp.command("T").hex()],
-          "  frames sent equal selftest_proto.command('Y', 0), command('T')")
+    check(last_commands(api)[-2:] == [sp.command("Y", 10 << 4).hex(), sp.command("T").hex()],
+          "  frames sent equal selftest_proto.command('Y', 0xA0), command('T')")
     code, _ = api.call("PUT", "/api/bypass", {"bypass": 1})
     check(code == 400, "PUT /api/bypass 1 (not a boolean) refused (400)")
 
@@ -742,63 +727,50 @@ def check_upload(api: Api) -> None:
     check(code == 200, f"upload of a whole bank ({n} words) answered")
     if code == 200:
         ok1, bad1, com1 = counters(rec)
-        check(rec["eq"]["crc"] == f"{crc:08x}" and com1 - com0 == 1
-              and rec["eq"]["bank"] != before["eq"]["bank"],
-              f"  committed: active CRC {rec['eq']['crc']} = zlib {crc:08x}, bank switched")
+        new = 1 - before["slot"]
+        check(rec["slots"][new] == {"set": None, "crc": f"{crc:08x}"} and com1 - com0 == 1,
+              f"  committed: slot {new} has the CRC {rec['slots'][new]['crc']} = zlib {crc:08x}")
         check(bad1 == bad0 and ok1 - ok0 == n + 3,
               f"  all {n + 3} commands accepted (A, {n} D, X, T)")
 
     settle(api)
     code, rec = upload(api, body + [("X", crc ^ 1)])
-    check(code == 200 and rec["eq"]["crc"] == f"{crc:08x}"
+    check(code == 200 and rec["slot"] == new and rec["slots"][new]["crc"] == f"{crc:08x}" and rec["slots"][1 - new]["crc"] is None
           and rec["commands"]["rejected"] - bad1 == 1,
-          "  a wrong CRC is rejected and the active bank stays")
+          "  a wrong CRC is rejected: the active slot stays, the spare one is empty")
     code, rec2 = upload(api, body[:11] + [("X", sp.eq_crc(words[:10]))])
-    check(code == 200 and rec2["eq"]["crc"] == f"{crc:08x}" and not rec2["eq"]["upload_open"]
+    check(code == 200 and rec2["slots"][new]["crc"] == f"{crc:08x}" and not rec2["eq"]["upload_open"]
           and rec2["commands"]["rejected"] - rec["commands"]["rejected"] == 1,
           "  a short upload (10 words) is rejected and closed")
 
 
-def restore(api: Api, before: dict, settings: dict) -> None:
-    """A flat EQ, the applied settings from before, then the input, the bypass and the mute from
-    `before` (a status's `fpga`), where they were different. Every step is
-    tried again for a while: the run may have ended because the network failed."""
-    def step(what: str, method: str, path: str, body: dict, done) -> bool:
+def restore(api: Api, before: dict) -> None:
+    """Input, set, bypass and mute from `before` (a status). Every step is tried again for a while: the run may have
+    ended because the network failed."""
+    def step(what: str, method: str, path: str, body, done) -> None:
         why = ""
         for _ in range(6):
             try:
                 code, ans = api.call(method, path, body)
-                if code == 200 and done(api.call("GET", "/api/status")[1]["fpga"]):
+                if code == 200 and done(api.call("GET", "/api/status")[1]):
                     check(True, f"restored: {what}")
-                    return True
+                    return
                 why = f"HTTP {code}: {ans.get('error', 'not taken over')}"
             except (OSError, ValueError, TypeError) as e:   # network, half an answer, no record
                 why = f"{type(e).__name__}: {e}"
             time.sleep(1.0)
         check(False, f"NOT restored: {what} ({why})")
-        return False
 
-    n = before["eq"]["bank_words"]
-    flat = True
-    if n:
-        step("bypass on", "PUT", "/api/bypass", {"bypass": True}, lambda f: f["eq"]["bypass"])
-        cmds, crc = flat_eq(n)
-        flat = step("a flat EQ", "POST", "/api/debug/commands", {"commands": cmds},
-                    lambda f: f["eq"]["crc"] == crc)
-    step("no pause", "PUT", "/api/settings/pause", {"seconds": 0}, lambda f: True)
-    same = step("the applied settings", "PUT", "/api/settings", settings, lambda f: plays(f, settings))
-    if before["input"] != settings["input"]:
-        step(f"input {before['input']}", "PUT", "/api/input", {"input": before["input"]},
-             lambda f: f["input"] == before["input"])
-    if not flat and (settings["eq"] is None or not same):
-        print("      The EQ may hold random numbers: leave the bypass on until another EQ is "
-              "loaded or the FPGA restarted.")
-    elif not before["eq"]["bypass"] and settings["bypass"]:
-        step("bypass off", "PUT", "/api/bypass", {"bypass": False},
-             lambda f: not f["eq"]["bypass"])
-    mute = before["mute"]["on"]
+    s, f = before["settings"], before["fpga"]
+    step("no pause", "PUT", "/api/settings/pause", {"seconds": 0}, lambda st: True)
+    step(f"set {s['set']}", "POST", f"/api/sets/{s['set']}/play", None, lambda st: plays(st, s["set"]))
+    if s["bypass"]:
+        step("bypass on", "PUT", "/api/bypass", {"bypass": True}, lambda st: st["fpga"]["eq"]["bypass"])
+    for n in dict.fromkeys((s["input"], f["input"])):           # the setting, then perhaps the test source
+        step(f"input {n}", "PUT", "/api/input", {"input": n}, lambda st: st["fpga"]["input"] == n)
+    mute = f["mute"]["on"]
     step(f"mute {'on' if mute else 'off'}", "PUT", "/api/mute", {"mute": mute},
-         lambda f: f["mute"]["on"] == mute)
+         lambda st: st["fpga"]["mute"]["on"] == mute)
 
 
 def main() -> int:
@@ -807,7 +779,7 @@ def main() -> int:
     ap.add_argument("--timeout", type=float, default=10.0)
     ap.add_argument("--lock-test", action="store_true",
                     help="also drop the PLL's lock (100, 100,000 and 7,000,000 cycles)")
-    ap.add_argument("--flash", action="store_true", help="also save, restore and delete settings")
+    ap.add_argument("--flash", action="store_true", help="also save settings and take in backups (the box's own is put back)")
     args = ap.parse_args()
     api = Api(args.host, args.timeout)
 
@@ -830,25 +802,22 @@ def main() -> int:
     check_xiao(st)
     check_monitor(st)
     check_events(api)
-    applied = api.call("GET", "/api/settings")[1]
     try:
         check_input(api)
         check_bypass(api)
         check_mute(api)
         check_upload(api)
         compare_record(api)   # again, with non-zero counters, CRC and bank
-        check_settings(api)
-        check_firs(api)
-        check_presets(api)
+        check_sets(api)
         if args.flash:
-            check_flash(api)
+            check_backup(api)
         if args.lock_test:
             for cycles, paused, mute in ((100, True, False), (100_000, False, True), (7_000_000, False, False)):
                 lock_test(api, cycles, paused, mute)
                 time.sleep(2.0)     # the watchdog clock's count needs 0.74 s
             check_events(api)
     finally:
-        restore(api, st["fpga"], applied)
+        restore(api, st)
         forget_tests(api)
     print(f"\n{'all checks passed' if not failures else f'{failures} check(s) FAILED'}")
     return 1 if failures else 0

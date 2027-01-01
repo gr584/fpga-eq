@@ -11,8 +11,8 @@
 <rect x="24" y="90" width="200" height="104" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <text x="38" y="113" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">Browser, phone</text>
 <text x="38" y="131" font-size="12" text-anchor="start" fill="#57606a">the web page:</text>
-<text x="38" y="147" font-size="12" text-anchor="start" fill="#57606a">bands, response plot,</text>
-<text x="38" y="162" font-size="12" text-anchor="start" fill="#57606a">presets</text>
+<text x="38" y="147" font-size="12" text-anchor="start" fill="#57606a">filter sets, curves,</text>
+<text x="38" y="162" font-size="12" text-anchor="start" fill="#57606a">settings</text>
 <rect x="24" y="240" width="200" height="104" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <text x="38" y="263" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">PC</text>
 <text x="38" y="281" font-size="12" text-anchor="start" fill="#57606a">REW, Python scripts</text>
@@ -25,9 +25,9 @@
 <rect x="366" y="194" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
 <text x="450.0" y="218.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">JSON API</text>
 <rect x="366" y="242" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="266.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">presets</text>
+<text x="450.0" y="266.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">filter sets</text>
 <rect x="366" y="290" width="168" height="38" rx="7" fill="#ffffff" stroke="#1f2328" stroke-width="1.4"/>
-<text x="450.0" y="314.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">filter design</text>
+<text x="450.0" y="314.0" font-size="13" text-anchor="middle" fill="#1f2328" font-weight="600">settings</text>
 <rect x="676" y="90" width="200" height="254" rx="10" fill="#f6f8fa" stroke="#1f2328" stroke-width="1.6"/>
 <text x="690" y="113" font-size="14" text-anchor="start" fill="#1f2328" font-weight="600">FPGA</text>
 <text x="690" y="131" font-size="12" text-anchor="start" fill="#57606a">Cmod A7</text>

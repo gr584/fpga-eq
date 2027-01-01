@@ -1,9 +1,9 @@
 # Filter sets: FIR and EQ as one, two slots in the FPGA
 
-Status 2026-12-31: **designed; the page is in the preview and the FPGA part is built and simulated, neither is on
-the board** ([10](#10-order-of-work)). On the box is the older scheme: FIRs stored one by one, and settings that carry
-an EQ ([control-design.md](control-design.md#stored-firs)). Where the two differ, this document
-is the one to build.
+Status 2026-12-31: **the FPGA part, the firmware, the page and the PC script are written and tested on this PC;
+nothing is on the board** ([10](#10-order-of-work)). On the box is the older scheme: FIRs stored one by one, and settings that carry
+an EQ (firmware f87c15f; its description is in git, commit 2d04002). Where this document and
+[control-design.md](control-design.md) differ, this one is right.
 
 It comes from the user's decisions of 2026-12-31 ([9](#9-decisions)). The engines themselves stay as they
 are: [eq-fir-design.md](eq-fir-design.md) (FIR, path changes), [eq-iir-design.md](eq-iir-design.md) (EQ).
@@ -141,7 +141,7 @@ packs the same files. Little-endian, 32-bit words.
 
 | Part | Bytes | Contents |
 |---|---|---|
-| Head | 128 | magic `SET1`; CRC-32 of everything after it; number of bands per channel; warm-up; preamp in dB (float); the FIR's peak position per channel (float, samples); CRC-32 of the EQ's and of the FIR's words; the set's name and the FIR's name (28 bytes each, filled up with zeros); the rest 0 |
+| Head | 128 | magic `SET1`; CRC-32 of the rest of the head; CRC-32 of everything after the head; number of bands per channel; warm-up; preamp in dB (float); the FIR's peak position per channel (float, samples); the [checksums the FPGA will report](#status-format-12): two for the EQ, two for the FIR; the set's name and the FIR's name (28 bytes each, filled up with zeros); the rest 0 |
 | Bands | 16 each, at most 64 | type, channel, on or off; frequency, gain, Q (floats) |
 | EQ | 4,096 | the 1,024 words of an upload, source F0, D = 0, dry gain 1 |
 | FIR | 36,864 | the 9,216 words of an upload |
@@ -155,8 +155,8 @@ packs the same files. Little-endian, 32-bit words.
   have nothing to do with it.
 - **Names:** 1 to 24 letters, digits, `-` and `_`, each only once. "Default" is taken, in any spelling of upper and lower
   case.
-- **The checksums the FPGA will report** (two for the EQ, two for the FIR, [3](#status-format-12)) are
-  calculated by the XIAO when a set arrives and at its start, as `settings.c` and `firs.c` do today.
+- **The checksums the FPGA will report** are in the head, so the XIAO knows all sets at its start from their heads alone. It
+  calculates them itself when a set arrives, and refuses a set whose head says something else.
 - **What the XIAO checks:** sizes and checksums, the name, the taps' sum rule, that every biquad is stable
   and every gain word allowed (as today), and that the path words are the ones above. It can't tell whether
   a set suits the room.
@@ -196,17 +196,21 @@ than the bypass. Its checksums, both pairs, are constants, checked against the m
 The `storage` partition (832 KB, LittleFS) has two directories, `a` and `b`, and a small file that says which
 one counts. The other one is empty, except during an import.
 
-- **In the directory:** one file per set, `1.set` to `8.set`, and `saved.cfg`: input, number of the set, bypass.
-- **At most 8 sets.** A set takes 11 blocks of 4 KB, so 8 old and 8 new ones take 704 of the 832 KB (our
-  estimate; to be tried full). That is where the limit comes from.
+- **In the directory:** one file per set, `1.set` to `8.set`, and `saved.cfg`: input, number of the set, bypass, and the set's two checksums for the FPGA.
+  By these the saved set is known: another one stored under its number since is not taken for it, and a renamed one is still found.
+- **At most 8 sets.** A set takes 11 blocks of 4 KB, so 8 old and 8 new ones fill most of the 832 KB: 182 of
+  208 blocks at most, tried with LittleFS itself on the PC. That is where the limit comes from.
 - **Every file** is written under another name, read back, and renamed, as today.
 - **The set that is applied and the one that is saved** can't be deleted, nor replaced by another one. The applied set can therefore always be read again after a lock loss. Storing the same contents
   again is always allowed, and so is any set in the place of a missing or damaged one.
 - **Renaming** is allowed for every stored set, also the chosen and the saved one. The XIAO writes the set's file again with
   the new name in its head; nothing is heard of it, because the FPGA knows only checksums.
-- **If the saved set is missing or damaged,** the box stays muted and says why, as today: another set could
-  be much louder. Choosing a set or unmuting ends that. Once the set has been stored again, Restore works.
-- **If the storage can't be opened** at all, the box plays "Default", muted until the user unmutes it or chooses it, and
+- **If the saved set is missing or damaged** (it is read whole at the start), the box stays muted and says why, as today: another set could
+  be much louder. Choosing a set or unmuting ends that, but choosing one does not undo a mute that the user has set. Once the set has been stored again, Restore works.
+- **Another damaged set** is not listed, only its number. Export is refused as long as it is there. The next set stored takes its place,
+  or it is deleted by its number. Real damage to the flash can make LittleFS refuse every write; the error then names the set to
+  delete first.
+- **If the storage can't be opened** at all, or doesn't say which directory counts, the box plays "Default", muted until the user unmutes it or chooses it, and
   says so. Save and storing are refused. **Import then formats the partition first:** it replaces everything
   anyway. That is the way out without USB, and it takes the place of today's `DELETE /api/settings`.
 - **From the old scheme** nothing is taken over. Files of it are deleted at the first start; on 2026-12-31
@@ -239,7 +243,7 @@ XIAO never holds it in RAM.
    In the same step, with the settings locked, the backup's input, set and bypass become the chosen ones.
 4. Play them, like a restore after a reset but without muting: the old set sounds until the crossfade. If that
    fails, or the lock is lost just then, the XIAO tries again until it works, with files that are all there.
-5. Then empty the old directory.
+   The old directory is emptied right before this step, as nothing needs it any more.
 
 The answer is the status (200) as soon as step 3 is done and the first try of step 4 is over; if that try failed, the
 reason is in `settings.error`. A refusal (400) always means that nothing has changed.
@@ -274,7 +278,7 @@ Rename and Delete are missing for "Default".
 
 | Request | |
 |---|---|
-| `GET /api/sets` | `{"sets": [{"id", "name", "builtin", "fir", "bands": [left, right], "preamp_db", "delay": [left, right], "in_use", "crc"}], "max": 8}`. `bands`: those that are on; `in_use`: applied or saved, so it can't be deleted; `crc`: of the set's file, so that any change shows. Sorted by name, "Default" first |
+| `GET /api/sets` | `{"sets": [{"id", "name", "builtin", "fir", "bands": [left, right], "preamp_db", "delay": [left, right], "in_use", "crc"}], "max": 8, "damaged": [numbers]}`. `bands`: those that are on; `in_use`: applied or saved, so it can't be deleted; `crc`: of the set's file, so that any change shows. Sorted by name, "Default" first |
 | `GET /api/sets/<id>` | the same for one set, and `"list"`: its bands, `"eq"`: the 1,024 words as hex digits |
 | `GET /api/sets/<id>/fir` | the FIR's 9,216 words, 36,864 bytes, for the curves |
 | `POST /api/sets` | body: a set's file. Stores it, plays nothing. Takes the place of the set with the same name, if there is one; answers with the number |
@@ -305,8 +309,8 @@ Rename and Delete are missing for "Default".
 - The design tool already gives the variants of one design the same loudness, so a flat set like one of them fits
   them all.
 - `host/fir_load.py` keeps loading over USB for tests and loses its storing options.
-- **Tools that use what goes away,** to be changed in S4: `host/soak.py --optical` (stores a FIR; without the change it
-  can't run), `host/fir_store_bench.py` and `host/test_fir_store.py` (become the bench of the restored sets),
+- **Tools that changed with it,** in S4: `host/soak.py --optical` (its filters are a set now), `host/sets_bench.py` (was
+  `fir_store_bench.py`: two sets loaded, switched and restored after a lock loss, bit for bit),
   `esp32/host/check_api.py`, and the command that `host/design.py` prints
   ([filter-design.md](filter-design.md)). In S3, for the delay after a reset and the record: `selftest.py`,
   `selftest_proto.py`, `fir_bench.py`, `latency.py`, `latency_clock.py`, `measure.py` and their tests.
@@ -340,11 +344,10 @@ Settled while writing this, to be changed if the user wants it otherwise:
 | S1 | this document | 2026-12-31 |
 | S2 | the page, in the preview, with made-up sets: `uv run python esp32/host/preview.py --fake sets` | 2026-12-31, for the user to judge |
 | S3 | FPGA: model, RTL, simulation, `selftest_proto.py`, the host tests that use the record or the delay after a reset | 2026-12-31, in simulation: everything of [11](#11-tests)'s first point, also through the board core and its UART; `host/fir_bench.py` has the slots for the board. Full build: see [cmoda7/README.md](../cmoda7/README.md) |
-| S4 | XIAO firmware, `host/sets.py` and the [tools that change with it](#8-pc-script), tested against the mock FPGA | |
+| S4 | XIAO firmware, `host/sets.py` and the [tools that change with it](#8-pc-script), tested against the mock FPGA | 2026-12-31: the firmware's own C code runs on this PC with the mock FPGA (`esp32/test/sim/`), and `esp32/test/test_sim.py` and `esp32/host/check_api.py` test it over HTTP. It builds for the XIAO; not installed |
 | S5 | both boards together, **on the user's go-ahead**: FPGA build into the flash, firmware over Wi-Fi; then the tests on the board | |
 
-- Until S4 **the page in `esp32/web/` doesn't fit the firmware** in `esp32/main/`: don't install
-  a build made in between.
+- Don't install one of the two boards' builds alone: they have another status format than what is on the boards.
 - S5 changes both sides of the link at once. The firmware first: an FPGA of another format only shows as
   such, and OTA updates go on working.
 - S5's FPGA build is to be the final one before the box moves, from a clean commit.

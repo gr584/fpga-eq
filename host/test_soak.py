@@ -392,10 +392,10 @@ def test_free_tone_finds(fault):
 
 
 def test_optical_filter_is_a_full_one():
-    p = soak.optical_plan()
+    p = soak.optical_set()
     assert all(len(e.stages) == 32 for e in p.eq) and all(np.count_nonzero(t) > 7500 for t in p.taps)
     x = soak.optical_tones()
-    assert x.shape == (soak.FS, 2) and abs(int(x[0, 0])) == 0 and not any("warning" in t for t in p.text)
+    assert x.shape == (soak.FS, 2) and abs(int(x[0, 0])) == 0
     assert all(-40 < v < 0 for v in soak.optical_levels(p))
 
 
@@ -403,7 +403,7 @@ def test_optical_asks_the_xiao_only_when_needed(monkeypatch):
     """A gap in the recording must not wait for the Wi-Fi; a muted box is unmuted; a wrong filter replaced."""
     s = soak.Soak.__new__(soak.Soak)
     s.args, s.optical = types.SimpleNamespace(host="h"), True
-    s.log, s.n_blocks, s.plan = soak.Log(), 3, soak.optical_plan()
+    s.log, s.n_blocks, s.set = soak.Log(), 3, soak.optical_set()
     s.crcs = [(1, 2), (3, 4)]
     good = dict(input_sel=1, tap=soak.CHAIN, mute=False, src=soak.F0 + 1, fir_valid=(False, True), fir_crc=(0, 3),
                 eq_crc=4, rx_locked=True, track_locked=True, muted=False, line=lambda: "")
@@ -416,11 +416,12 @@ def test_optical_asks_the_xiao_only_when_needed(monkeypatch):
         asked.append((method, path))
         if path == "/api/mute":
             now.mute = False
-        return {"settings": {"state": "idle", "restores": 1, "last_restore_ms": 9}, "firs": []}
+        return {"settings": {"state": "idle", "restores": 1, "last_restore_ms": 9, "set": 0}, "sets": [{"name": "Default", "id": 0}]}
     monkeypatch.setattr(soak.fl, "xiao", xiao)
-    monkeypatch.setattr(soak.fl, "store", lambda *a, **k: (asked.append("store"), now.__dict__.update(good)))
+    monkeypatch.setattr(soak.sets, "put", lambda host, x: asked.append("put") or 3)
+    monkeypatch.setattr(soak.sets, "play", lambda host, n: (asked.append(("play", n)), now.__dict__.update(good)))
     assert s.configure_optical() and asked == [] and not s.log.problems
     now.mute = True
-    assert s.configure_optical() and ("PUT", "/api/mute") in asked and "store" not in asked
+    assert s.configure_optical() and ("PUT", "/api/mute") in asked and "put" not in asked
     now.eq_crc = 5
-    assert s.configure_optical() and asked[-1] == "store" and s.log.problems == {"settings": 1}
+    assert s.configure_optical() and asked[-3:] == ["put", ("PUT", "/api/input"), ("play", 3)] and s.log.problems == {"settings": 1}

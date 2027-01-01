@@ -10,7 +10,9 @@
  * plan D's 90.625 MHz; the EQ is the Cmod A7's (32 biquads, 1024-word uploads, and A, X,
  * Y rejected while a crossfaded change runs, here for 100 ms). Uploads are checked as the
  * FPGA checks them: whole bank, then the CRC-32 in 'X'; the first one after a reset must clear,
- * and only then can the bypass (the dry tap) go off. After a reset the output is muted until the
+ * and only then can the bypass (the dry tap) go off. Two slots as in the FPGA (docs/filter-sets.md): load only,
+ * 'V', and what empties the spare one; a load only is taken at once, and a switch right after it waits as long as
+ * the slot's warm-up. After a reset the output is muted until the
  * first 'M', as the FPGA's. FIR uploads (H, J, Z) are checked as the FPGA checks them, and an EQ
  * can name a valid bank as its source. The board sensors in the records
  * are plausible fixed readings and an uptime counted from the XIAO's start. 'B' (the lock
@@ -51,6 +53,8 @@ static size_t s_bank_words;
 static struct {
     bool open;
     bool clear;
+    bool load;                      /* load only */
+    uint16_t warm;
     size_t ptr;
     uint32_t crc;
     uint8_t src;                    /* the image's path */
@@ -62,6 +66,11 @@ static struct {
     fpga_fir_scan_t scan;
 } s_fir;
 static uint8_t s_src_before;         /* the path before the change that runs */
+static struct {
+    uint8_t src;                    /* what record bytes 88 on show of the active one */
+    uint16_t d[2];
+} s_slot[2];                         /* the EQ banks' paths */
+static int64_t s_settled;            /* the spare slot's filters have run for their warm-up */
 static int64_t s_change_until;
 static int64_t s_reset_us;           /* the last reset */
 static int64_t s_seq_until;          /* the end of the measurement sequence */
@@ -200,10 +209,32 @@ static void reset_core(void)
     s_st.gen_gap = 1500;
     s_st.seq_pattern = 0x79;
     s_st.fir_taps = FPGA_FIR_TAPS;
-    s_st.d_a = s_st.d_b = 1024;
+    for (int k = 0; k < 2; k++) {
+        s_slot[k].src = FPGA_SRC_DLY;
+        s_slot[k].d[0] = s_slot[k].d[1] = 0;
+    }
     s_up.open = s_fir.open = false;
     s_change_until = 0;
     s_reset_us = esp_timer_get_time();
+}
+
+/* The spare slot holds nothing whole any more. */
+static void empty_spare(void)
+{
+    s_st.slot_crc[s_st.eq_bank ^ 1] = 0;
+    s_settled = 0;
+}
+
+/* The spare slot becomes the active one. wait_us: until its filters have settled. */
+static void switch_slot(int64_t wait_us)
+{
+    s_src_before = s_st.src;
+    s_st.eq_bank ^= 1;
+    s_st.src = s_slot[s_st.eq_bank].src;
+    s_st.d_a = s_slot[s_st.eq_bank].d[0];
+    s_st.d_b = s_slot[s_st.eq_bank].d[1];
+    s_settled = 0;
+    s_change_until = esp_timer_get_time() + (wait_us > 0 ? wait_us : 0) + CHANGE_US;
 }
 
 static bool exec(char c, uint32_t d)
@@ -295,6 +326,9 @@ static bool exec(char c, uint32_t d)
     case 'A':
         s_up.open = s_st.eq_open = !changing();
         s_up.clear = d & 1;
+        s_up.load = d & 2;
+        s_up.warm = (uint16_t)(d >> 16);
+        if (s_up.open) empty_spare();
         s_up.ptr = 0;
         s_up.crc = 0;
         return s_up.open;
@@ -320,6 +354,7 @@ static bool exec(char c, uint32_t d)
             return false;
         }
         s_up.open = s_st.eq_open = false;
+        if (s_slot[s_st.eq_bank ^ 1].src == FPGA_SRC_F0 + d) empty_spare();
         s_fir.open = s_st.fir_open = true;
         s_fir.bank = s_st.fir_bank = (uint8_t)d;
         s_st.fir_valid[d] = false;
@@ -354,19 +389,25 @@ static bool exec(char c, uint32_t d)
                         (s_up.clear || s_st.eq_commits);
         s_up.open = s_st.eq_open = false;
         if (ok) {
-            s_st.eq_crc = s_up.crc;
-            s_st.eq_bank ^= 1;
+            const int spare = s_st.eq_bank ^ 1;
+            s_slot[spare].src = s_up.src ? s_up.src : s_st.src;
+            s_slot[spare].d[0] = s_up.src ? s_up.d[0] : s_st.d_a;
+            s_slot[spare].d[1] = s_up.src ? s_up.d[1] : s_st.d_b;
+            s_st.slot_crc[spare] = s_up.crc;
             s_st.eq_commits++;
-            s_src_before = s_st.src;
-            if (s_up.src) {
-                s_st.src = s_up.src;
-                s_st.d_a = s_up.d[0];
-                s_st.d_b = s_up.d[1];
+            const int64_t warm_us = s_up.warm * 1000000LL / 3000;      /* x 16 samples */
+            if (s_up.load) {
+                s_settled = esp_timer_get_time() + warm_us;
+            } else {
+                switch_slot(warm_us);
             }
-            s_change_until = esp_timer_get_time() + CHANGE_US;
         }
         return ok;
     }
+    case 'V':
+        if (changing() || (d & 1) == s_st.eq_bank || !s_st.slot_crc[d & 1]) return false;
+        switch_slot(s_settled - esp_timer_get_time());
+        return true;
     case 'Y':
         d &= 3;
         if (changing() || d > FPGA_TAP_FIR || (d != FPGA_TAP_DRY && !s_st.eq_commits)) return false;
@@ -422,8 +463,10 @@ static size_t mock_read(uint8_t *buf, size_t cap, TickType_t wait)
 static void on_period(void *arg)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    s_st.out_count += RECORD_OUTPUTS;
-    emit(false);
+    if (esp_timer_get_time() - s_reset_us >= RECORD_PERIOD_US) {     /* the first one comes that long after a reset */
+        s_st.out_count += RECORD_OUTPUTS;
+        emit(false);
+    }
     xSemaphoreGive(s_lock);
 }
 

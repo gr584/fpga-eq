@@ -186,66 +186,67 @@ void fpga_status_decode(fpga_status_t *st, uint8_t seq, const uint8_t p[FPGA_STA
     st->sw_step = get24(&p[72]);
     st->eq_stage_log2 = p[75] & 7;
     st->eq_kind = (p[75] >> 3) & 1;
-    st->eq_crc = get32(&p[76]);
-    st->eq_commits = get32(&p[80]);
-    st->tap = p[84] & 3;
-    st->eq_bank = (p[84] >> 2) & 1;
-    st->eq_change = p[84] & 8;
-    st->src = (p[84] >> 4) & 3;
-    st->eq_open = p[84] & 0x40;
-    st->fir_open = p[84] & 0x80;
-    st->fir_bank = (p[85] >> 2) & 1;
-    st->latency = p[85] >> 4;
-    st->fir_taps = get16(&p[86]);
-    st->d_a = get16(&p[88]);
-    st->d_b = get16(&p[90]);
-    st->fir_seals = get32(&p[100]);
+    st->slot_crc[0] = get32(&p[76]);
+    st->slot_crc[1] = get32(&p[80]);
+    st->eq_commits = get32(&p[84]);
+    st->tap = p[88] & 3;
+    st->eq_bank = (p[88] >> 2) & 1;
+    st->eq_change = p[88] & 8;
+    st->src = (p[88] >> 4) & 3;
+    st->eq_open = p[88] & 0x40;
+    st->fir_open = p[88] & 0x80;
+    st->fir_bank = (p[89] >> 2) & 1;
+    st->latency = p[89] >> 4;
+    st->fir_taps = get16(&p[90]);
+    st->d_a = get16(&p[92]);
+    st->d_b = get16(&p[94]);
+    st->fir_seals = get32(&p[104]);
     for (int i = 0; i < 2; i++) {
-        st->fir_valid[i] = (p[85] >> i) & 1;
-        st->fir_crc[i] = get32(&p[92 + 4 * i]);
-        st->in_peak[i] = get32(&p[104 + 4 * i]);
-        st->out_peak[i] = get32(&p[112 + 4 * i]);
+        st->fir_valid[i] = (p[89] >> i) & 1;
+        st->fir_crc[i] = get32(&p[96 + 4 * i]);
+        st->in_peak[i] = get32(&p[108 + 4 * i]);
+        st->out_peak[i] = get32(&p[116 + 4 * i]);
     }
-    st->out_sat = get32(&p[120]);
-    st->node_sat = get32(&p[124]);
-    st->gen_gap = get16(&p[128]);
-    st->seq_seg = p[130] & 7;
-    st->seq_run = p[130] & 8;
-    st->seq_loud = p[130] & 0x10;
-    st->seq_count = p[131];
-    st->seq_pattern = get16(&p[132]);
+    st->out_sat = get32(&p[124]);
+    st->node_sat = get32(&p[128]);
+    st->gen_gap = get16(&p[132]);
+    st->seq_seg = p[134] & 7;
+    st->seq_run = p[134] & 8;
+    st->seq_loud = p[134] & 0x10;
+    st->seq_count = p[135];
+    st->seq_pattern = get16(&p[136]);
 
     fpga_sensors_t *s = &st->sensors;
-    s->present = p[134] & 0x80;
+    s->present = p[138] & 0x80;
     if (!s->present) {
         return;
     }
-    s->xadc_ok = p[134] & 1;
-    s->count_ok = p[134] & 2;
-    s->gate_log2 = p[135];
-    s->temp_raw = get16(&p[136]);
-    s->dip16_raw = get16(&p[138]);
-    s->lock_tests = get16(&p[140]);
-    s->readings = get16(&p[142]);
+    s->xadc_ok = p[138] & 1;
+    s->count_ok = p[138] & 2;
+    s->gate_log2 = p[139];
+    s->temp_raw = get16(&p[140]);
+    s->dip16_raw = get16(&p[142]);
+    s->lock_tests = get16(&p[144]);
+    s->readings = get16(&p[146]);
     for (int i = 0; i < FPGA_RAILS; i++) {
-        s->win[i].lo = get16(&p[144 + 4 * i]);
-        s->win[i].hi = get16(&p[146 + 4 * i]);
-        s->win[i].sum = get32(&p[160 + 4 * i]);
+        s->win[i].lo = get16(&p[148 + 4 * i]);
+        s->win[i].hi = get16(&p[150 + 4 * i]);
+        s->win[i].sum = get32(&p[164 + 4 * i]);
     }
-    s->ref_count = get32(&p[176]);
-    s->mon_count = get32(&p[180]);
-    s->build_id = get32(&p[184]);
-    s->uptime_s = get32(&p[188]);
-    s->since_reset_s = get32(&p[192]);
-    s->pll_losses = get32(&p[196]);
-    s->wd_resets = get32(&p[200]);
-    s->max_out = get32(&p[204]);
-    s->loss.id = get32(&p[208]);
-    s->loss.uptime_s = get32(&p[212]);
-    s->loss.tick = get32(&p[216]);
-    s->loss.cycles = get32(&p[220]);
-    s->loss.wd_resets = get16(&p[224]);
-    s->loss.test = p[226] & 1;
+    s->ref_count = get32(&p[180]);
+    s->mon_count = get32(&p[184]);
+    s->build_id = get32(&p[188]);
+    s->uptime_s = get32(&p[192]);
+    s->since_reset_s = get32(&p[196]);
+    s->pll_losses = get32(&p[200]);
+    s->wd_resets = get32(&p[204]);
+    s->max_out = get32(&p[208]);
+    s->loss.id = get32(&p[212]);
+    s->loss.uptime_s = get32(&p[216]);
+    s->loss.tick = get32(&p[220]);
+    s->loss.cycles = get32(&p[224]);
+    s->loss.wd_resets = get16(&p[228]);
+    s->loss.test = p[230] & 1;
 }
 
 static bool same_loss(const fpga_loss_t *a, const fpga_loss_t *b)
@@ -310,55 +311,56 @@ void fpga_status_packet(uint8_t out[FPGA_PACKET_LEN], const fpga_status_t *st)
     put16(&p[70], st->sw_hi);
     put24(&p[72], st->sw_step);
     p[75] = (uint8_t)((st->eq_stage_log2 & 7) | (st->eq_kind & 1) << 3);
-    put32(&p[76], st->eq_crc);
-    put32(&p[80], st->eq_commits);
-    p[84] = (uint8_t)((st->tap & 3) | (st->eq_bank & 1) << 2 | st->eq_change << 3 |
+    put32(&p[76], st->slot_crc[0]);
+    put32(&p[80], st->slot_crc[1]);
+    put32(&p[84], st->eq_commits);
+    p[88] = (uint8_t)((st->tap & 3) | (st->eq_bank & 1) << 2 | st->eq_change << 3 |
                       (st->src & 3) << 4 | st->eq_open << 6 | st->fir_open << 7);
-    p[85] = (uint8_t)(st->fir_valid[0] | st->fir_valid[1] << 1 | (st->fir_bank & 1) << 2 |
+    p[89] = (uint8_t)(st->fir_valid[0] | st->fir_valid[1] << 1 | (st->fir_bank & 1) << 2 |
                       st->latency << 4);
-    put16(&p[86], st->fir_taps);
-    put16(&p[88], st->d_a);
-    put16(&p[90], st->d_b);
-    put32(&p[100], st->fir_seals);
+    put16(&p[90], st->fir_taps);
+    put16(&p[92], st->d_a);
+    put16(&p[94], st->d_b);
+    put32(&p[104], st->fir_seals);
     for (int i = 0; i < 2; i++) {
-        put32(&p[92 + 4 * i], st->fir_crc[i]);
-        put32(&p[104 + 4 * i], st->in_peak[i]);
-        put32(&p[112 + 4 * i], st->out_peak[i]);
+        put32(&p[96 + 4 * i], st->fir_crc[i]);
+        put32(&p[108 + 4 * i], st->in_peak[i]);
+        put32(&p[116 + 4 * i], st->out_peak[i]);
     }
-    put32(&p[120], st->out_sat);
-    put32(&p[124], st->node_sat);
-    put16(&p[128], st->gen_gap);
-    p[130] = (uint8_t)((st->seq_seg & 7) | st->seq_run << 3 | st->seq_loud << 4);
-    p[131] = st->seq_count;
-    put16(&p[132], st->seq_pattern);
+    put32(&p[124], st->out_sat);
+    put32(&p[128], st->node_sat);
+    put16(&p[132], st->gen_gap);
+    p[134] = (uint8_t)((st->seq_seg & 7) | st->seq_run << 3 | st->seq_loud << 4);
+    p[135] = st->seq_count;
+    put16(&p[136], st->seq_pattern);
 
     const fpga_sensors_t *s = &st->sensors;
     if (s->present) {
-        p[134] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | 0x80);
-        p[135] = s->gate_log2;
-        put16(&p[136], s->temp_raw);
-        put16(&p[138], s->dip16_raw);
-        put16(&p[140], s->lock_tests);
-        put16(&p[142], s->readings);
+        p[138] = (uint8_t)(s->xadc_ok | s->count_ok << 1 | 0x80);
+        p[139] = s->gate_log2;
+        put16(&p[140], s->temp_raw);
+        put16(&p[142], s->dip16_raw);
+        put16(&p[144], s->lock_tests);
+        put16(&p[146], s->readings);
         for (int i = 0; i < FPGA_RAILS; i++) {
-            put16(&p[144 + 4 * i], s->win[i].lo);
-            put16(&p[146 + 4 * i], s->win[i].hi);
-            put32(&p[160 + 4 * i], s->win[i].sum);
+            put16(&p[148 + 4 * i], s->win[i].lo);
+            put16(&p[150 + 4 * i], s->win[i].hi);
+            put32(&p[164 + 4 * i], s->win[i].sum);
         }
-        put32(&p[176], s->ref_count);
-        put32(&p[180], s->mon_count);
-        put32(&p[184], s->build_id);
-        put32(&p[188], s->uptime_s);
-        put32(&p[192], s->since_reset_s);
-        put32(&p[196], s->pll_losses);
-        put32(&p[200], s->wd_resets);
-        put32(&p[204], s->max_out);
-        put32(&p[208], s->loss.id);
-        put32(&p[212], s->loss.uptime_s);
-        put32(&p[216], s->loss.tick);
-        put32(&p[220], s->loss.cycles);
-        put16(&p[224], s->loss.wd_resets);
-        p[226] = s->loss.test;
+        put32(&p[180], s->ref_count);
+        put32(&p[184], s->mon_count);
+        put32(&p[188], s->build_id);
+        put32(&p[192], s->uptime_s);
+        put32(&p[196], s->since_reset_s);
+        put32(&p[200], s->pll_losses);
+        put32(&p[204], s->wd_resets);
+        put32(&p[208], s->max_out);
+        put32(&p[212], s->loss.id);
+        put32(&p[216], s->loss.uptime_s);
+        put32(&p[220], s->loss.tick);
+        put32(&p[224], s->loss.cycles);
+        put16(&p[228], s->loss.wd_resets);
+        p[230] = s->loss.test;
     }
     const uint16_t crc = fpga_crc16(&out[2], 3 + FPGA_STATUS_LEN, 0xFFFF);
     out[5 + FPGA_STATUS_LEN] = (uint8_t)(crc >> 8);

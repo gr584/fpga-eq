@@ -1,6 +1,6 @@
 # XIAO ESP32C6, 4 MB flash (docs/control-design.md section 5, "Storage").
 # Bootloader at 0x0, this table at 0x8000. Two OTA app slots for updates over Wi-Fi;
-# storage holds the web page and the presets (LittleFS); coredump keeps the state of
+# storage holds the filter sets and what is saved (LittleFS); coredump keeps the state of
 # the last crash. 0x12000-0x1FFFF is unused (the first app must start on 64 KB).
 # Fixed for the life of a board: OTA cannot change this table, only a USB flash can.
 # Name,   Type, SubType,  Offset,   Size

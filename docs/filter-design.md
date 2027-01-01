@@ -38,11 +38,12 @@ FIR and an EQ for each speaker, checks them, and writes files that go into the b
    synthetic room.
 3. **Load** one of the variants; the tool prints the command:
 
-       uv run python host/fir_load.py measurements/designs/room-1/B.npy --eq measurements/designs/room-1/B.json \
-           --delay 1024,1027 --store room-1-B
+       uv run python host/sets.py add room-1-B measurements/designs/room-1/B.npy --eq measurements/designs/room-1/B.json \
+           --peak 1024.00,1026.60
 
-   The XIAO keeps it ([control-design.md](control-design.md#stored-firs)); add `--save` to have it after a
-   power-up too.
+   The XIAO keeps it as a filter set ([filter-sets.md](filter-sets.md#8-pc-script)). `--play` plays it at once, `--save` also keeps
+   it for the next power-up; or choose it on the page. `host/sets.py flat room-1-flat --like room-1-B` makes an uncorrected
+   set of the same level to compare with.
 4. **Measure again** with `--path chain` and compare with the report.
 
 | Option | Meaning |

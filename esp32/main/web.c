@@ -12,22 +12,17 @@
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
- *   GET  /api/firs             the stored FIR filters (firs.h): names, checksums, whether in use
- *   PUT  /api/firs/<name>      stores one; body: the 9,216 words of its upload, little-endian.
- *                              409 if the settings or a preset use another one of this name
- *   GET  /api/firs/<name>      its words back
- *   DELETE /api/firs/<name>    409 if the settings or a preset use it
- *   GET  /api/presets          the stored presets (presets.h): name, FIR, the EQ's checksum
- *   POST /api/presets/<name>/apply   plays one: its FIR and EQ, the bypass off
- *   POST /api/presets/<name>/store   stores the applied FIR and EQ under this name
- *   GET  /api/presets/<name>   one as a settings file (with the applied input)
- *   PUT  /api/presets/<name>   stores the FIR and EQ of such a file, without playing them
- *   DELETE /api/presets/<name>
- *   GET  /api/settings         the applied input, bypass, FIR and EQ (settings.h): the export file
- *   PUT  /api/settings         such a file: checked whole, then applied
- *   PUT  /api/eq               its "eq" object alone
- *   DELETE /api/settings       forgets the saved settings
- *   POST /api/settings/save    keeps the applied settings through a power-down
+ *   GET  /api/sets             the filter sets (sets.h), "Default" first, then by name
+ *   POST /api/sets             stores one; body: a set's file, as host/sets.py makes it. It takes the place of
+ *                              the one with its name; 409 if that is chosen or saved, and another one
+ *   GET  /api/sets/<id>        one of them, with its bands and the EQ's words
+ *   GET  /api/sets/<id>/fir    the FIR's 9,216 words, little-endian
+ *   DELETE /api/sets/<id>      409 if it is chosen or saved
+ *   POST /api/sets/<id>/play   plays it, with the bypass off
+ *   POST /api/sets/<id>/rename {"name": "..."}
+ *   GET  /api/backup           all sets and what is saved, in one file
+ *   PUT  /api/backup           such a file: checked whole, then it replaces everything
+ *   POST /api/settings/save    keeps input, set and bypass through a power-down
  *   POST /api/settings/restore applies the saved ones
  *   PUT  /api/settings/pause   {"seconds": n}: for tests, no restoring after an FPGA reset
  *   GET  /api/debug/record     the latest record as received (hex) and decoded, and
@@ -59,12 +54,11 @@
 #include "esp_system.h"
 #include "esp_timer.h"
 #include "board.h"
-#include "firs.h"
 #include "fpga_link.h"
 #include "mdns.h"
 #include "monitor.h"
 #include "ota.h"
-#include "presets.h"
+#include "sets.h"
 #include "sdkconfig.h"
 #include "settings.h"
 #include "wifi.h"
@@ -80,10 +74,10 @@ _Static_assert(sizeof(EQ_PASSWORD) - 1 >= 8 && sizeof(EQ_PASSWORD) - 1 <= 64,
 #define CMD_TIMEOUT_MS 300   /* a 'T' answer takes 2.4 to 4.7 ms; periodic records 21 ms */
 #define MUTE_FADE      10    /* over 2^n samples: 1024, 21.3 ms (as selftest_proto.MUTE_FADE) */
 #define BODY_MAX       512
-#define SETTINGS_BODY_MAX 10000 /* the EQ's image is 8192 digits */
 #define DEBUG_BODY_MAX 40000 /* a whole Cmod A7 bank: 1026 commands */
-#define FIR_CHUNK      256   /* words */
+#define PART           1024  /* bytes of a set read or sent at a time */
 #define OTA_CHUNK      4096
+#define JSON_IDLE_MAX  2     /* the same for a small JSON body, which comes at once */
 #define OTA_IDLE_MAX   6     /* receive timeouts (5 s each) in a row before giving up */
 #define OTA_DRAIN_MAX  (2u << 20) /* a refused body up to this size is read and dropped */
 #define OTA_RESTART_MS 1000
@@ -127,15 +121,17 @@ static cJSON *read_json(httpd_req_t *req, size_t max)
         return NULL;
     }
     size_t got = 0;
+    int idle = 0;
     while (got < req->content_len) {
         const int n = httpd_req_recv(req, buf + got, req->content_len - got);
-        if (n == HTTPD_SOCK_ERR_TIMEOUT) {
+        if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < JSON_IDLE_MAX) {
             continue;
         }
         if (n <= 0) {
             free(buf);
-            return NULL; /* connection gone */
+            return NULL; /* connection gone, or the client: meanwhile nobody else is served */
         }
+        idle = 0;
         got += (size_t)n;
     }
     buf[got] = '\0';
@@ -220,12 +216,20 @@ static cJSON *fpga_json(const fpga_status_t *st)
     cJSON_AddNumberToObject(eq, "bank_words",
                             (double)fpga_eq_bank_words(st->eq_kind, st->eq_stage_log2));
     cJSON_AddBoolToObject(eq, "bypass", st->tap == FPGA_TAP_DRY);
-    cJSON_AddNumberToObject(eq, "bank", st->eq_bank);
-    snprintf(crc, sizeof crc, "%08lx", (unsigned long)st->eq_crc);
-    cJSON_AddStringToObject(eq, "crc", crc);
     cJSON_AddNumberToObject(eq, "commits", st->eq_commits);
     cJSON_AddBoolToObject(eq, "upload_open", st->eq_open);
     cJSON_AddBoolToObject(eq, "change_running", st->eq_change);
+
+    cJSON_AddNumberToObject(o, "slot", st->eq_bank);        /* the active one */
+    cJSON *slots = cJSON_AddArrayToObject(o, "slots");
+    for (int i = 0; i < 2; i++) {
+        cJSON *s = cJSON_CreateObject();
+        const int id = settings_set_in(st, i);
+        snprintf(crc, sizeof crc, "%08lx", (unsigned long)st->slot_crc[i]);
+        cJSON_AddItemToObject(s, "set", id < 0 ? cJSON_CreateNull() : cJSON_CreateNumber(id));
+        cJSON_AddItemToObject(s, "crc", st->slot_crc[i] ? cJSON_CreateString(crc) : cJSON_CreateNull());
+        cJSON_AddItemToArray(slots, s);
+    }
     return o;
 }
 
@@ -337,25 +341,13 @@ static cJSON *settings_status_json(void)
     cJSON_AddBoolToObject(o, "storage_ok", s.storage_ok);
     cJSON_AddBoolToObject(o, "saved", s.saved);
     cJSON_AddBoolToObject(o, "unsaved_changes", s.unsaved);
-    cJSON_AddNumberToObject(o, "input", s.input);
-    cJSON_AddBoolToObject(o, "bypass", s.bypass);
-    if (s.has_eq) {
-        char crc[9];
-        snprintf(crc, sizeof crc, "%08lx", (unsigned long)s.eq_crc);
-        cJSON_AddStringToObject(o, "eq_crc", crc);
-    } else {
-        cJSON_AddNullToObject(o, "eq_crc");
-    }
-    if (s.has_fir) {
-        cJSON_AddStringToObject(o, "fir", s.fir.name);
-    } else {
-        cJSON_AddNullToObject(o, "fir");
-    }
+    cJSON_AddNumberToObject(o, "input", s.chosen.input);
+    cJSON_AddNumberToObject(o, "set", s.chosen.set);
+    cJSON_AddBoolToObject(o, "bypass", s.chosen.bypass);
     cJSON *d = cJSON_AddArrayToObject(o, "fpga_differs");
     if (s.diff_input) cJSON_AddItemToArray(d, cJSON_CreateString("input"));
-    if (s.diff_path) cJSON_AddItemToArray(d, cJSON_CreateString("bypass"));
-    if (s.diff_eq) cJSON_AddItemToArray(d, cJSON_CreateString("eq"));
-    if (s.diff_fir) cJSON_AddItemToArray(d, cJSON_CreateString("fir"));
+    if (s.diff_bypass) cJSON_AddItemToArray(d, cJSON_CreateString("bypass"));
+    if (s.diff_set) cJSON_AddItemToArray(d, cJSON_CreateString("set"));
     cJSON_AddNumberToObject(o, "restores", s.restores);
     add_number_or_null(o, "last_restore_ms", s.restores > 0, s.restore_ms);
     cJSON_AddNumberToObject(o, "pause_s", s.pause_s);
@@ -649,19 +641,17 @@ static esp_err_t put_bypass(httpd_req_t *req)
     if (!ok) {
         return send_error(req, "400 Bad Request", "\"bypass\" must be true or false");
     }
-    /* Cmod A7: d bits 7..4 = fade code, 0 here for now (the firmware's choice of fade
-     * is still open, docs/control-design.md section 13) */
-    const uint32_t value = on ? FPGA_TAP_DRY : FPGA_TAP_CHAIN;
+    const uint32_t tap = on ? FPGA_TAP_DRY : FPGA_TAP_CHAIN, value = tap | MUTE_FADE << 4;
     fpga_status_t st;
     settings_begin();
-    const esp_err_t res = fpga_link_exec("Y", &value, 1, tap_is, (void *)(uintptr_t)value,
+    const esp_err_t res = fpga_link_exec("Y", &value, 1, tap_is, (void *)(uintptr_t)tap,
                                          CMD_TIMEOUT_MS, &st);
     if (res == ESP_OK) {
         settings_note_bypass(on);
     }
     settings_end();
     if (res == ESP_FAIL && !on && !st.eq_commits) {
-        return send_error(req, "409 Conflict", "the bypass stays on: no EQ has been uploaded "
+        return send_error(req, "409 Conflict", "the bypass stays on: no filter set has been loaded "
                                                "since the FPGA's last reset");
     }
     return answer_exec(req, res, "the bypass (a change may be running)");
@@ -706,64 +696,6 @@ static esp_err_t answer_settings(httpd_req_t *req, esp_err_t res, const char *wh
         return sent;
     }
     return res == ESP_OK ? send_json(req, "200 OK", status_json()) : send_error(req, "409 Conflict", why);
-}
-
-static esp_err_t get_settings(httpd_req_t *req)
-{
-    return send_json(req, "200 OK", settings_json());
-}
-
-static esp_err_t put_settings(httpd_req_t *req)
-{
-    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
-    if (!body) {
-        return ESP_OK;
-    }
-    char why[SETTINGS_WHY] = "";
-    settings_t *s = malloc(sizeof *s);
-    const bool ok = s && settings_parse(body, s, why);
-    cJSON_Delete(body);
-    esp_err_t res;
-    if (!s) {
-        res = httpd_resp_send_500(req);
-    } else if (!ok) {
-        res = send_error(req, "400 Bad Request", why);
-    } else {
-        const esp_err_t err = settings_apply(s, why);
-        res = answer_settings(req, err, why);
-    }
-    free(s);
-    return res;
-}
-
-static esp_err_t put_eq(httpd_req_t *req)
-{
-    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
-    if (!body) {
-        return ESP_OK;
-    }
-    char why[SETTINGS_WHY] = "";
-    settings_eq_t *eq = malloc(sizeof *eq);
-    const bool ok = eq && settings_parse_eq(body, eq, why);
-    cJSON_Delete(body);
-    esp_err_t res;
-    if (!eq) {
-        res = httpd_resp_send_500(req);
-    } else if (!ok) {
-        res = send_error(req, "400 Bad Request", why);
-    } else {
-        const esp_err_t err = settings_apply_eq(eq, why);
-        res = answer_settings(req, err, why);
-    }
-    free(eq);
-    return res;
-}
-
-static esp_err_t delete_settings(httpd_req_t *req)
-{
-    char why[SETTINGS_WHY] = "";
-    const esp_err_t err = settings_forget(why);
-    return answer_settings(req, err, why);
 }
 
 static esp_err_t post_save(httpd_req_t *req)
@@ -995,354 +927,366 @@ static esp_err_t refuse(httpd_req_t *req, size_t left, const char *status, const
     return drain(req, left) ? send_error(req, status, why) : ESP_FAIL;
 }
 
-/* ---- stored FIRs ------------------------------------------------------------------------ */
+/* ---- filter sets ------------------------------------------------------------------------- */
 
-/* presets: the n stored ones */
-static cJSON *fir_json(const fir_info_t *fir, const preset_info_t *presets, int n)
+/* The body piece by piece, each through take(), which returns false to refuse the rest. *left: what has not
+ * been read. ESP_FAIL: the connection is gone. */
+typedef bool (*take_fn)(void *ctx, const uint8_t *data, size_t n, char *why);
+static esp_err_t read_body(httpd_req_t *req, size_t *left, take_fn take, void *ctx, char *why)
 {
-    char crc[9];
-    snprintf(crc, sizeof crc, "%08lx", (unsigned long)fir->crc);
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "name", fir->name);
-    cJSON_AddStringToObject(o, "crc", crc);
-    settings_begin();
-    cJSON_AddBoolToObject(o, "in_use", settings_uses_fir(fir->name, NULL));
-    settings_end();
-    cJSON *by = cJSON_AddArrayToObject(o, "presets");
-    for (int i = 0; i < n; i++) {
-        if (!strcmp(presets[i].fir, fir->name)) {
-            cJSON_AddItemToArray(by, cJSON_CreateString(presets[i].name));
-        }
+    uint8_t *buf = malloc(PART);
+    bool ok = buf != NULL;
+    if (!ok) {
+        snprintf(why, SETS_WHY, "out of memory");
     }
-    return o;
-}
-
-static esp_err_t get_firs(httpd_req_t *req)
-{
-    fir_info_t *all = malloc(FIRS_MAX * sizeof *all);
-    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
-    if (!all || !presets) {
-        free(all);
-        free(presets);
-        return httpd_resp_send_500(req);
-    }
-    const int n = firs_list(all), n_presets = presets_list(presets);
-    cJSON *o = cJSON_CreateObject();
-    cJSON *list = cJSON_AddArrayToObject(o, "firs");
-    for (int i = 0; i < n; i++) {
-        cJSON_AddItemToArray(list, fir_json(&all[i], presets, n_presets));
-    }
-    free(all);
-    free(presets);
-    cJSON_AddNumberToObject(o, "max", FIRS_MAX);
-    return send_json(req, "200 OK", o);
-}
-
-/* The name in /api/firs/<name>. */
-static const char *fir_name(const httpd_req_t *req)
-{
-    return req->uri + strlen("/api/firs/");
-}
-
-/* Room for this one: it replaces one, or there are fewer than FIRS_MAX. */
-static bool fir_fits(const char *name)
-{
-    fir_info_t *all = malloc(FIRS_MAX * sizeof *all);
-    const int n = all ? firs_list(all) : FIRS_MAX;
-    bool fits = n < FIRS_MAX;
-    for (int i = 0; all && i < n; i++) {
-        fits |= !strcmp(all[i].name, name);
-    }
-    free(all);
-    return fits;
-}
-
-static esp_err_t put_fir(httpd_req_t *req)
-{
-    const char *name = fir_name(req);
-    char why[FIRS_WHY] = "";
-    size_t left = req->content_len;
-    if (!firs_name_ok(name)) {
-        return refuse(req, left, "400 Bad Request", "a FIR's name has 1 to 24 letters, digits, '-' or '_'");
-    }
-    if (left != 4 * FPGA_FIR_WORDS) {
-        return refuse(req, left, "400 Bad Request", "the body must be a FIR's 9216 words (36864 bytes)");
-    }
-    if (!settings_storage_ok()) {
-        return refuse(req, left, "409 Conflict", "the storage partition could not be opened");
-    }
-    if (!fir_fits(name)) {
-        return refuse(req, left, "409 Conflict", "16 FIRs are stored already: delete one first");
-    }
-    firs_writer_t *w = malloc(sizeof *w);
-    uint32_t *buf = malloc(4 * FIR_CHUNK);
-    if (!w || !buf) {
-        free(w);
-        free(buf);
-        return refuse(req, left, "500 Internal Server Error", "out of memory");
-    }
-    bool ok = firs_begin(w, why);
     int idle = 0;
-    size_t have = 0;                                /* bytes in buf */
-    while (ok && left > 0) {
-        const size_t room = 4 * FIR_CHUNK - have;
-        const int n = httpd_req_recv(req, (char *)buf + have, left < room ? left : room);
+    while (ok && *left > 0) {
+        const int n = httpd_req_recv(req, (char *)buf, *left < PART ? *left : PART);
         if (n == HTTPD_SOCK_ERR_TIMEOUT && ++idle < OTA_IDLE_MAX) {
             continue;
         }
         if (n <= 0) {
-            firs_drop(w);
-            free(w);
             free(buf);
-            return ESP_FAIL;                        /* closes the connection */
+            return ESP_FAIL;
         }
         idle = 0;
-        left -= (size_t)n;
-        have += (size_t)n;
-        if (have == 4 * FIR_CHUNK) {                /* FPGA_FIR_WORDS is a multiple of it */
-            ok = firs_add(w, buf, FIR_CHUNK, why);
-            have = 0;
-        }
+        *left -= (size_t)n;
+        ok = take(ctx, buf, (size_t)n, why);
     }
     free(buf);
-    fir_info_t info;
-    const char *status = "400 Bad Request";
-    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
-    const int n_presets = presets ? presets_list(presets) : 0;
-    if (ok && !presets) {
-        ok = false;
-        status = "500 Internal Server Error";
-        strcpy(why, "out of memory");
-    } else if (ok && firs_finish(w, name, &info, why)) {
-        const int by = presets_use_fir(presets, n_presets, name, &info.crc);
-        settings_begin();                           /* nobody starts to use it meanwhile */
-        if (by >= 0) {
-            ok = false;
-            status = "409 Conflict";
-            snprintf(why, sizeof why, "the preset \"%s\" uses another \"%s\": store it under a new name",
-                     presets[by].name, name);
-        } else if (settings_uses_fir(name, &info.crc)) {
-            ok = false;
-            status = "409 Conflict";
-            snprintf(why, sizeof why, "the applied or saved settings use another \"%s\": store it under a new name", name);
-        } else {
-            ok = firs_keep(&info, why);
-        }
-        settings_end();
-    } else {
-        ok = false;
-    }
-    if (!ok) {
-        firs_drop(w);
-        free(w);
-        free(presets);
-        ESP_LOGW(TAG, "FIR refused: %s", why);
-        return refuse(req, left, status, why);
-    }
-    free(w);
-    cJSON *answer = fir_json(&info, presets, n_presets);
-    free(presets);
-    ESP_LOGI(TAG, "FIR \"%s\" stored", name);
-    return send_json(req, "200 OK", answer);
+    return ok ? ESP_OK : ESP_ERR_INVALID_ARG;
 }
 
-static esp_err_t get_fir(httpd_req_t *req)
+/* A float with the digits that it has */
+static void add_float(cJSON *o, const char *name, float v)
 {
-    char why[FIRS_WHY];
-    fir_info_t info;
-    FILE *f = firs_open(fir_name(req), &info, why);
-    uint32_t *buf = malloc(4 * FIR_CHUNK);
-    if (!f || !buf) {
-        if (f) {
-            fclose(f);
+    char text[24];
+    snprintf(text, sizeof text, "%.6g", (double)v);
+    if (name) {
+        cJSON_AddNumberToObject(o, name, strtod(text, NULL));
+    } else {
+        cJSON_AddItemToArray(o, cJSON_CreateNumber(strtod(text, NULL)));
+    }
+}
+
+static cJSON *set_json(const set_info_t *s)
+{
+    char crc[9];
+    cJSON *o = cJSON_CreateObject();
+    cJSON_AddNumberToObject(o, "id", s->id);
+    cJSON_AddStringToObject(o, "name", s->name);
+    cJSON_AddBoolToObject(o, "builtin", s->id == SETS_DEFAULT);
+    cJSON_AddStringToObject(o, "fir", s->fir);
+    cJSON *bands = cJSON_AddArrayToObject(o, "bands");
+    cJSON *delay = cJSON_AddArrayToObject(o, "delay");
+    for (int ch = 0; ch < 2; ch++) {
+        cJSON_AddItemToArray(bands, cJSON_CreateNumber(s->bands_on[ch]));
+        add_float(delay, NULL, s->peak[ch]);
+    }
+    add_float(o, "preamp_db", s->preamp_db);
+    cJSON_AddBoolToObject(o, "in_use", settings_uses_set(s->id));
+    snprintf(crc, sizeof crc, "%08lx", (unsigned long)s->crc);
+    cJSON_AddStringToObject(o, "crc", crc);
+    return o;
+}
+
+static esp_err_t get_sets(httpd_req_t *req)
+{
+    const set_info_t *all[SETS_MAX + 1];
+    const int n = sets_list(all);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *list = cJSON_AddArrayToObject(o, "sets");
+    for (int i = 0; i < n; i++) {
+        cJSON_AddItemToArray(list, set_json(all[i]));
+    }
+    cJSON_AddNumberToObject(o, "max", SETS_MAX);
+    cJSON *damaged = cJSON_AddArrayToObject(o, "damaged");      /* places with a file that can't be used */
+    for (int id = 1; id <= SETS_MAX; id++) {
+        if (sets_damaged(id)) {
+            cJSON_AddItemToArray(damaged, cJSON_CreateNumber(id));
         }
+    }
+    return send_json(req, "200 OK", o);
+}
+
+#define SETS_URI "/api/sets/"
+
+/* The number in /api/sets/<id><tail>; -1: this is no such address. */
+static int number_in(const httpd_req_t *req, const char *tail)
+{
+    const char *at = req->uri + strlen(SETS_URI);
+    return at[0] >= '0' && at[0] <= '9' && !strcmp(&at[1], tail) ? at[0] - '0' : -1;
+}
+
+/* Its set; NULL also if there is none. */
+static const set_info_t *set_in(const httpd_req_t *req, const char *tail)
+{
+    return sets_find(number_in(req, tail));
+}
+
+static const char NO_SET[] = "there is no such set";
+
+static esp_err_t get_set_fir(httpd_req_t *req, const set_info_t *s)
+{
+    set_fir_t fir;
+    uint32_t *buf = malloc(PART);
+    if (!buf || !sets_fir_open(s->id, &fir)) {
         free(buf);
-        return send_error(req, "404 Not Found", f ? "out of memory" : why);
+        return send_error(req, "500 Internal Server Error", buf ? "the set's file is damaged" : "out of memory");
     }
     httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     esp_err_t err = ESP_OK;
-    for (size_t i = 0; err == ESP_OK && i < FPGA_FIR_WORDS; i += FIR_CHUNK) {
-        err = firs_read(f, buf, FIR_CHUNK) ? httpd_resp_send_chunk(req, (const char *)buf, 4 * FIR_CHUNK)
-                                           : ESP_FAIL;
+    for (size_t i = 0; err == ESP_OK && i < FPGA_FIR_WORDS; i += PART / 4) {
+        err = sets_fir_read(&fir, buf, PART / 4) ? httpd_resp_send_chunk(req, (const char *)buf, PART) : ESP_FAIL;
     }
-    fclose(f);
+    sets_fir_close(&fir);
     free(buf);
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }
 
-static esp_err_t delete_fir(httpd_req_t *req)
+static esp_err_t get_set(httpd_req_t *req)
 {
-    const char *name = fir_name(req);
-    char why[FIRS_WHY];
-    if (!firs_name_ok(name)) {
-        return send_error(req, "404 Not Found", "there is no such FIR");
+    static const char *const TYPE[SET_BAND_TYPES] = {
+        [SET_BAND_PEAK] = "peak", [SET_BAND_LOW_SHELF] = "low_shelf", [SET_BAND_HIGH_SHELF] = "high_shelf",
+        [SET_BAND_LOW_PASS] = "low_pass", [SET_BAND_HIGH_PASS] = "high_pass", [SET_BAND_NOTCH] = "notch",
+        [SET_BAND_ALL_PASS] = "all_pass", [SET_BAND_RAW] = "biquad"};
+    const set_info_t *s = set_in(req, "/fir");
+    if (s) {
+        return get_set_fir(req, s);
     }
-    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
-    if (!presets) {
-        return httpd_resp_send_500(req);
-    }
-    const int by = presets_use_fir(presets, presets_list(presets), name, NULL);
-    if (by >= 0) {
-        snprintf(why, sizeof why, "the preset \"%s\" uses this FIR", presets[by].name);
-    }
-    free(presets);
-    if (by >= 0) {
-        return send_error(req, "409 Conflict", why);
-    }
-    settings_begin();
-    const bool used = settings_uses_fir(name, NULL);
-    const bool ok = !used && firs_delete(name, why);
-    settings_end();
-    if (used) {
-        return send_error(req, "409 Conflict", "the applied or saved settings use this FIR");
-    }
-    return ok ? get_firs(req) : send_error(req, "404 Not Found", why);
-}
-
-/* ---- presets ----------------------------------------------------------------------------- */
-
-#define PRESET_URI "/api/presets/"
-
-static esp_err_t get_presets(httpd_req_t *req)
-{
-    preset_info_t *all = malloc(PRESETS_MAX * sizeof *all);
-    if (!all) {
-        return httpd_resp_send_500(req);
-    }
-    const int n = presets_list(all);
-    cJSON *o = cJSON_CreateObject();
-    cJSON *list = cJSON_AddArrayToObject(o, "presets");
-    for (int i = 0; i < n; i++) {
-        char crc[9];
-        cJSON *p = cJSON_CreateObject();
-        cJSON_AddStringToObject(p, "name", all[i].name);
-        if (all[i].fir[0]) {
-            cJSON_AddStringToObject(p, "fir", all[i].fir);
-        } else {
-            cJSON_AddNullToObject(p, "fir");
-        }
-        snprintf(crc, sizeof crc, "%08lx", (unsigned long)all[i].eq_crc);
-        cJSON_AddStringToObject(p, "eq_crc", crc);
-        cJSON_AddItemToArray(list, p);
-    }
-    free(all);
-    cJSON_AddNumberToObject(o, "max", PRESETS_MAX);
-    return send_json(req, "200 OK", o);
-}
-
-/* The name in /api/presets/<name>, or /<name><tail>; false: it is none. */
-static bool preset_name(const httpd_req_t *req, const char *tail, char out[PRESETS_NAME_MAX + 1])
-{
-    const char *name = req->uri + strlen(PRESET_URI);
-    const size_t all = strlen(name), end = strlen(tail);
-    if (all <= end || all - end > PRESETS_NAME_MAX || strcmp(&name[all - end], tail)) {
-        return false;
-    }
-    memcpy(out, name, all - end);
-    out[all - end] = '\0';
-    return firs_name_ok(out);
-}
-
-/* Store s under this name, and answer with the list. */
-static esp_err_t store_preset(httpd_req_t *req, const char *name, const settings_t *s)
-{
-    char why[SETTINGS_WHY] = "";
-    if (!s->has_eq) {
-        return send_error(req, "409 Conflict", "there is no EQ to store: the plain input needs no preset");
-    }
-    if (!settings_storage_ok()) {
-        return send_error(req, "409 Conflict", "the storage partition could not be opened");
-    }
-    preset_info_t *all = malloc(PRESETS_MAX * sizeof *all);
-    if (!all) {
-        return httpd_resp_send_500(req);
-    }
-    const int n = presets_list(all);
-    bool fits = n < PRESETS_MAX;
-    for (int i = 0; i < n; i++) {
-        fits |= !strcmp(all[i].name, name);
-    }
-    free(all);
-    if (!fits) {
-        return send_error(req, "409 Conflict", "12 presets are stored already: delete one first");
-    }
-    if (!presets_store(name, s, why)) {
-        ESP_LOGE(TAG, "preset not stored: %s", why);
-        return send_error(req, "500 Internal Server Error", why);
-    }
-    ESP_LOGI(TAG, "preset \"%s\" stored", name);
-    return get_presets(req);
-}
-
-static esp_err_t post_preset(httpd_req_t *req)
-{
-    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "";
-    const bool store = preset_name(req, "/store", name);
-    if (!store && !preset_name(req, "/apply", name)) {
-        return send_error(req, "404 Not Found",
-                          "/api/presets/<name>/apply or /store; a name has 1 to 24 letters, digits, '-' or '_'");
-    }
-    settings_t *s = malloc(sizeof *s);
-    esp_err_t res;
+    s = set_in(req, "");
     if (!s) {
-        res = httpd_resp_send_500(req);
-    } else if (store) {
-        settings_applied(s);
-        res = store_preset(req, name, s);
-    } else if (!presets_load(name, s, why)) {
-        res = send_error(req, "404 Not Found", why);
-    } else {
-        const esp_err_t err = settings_apply_sound(s, why);
-        res = answer_settings(req, err, why);
+        return send_error(req, "404 Not Found", NO_SET);
     }
-    free(s);
+    set_band_t *bands = malloc(2 * SETS_BANDS * sizeof *bands);
+    uint32_t *eq = malloc(4 * SETS_EQ_WORDS);
+    char *text = malloc(8 * SETS_EQ_WORDS + 1);
+    esp_err_t res;
+    if (!bands || !eq || !text) {
+        res = httpd_resp_send_500(req);
+    } else if (!sets_read_bands(s->id, bands) || !sets_read_eq(s->id, eq)) {
+        res = send_error(req, "500 Internal Server Error", "the set's file is damaged");
+    } else {
+        cJSON *o = set_json(s);
+        cJSON *list = cJSON_AddArrayToObject(o, "list");
+        for (int ch = 0, k = 0; ch < 2; ch++) {
+            cJSON *l = cJSON_CreateArray();
+            for (int i = 0; i < s->bands[ch]; i++, k++) {
+                const set_band_t *b = &bands[k];
+                cJSON *j = cJSON_CreateObject();
+                cJSON_AddStringToObject(j, "type", TYPE[b->type]);
+                if (b->type != SET_BAND_RAW) {
+                    add_float(j, "f", b->f);
+                    add_float(j, "q", b->q);
+                }
+                if (b->type <= SET_BAND_HIGH_SHELF) {
+                    add_float(j, "gain_db", b->gain_db);
+                }
+                cJSON_AddBoolToObject(j, "on", b->on);
+                cJSON_AddItemToArray(l, j);
+            }
+            cJSON_AddItemToArray(list, l);
+        }
+        for (int i = 0; i < SETS_EQ_WORDS; i++) {
+            const uint8_t b[4] = {(uint8_t)eq[i], (uint8_t)(eq[i] >> 8), (uint8_t)(eq[i] >> 16), (uint8_t)(eq[i] >> 24)};
+            hex(&text[8 * i], b, sizeof b);
+        }
+        cJSON_AddStringToObject(o, "eq", text);
+        res = send_json(req, "200 OK", o);
+    }
+    free(bands);
+    free(eq);
+    free(text);
     return res;
 }
 
-static esp_err_t put_preset(httpd_req_t *req)
+static bool take_set(void *ctx, const uint8_t *data, size_t n, char *why)
 {
-    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "";
-    if (!preset_name(req, "", name)) {
-        return refuse(req, req->content_len, "400 Bad Request",
-                      "a preset's name has 1 to 24 letters, digits, '-' or '_'");
+    return sets_add(ctx, data, n, why);
+}
+
+/* A new set, or other contents for the one with its name. */
+static esp_err_t post_set(httpd_req_t *req)
+{
+    char why[SETS_WHY] = "";
+    size_t left = req->content_len;
+    if (left == 0 || left > SETS_FILE_MAX) {
+        return refuse(req, left, "400 Bad Request", "the body must be a set's file, at most 42112 bytes");
     }
-    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
+    set_writer_t *w = malloc(sizeof *w);
+    if (!w) {
+        return refuse(req, left, "500 Internal Server Error", "out of memory");
+    }
+    const char *status = NULL;
+    int id = 0;
+    if (!sets_begin(w, why)) {
+        status = "409 Conflict";
+    } else {
+        const esp_err_t err = read_body(req, &left, take_set, w, why);
+        if (err == ESP_FAIL) {
+            sets_drop(w);
+            free(w);
+            return ESP_FAIL;                        /* closes the connection */
+        }
+        const set_info_t *s = &w->check.info;
+        if (err != ESP_OK || !sets_finish(w, why)) {
+            status = "400 Bad Request";
+        } else {
+            settings_begin();                       /* nobody starts to use it meanwhile */
+            id = sets_place(s);
+            const set_info_t *now = id ? sets_find(id) : NULL;
+            if (!id) {
+                status = "409 Conflict";
+                snprintf(why, sizeof why, "8 sets are stored already: delete one first");
+            } else if (now && now->crc != s->crc && settings_uses_set(id)) {
+                status = "409 Conflict";
+                snprintf(why, sizeof why, "\"%s\" is chosen or saved: take another name, or choose another set first", s->name);
+            } else if (!sets_keep(w, id, why)) {
+                status = "409 Conflict";
+            }
+            settings_end();
+        }
+        if (status) {
+            sets_drop(w);
+        }
+    }
+    free(w);
+    if (status) {
+        sets_explain(why);
+        ESP_LOGW(TAG, "set refused: %s", why);
+        return refuse(req, left, status, why);
+    }
+    ESP_LOGI(TAG, "set \"%s\" stored as number %d", sets_find(id)->name, id);
+    return send_json(req, "200 OK", set_json(sets_find(id)));
+}
+
+static esp_err_t rename_set(httpd_req_t *req, const set_info_t *s)
+{
+    cJSON *body = read_json(req, BODY_MAX);
     if (!body) {
         return ESP_OK;
     }
-    settings_t *s = malloc(sizeof *s);
-    const bool ok = s && settings_parse(body, s, why);
-    cJSON_Delete(body);
-    const esp_err_t res = !s ? httpd_resp_send_500(req)
-                          : ok ? store_preset(req, name, s) : send_error(req, "400 Bad Request", why);
-    free(s);
-    return res;
-}
-
-static esp_err_t get_preset(httpd_req_t *req)
-{
-    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "there is no such preset";
-    settings_t *s = malloc(sizeof *s);
-    esp_err_t res;
-    if (!s) {
-        res = httpd_resp_send_500(req);
-    } else if (!preset_name(req, "", name) || !presets_load(name, s, why)) {
-        res = send_error(req, "404 Not Found", why);
-    } else {
-        settings_info_t now;
-        settings_info(&now);
-        s->input = now.input;
-        res = send_json(req, "200 OK", settings_to_json(s));
+    const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "name");
+    char name[SETS_NAME_MAX + 1] = "", why[SETS_WHY] = "";
+    const bool good = cJSON_IsString(v) && sets_name_ok(v->valuestring);
+    if (good) {
+        strcpy(name, v->valuestring);
     }
-    free(s);
-    return res;
+    cJSON_Delete(body);
+    if (!good) {
+        return send_error(req, "400 Bad Request",
+                          "a name has 1 to 24 letters, digits, '-' and '_', and \"Default\" is taken");
+    }
+    if (s->id == SETS_DEFAULT) {
+        return send_error(req, "409 Conflict", "\"Default\" is built in");
+    }
+    if (!sets_name_free(name, s->id)) {
+        snprintf(why, sizeof why, "there is a set \"%s\" already", name);
+        return send_error(req, "409 Conflict", why);
+    }
+    settings_begin();
+    const bool ok = !strcmp(s->name, name) || sets_rename(s->id, name, why);
+    settings_end();
+    return ok ? send_json(req, "200 OK", status_json()) : send_error(req, "500 Internal Server Error", why);
 }
 
-static esp_err_t delete_preset(httpd_req_t *req)
+static esp_err_t post_set_do(httpd_req_t *req)
 {
-    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "there is no such preset";
-    return preset_name(req, "", name) && presets_delete(name, why) ? get_presets(req)
-                                                                   : send_error(req, "404 Not Found", why);
+    const set_info_t *s = set_in(req, "/rename");
+    if (s) {
+        return rename_set(req, s);
+    }
+    s = set_in(req, "/play");
+    if (!s) {
+        return refuse(req, req->content_len, "404 Not Found", NO_SET);
+    }
+    char why[SETTINGS_WHY] = "";
+    const esp_err_t err = settings_play(s->id, why);
+    return answer_settings(req, err, why);
+}
+
+static esp_err_t delete_set(httpd_req_t *req)
+{
+    const int id = number_in(req, "");
+    char why[SETS_WHY] = "";
+    if (!sets_find(id) && !sets_damaged(id)) {
+        return send_error(req, "404 Not Found", NO_SET);
+    }
+    if (id == SETS_DEFAULT) {
+        return send_error(req, "409 Conflict", "\"Default\" is built in");
+    }
+    settings_begin();
+    const bool used = settings_uses_set(id);
+    const bool ok = !used && sets_delete(id, why);
+    if (ok) {
+        settings_note_deleted(id);
+    }
+    settings_end();
+    if (used) {
+        return send_error(req, "409 Conflict", "this set is chosen or saved");
+    }
+    return ok ? get_sets(req) : send_error(req, "500 Internal Server Error", why);
+}
+
+/* ---- backup -------------------------------------------------------------------------------- */
+
+static bool put_chunk(const void *data, size_t n, void *ctx)
+{
+    return httpd_resp_send_chunk(ctx, data, (ssize_t)n) == ESP_OK;
+}
+
+static esp_err_t get_backup(httpd_req_t *req)
+{
+    char why[SETS_WHY] = "";
+    if (!sets_verify(why)) {                        /* before the first byte goes out */
+        return send_error(req, "500 Internal Server Error", why);
+    }
+    httpd_resp_set_type(req, "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    return sets_export(put_chunk, req) ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
+}
+
+static bool take_backup(void *ctx, const uint8_t *data, size_t n, char *why)
+{
+    return sets_import_add(ctx, data, n, why);
+}
+
+/* 4xx: nothing has changed. 200: the backup counts; whether it plays already is in the status. */
+static esp_err_t put_backup(httpd_req_t *req)
+{
+    char why[SETS_WHY] = "";
+    size_t left = req->content_len;
+    set_import_t *m = malloc(sizeof *m);
+    if (!m) {
+        return refuse(req, left, "409 Conflict", "out of memory");
+    }
+    const char *status = NULL;
+    if (left == 0) {
+        status = "400 Bad Request";
+        strcpy(why, "no body");
+    } else if (!settings_repair_storage(why) || !sets_import_begin(m, why)) {
+        status = "409 Conflict";
+    } else {
+        const esp_err_t err = read_body(req, &left, take_backup, m, why);
+        const bool ok = err == ESP_OK && sets_import_finish(m, why);
+        if (!ok || !settings_use_import(why)) {
+            sets_import_drop(m);
+            if (err == ESP_FAIL) {
+                free(m);
+                return ESP_FAIL;                    /* closes the connection */
+            }
+            status = ok ? "409 Conflict" : "400 Bad Request";
+        }
+    }
+    free(m);
+    if (status) {
+        sets_explain(why);
+        ESP_LOGW(TAG, "backup refused: %s", why);
+        return refuse(req, left, status, why);
+    }
+    ESP_LOGI(TAG, "backup taken in");
+    return send_json(req, "200 OK", status_json());
 }
 
 /* ---- firmware update, continued ----------------------------------------------------------- */
@@ -1502,22 +1446,16 @@ void web_start(void)
         {.uri = "/api/input", .method = HTTP_PUT, .handler = put_input},
         {.uri = "/api/bypass", .method = HTTP_PUT, .handler = put_bypass},
         {.uri = "/api/mute", .method = HTTP_PUT, .handler = put_mute},
-        {.uri = "/api/settings", .method = HTTP_GET, .handler = get_settings},
-        {.uri = "/api/settings", .method = HTTP_PUT, .handler = put_settings},
-        {.uri = "/api/settings", .method = HTTP_DELETE, .handler = delete_settings},
         {.uri = "/api/settings/save", .method = HTTP_POST, .handler = post_save},
         {.uri = "/api/settings/restore", .method = HTTP_POST, .handler = post_restore},
         {.uri = "/api/settings/pause", .method = HTTP_PUT, .handler = put_pause},
-        {.uri = "/api/eq", .method = HTTP_PUT, .handler = put_eq},
-        {.uri = "/api/firs", .method = HTTP_GET, .handler = get_firs},
-        {.uri = "/api/firs/*", .method = HTTP_PUT, .handler = put_fir},
-        {.uri = "/api/firs/*", .method = HTTP_GET, .handler = get_fir},
-        {.uri = "/api/firs/*", .method = HTTP_DELETE, .handler = delete_fir},
-        {.uri = "/api/presets", .method = HTTP_GET, .handler = get_presets},
-        {.uri = PRESET_URI "*", .method = HTTP_POST, .handler = post_preset},
-        {.uri = PRESET_URI "*", .method = HTTP_PUT, .handler = put_preset},
-        {.uri = PRESET_URI "*", .method = HTTP_GET, .handler = get_preset},
-        {.uri = PRESET_URI "*", .method = HTTP_DELETE, .handler = delete_preset},
+        {.uri = "/api/sets", .method = HTTP_GET, .handler = get_sets},
+        {.uri = "/api/sets", .method = HTTP_POST, .handler = post_set},
+        {.uri = SETS_URI "*", .method = HTTP_GET, .handler = get_set},
+        {.uri = SETS_URI "*", .method = HTTP_POST, .handler = post_set_do},
+        {.uri = SETS_URI "*", .method = HTTP_DELETE, .handler = delete_set},
+        {.uri = "/api/backup", .method = HTTP_GET, .handler = get_backup},
+        {.uri = "/api/backup", .method = HTTP_PUT, .handler = put_backup},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},

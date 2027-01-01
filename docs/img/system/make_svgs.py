@@ -184,11 +184,11 @@ def control_overview():
               "The whole design; what is built so far is in the status at the top of the "
               "document.")
     box(s, 24, 90, 200, 104, "Browser, phone", "the web page:", fill=FILL)
-    tag(s, 38, 147, ["bands, response plot,", "presets"])
+    tag(s, 38, 147, ["filter sets, curves,", "settings"])
     box(s, 24, 240, 200, 104, "PC", "REW, Python scripts", fill=FILL)
     s.text(38, 299, "debug and tests over USB", size=12, color=MUTED)
     box(s, 350, 90, 200, 254, "XIAO ESP32C6", "U401", fill=FILL)
-    for i, t in enumerate(("web server", "JSON API", "presets", "filter design")):
+    for i, t in enumerate(("web server", "JSON API", "filter sets", "settings")):
         chip(s, 366, 146 + i * 48, 168, 38, t)
     box(s, 676, 90, 200, 254, "FPGA", "Cmod A7", fill=FILL)
     chip(s, 692, 142, 168, 42, "command port 2")

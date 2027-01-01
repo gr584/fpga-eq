@@ -9,6 +9,7 @@ import pytest
 
 import design as ds
 import fir_load as fl
+import sets
 from model import fir_design as fd
 
 
@@ -21,7 +22,7 @@ def test_files(three, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(ds, "demo", lambda: three)
     assert ds.main(["--demo", "--name", "x", "--port", "40", "--out", str(tmp_path)]) in (0, 1)
     out, f = capsys.readouterr().out, tmp_path / "x"
-    assert "--store x-B" in out
+    assert "sets.py add x-B" in out
     j = json.loads((f / "design.json").read_text("utf-8"))
     pre = {}
     for n in ("min", "B", "A", "align"):
@@ -29,6 +30,8 @@ def test_files(three, tmp_path, monkeypatch, capsys):
         p = fl.plan(fl.filters([f / f"{n}.npy"]), eq, delays=tuple(j["delay"]))
         assert p.delays == tuple(j["delay"]) and not any("warning" in t for t in p.text)
         pre[n] = eq["preamp_db"]
+        s, text = sets.make(f"x-{n}", fl.filters([f / f"{n}.npy"]), eq, peak=tuple(j["delay"]))
+        assert sets.decode(s.encode())["preamp_db"] == pytest.approx(pre[n]) and not any("warning" in t for t in text)
     assert pre["min"] == pre["B"] == pre["A"] and pre == j["preamp_db"]
     page = (f / "report.html").read_text("utf-8")
     assert "SYNTHETIC" in page and page.count("<figure") == 6 and "NaN" not in page

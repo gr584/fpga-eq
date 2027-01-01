@@ -4,7 +4,7 @@
  *
  * Host -> FPGA: 7-byte commands  5A cmd d0 d1 d2 d3 chk,  chk = ~(cmd + d0 + .. + d3).
  * FPGA -> host: packets  A5 5A type seq len payload[len] crc_hi crc_lo,  CRC-16/CCITT-FALSE
- * over type..payload. The only type is the status record (type 'T', len 228, format 11;
+ * over type..payload. The only type is the status record (type 'T', len 232, format 12;
  * payload byte 0 is the format version).
  */
 #pragma once
@@ -16,8 +16,8 @@
 #define FPGA_CMD_LEN        7
 #define FPGA_CMD_SYNC       0x5A
 #define FPGA_T_STATUS       0x54
-#define FPGA_STATUS_LEN     228
-#define FPGA_STATUS_VERSION 11
+#define FPGA_STATUS_LEN     232
+#define FPGA_STATUS_VERSION 12
 #define FPGA_STATUS_LEN_MAX 255     /* what the length byte can say, in any format */
 #define FPGA_PACKET_LEN     (5 + FPGA_STATUS_LEN + 2)
 
@@ -100,9 +100,9 @@ typedef struct {
     uint16_t sw_lo, sw_hi;
     uint8_t sw_count;
     uint8_t tap;                /* FPGA_TAP_* */
-    uint8_t eq_bank;
+    uint8_t eq_bank;            /* the active slot */
     bool eq_open;               /* an EQ upload is open */
-    uint32_t eq_crc;            /* CRC-32 of the active bank's upload (0: none since reset) */
+    uint32_t slot_crc[2];       /* CRC-32 of each slot's EQ upload (0: empty) */
     uint32_t eq_commits;
     uint8_t eq_stage_log2;      /* log2 of the biquads per channel */
     uint8_t eq_kind;            /* FPGA_EQ_KIND_* */

@@ -19,7 +19,8 @@ PYLINK=$HOME/.local/share/idf-python/bin   # python3 -> uv's $IDF_PY, first in P
 
 echo "== Fedora packages"
 sudo dnf install -y git wget flex bison gperf cmake ninja-build ccache dfu-util \
-    libusb1 gcc gcc-c++ make libbsd-devel libffi-devel openssl-devel uv
+    libusb1 gcc gcc-c++ make libbsd-devel libffi-devel openssl-devel uv \
+    libasan libubsan     # the firmware's tests (esp32/test/sim/build.sh)
 
 echo "== Python $IDF_PY (uv)"
 uv python install "$IDF_PY"
