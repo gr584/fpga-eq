@@ -41,10 +41,11 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
 | `main/firs.c` | the stored FIR filters: one file each, checked and read back ([control-design.md](../docs/control-design.md#stored-firs)) |
+| `main/presets.c` | the named presets: a FIR's name and an EQ in one file each ([control-design.md](../docs/control-design.md#presets)) |
 | `main/settings.c` | the input, bypass, FIR and EQ: applied, saved in `storage`, and sent to the FPGA again after its every reset, before it unmutes ([control-design.md](../docs/control-design.md#apply-save-restore-and-mute)) |
 | `main/web.c` | HTTP server, JSON API, the embedded page, mDNS |
 | `components/fpga_proto/` | the protocol in plain C (frames, CRC-16, CRC-32, record decode and encode, parser), the C twin of [`host/selftest_proto.py`](../host/selftest_proto.py) ([docs/uart-link.md](../docs/uart-link.md#record-format)) |
-| `web/` | the page (`index.html`, `app.js`, `style.css`), embedded in the firmware |
+| `web/` | the page (`index.html`, `app.js`, `sets.js`, `style.css`), embedded in the firmware |
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` |
 | `host/preview.py` | shows the page on the PC from `web/`, with the real XIAO's data; nothing built or flashed |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
@@ -92,13 +93,19 @@ debug API (on).
 ```sh
 uv run python esp32/host/preview.py                              # http://127.0.0.1:8088
 uv run python esp32/host/preview.py --fake events --port 8089    # one of each, and many lock losses
+uv run python esp32/host/preview.py --fake sets --port 8090      # the filter sets
 ```
+
+**Since 2026-12-31 the page is ahead of the firmware:** it is made for the filter sets
+([filter-sets.md](../docs/filter-sets.md)), which `main/` doesn't have yet (step S4). Until then look at
+it with `--fake sets`, and don't install a build. The presets described under [API](#api) go away with that step.
 
 The preview serves `web/` from the disk, so a reload shows the latest edit, and passes the
 API on to the real XIAO: the values are live, and the page's buttons act on the board.
-`--fake` shows states the board is not in: `events`, `unlocked` (the FPGA stopped),
-`not-seen` (no record yet), `unreachable`. Check a change on a wide window (1920 px: four
-cards in a row), at 1280 px (three) and on a phone (375 px), and in the fake states if it
+`--fake` shows states the board is not in: `sets` (the [filter sets](../docs/filter-sets.md), kept in the
+preview; every button works without touching the board), `events`, `unlocked` (the FPGA stopped),
+`not-seen` (no record yet), `unreachable`. Check a change on a wide window (1920 px) and
+at 1280 px (three cards in a row at most), and on a phone (375 px), and in the fake states if it
 touches them. The firmware on the board keeps its old page until the next build and update.
 
 - **One `index.html` for all pages**, each a `<main>` in it; `showPage()` in `app.js` shows the
@@ -114,7 +121,7 @@ touches them. The firmware on the board keeps its old page until the next build 
 ## API
 
 JSON over HTTP on port 80 (`http://eq.local/` or the address on the console). The page
-is at `/`, its event list at `/events`: one `index.html` for both, and its script shows the
+is at `/`, its event list at `/events`, a filter set at `/set?id=…`: one `index.html` for all, and its script shows the
 part for the address.
 
 | Request | Answer |
@@ -127,9 +134,13 @@ part for the address.
 | `GET /api/settings` | the applied settings, the file that Export gives: `{"format": 2, "input": 1\|2, "bypass": …, "fir": null \| {"name", "crc"}, "eq": null \| {"crc", "warmup", "image"}}`. `image`: the 1,024 words of an upload (`model.eq_iir.bank_image()`) as 8,192 hex digits, little-endian (`model.eq_coef.image_hex()`), its source the delayed input, or F0 with a FIR; `crc`: their CRC-32 in hex; `warmup`: × 16 samples, at most 15,000 (`eq_iir.warm_code()`) |
 | `PUT /api/settings`, such a file | checked whole (**400** with the reason, nothing changed), then applied; answers when the crossfades are over. Without an EQ the bypass must be on |
 | `PUT /api/eq`, its `eq` object | the EQ alone; the FIR stays, and the EQ must be made for it (**409**) |
-| `GET /api/firs` | the stored FIRs: `{"firs": [{"name", "crc", "in_use"}], "max": 16}`; `in_use`: by the applied or saved settings |
-| `PUT /api/firs/<name>`, body: 36,864 bytes | stores one: the 9,216 words of its upload (`model.fir_coef.fir_image()`), little-endian; `host/fir_load.py --store` does it. **400** with the reason; **409** if the settings use another one of this name, or 16 are stored |
+| `GET /api/firs` | the stored FIRs: `{"firs": [{"name", "crc", "in_use", "presets"}], "max": 16}`; `in_use`: by the applied or saved settings; `presets`: the names of those that use it |
+| `PUT /api/firs/<name>`, body: 36,864 bytes | stores one: the 9,216 words of its upload (`model.fir_coef.fir_image()`), little-endian; `host/fir_load.py --store` does it. **400** with the reason; **409** if the settings or a preset use another one of this name, or 16 are stored |
 | `GET /api/firs/<name>`, `DELETE /api/firs/<name>` | its words back; delete it (**409**: in use) |
+| `GET /api/presets` | the stored [presets](../docs/control-design.md#presets): `{"presets": [{"name", "fir", "eq_crc"}], "max": 12}`; `fir`: its FIR's name or `null` |
+| `POST /api/presets/<name>/store` | stores the applied FIR and EQ under this name, also in place of an older preset; answers with the list. **409**: no EQ is applied, or 12 are stored |
+| `POST /api/presets/<name>/apply` | plays one: its FIR and EQ, the bypass off; input, mute and the saved settings stay |
+| `GET`, `PUT`, `DELETE /api/presets/<name>` | one as a settings file; store the FIR and EQ of such a file without playing them; delete it |
 | `POST /api/settings/save` | writes the applied settings to the flash, if it has others |
 | `POST /api/settings/restore` | applies the saved ones (**409**: there are none) |
 | `DELETE /api/settings` | forgets the saved ones |
@@ -236,7 +247,7 @@ to the previous app; an update into the slot it had left then worked.
 | otadata | 0xF000 | 8 KB | which app slot boots |
 | phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
 | ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app (with the web page), two slots for updates over Wi-Fi |
-| storage | 0x320000 | 832 KB | LittleFS: the saved settings (`settings.json`) and the stored FIRs (`<name>.fir`; presets later); a USB flash does not touch it |
+| storage | 0x320000 | 832 KB | LittleFS: the saved settings (`settings.json`) and the stored FIRs (`<name>.fir`) and the presets (`<name>.pre`); a USB flash does not touch it |
 | coredump | 0x3F0000 | 64 KB | the last crash (`idf.py coredump-info`) |
 
 The web page is in the app, not in `storage`: an OTA update replaces firmware and page

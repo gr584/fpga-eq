@@ -168,16 +168,10 @@ bool settings_parse_eq(const cJSON *json, settings_eq_t *out, char why[SETTINGS_
     return check_eq(out, why);
 }
 
-/* A stored FIR, by its name and the checksum of its words. */
-static bool parse_fir(const cJSON *json, fir_info_t *out, char *why)
+/* The stored FIR of this name, if it has this checksum. */
+static bool find_fir(const char *name, uint32_t want, fir_info_t *out, char *why)
 {
-    const cJSON *name = cJSON_GetObjectItemCaseSensitive(json, "name");
-    const cJSON *crc = cJSON_GetObjectItemCaseSensitive(json, "crc");
-    uint32_t want;
-    if (!cJSON_IsString(name) || !cJSON_IsString(crc) || !fpga_crc_from_hex(crc->valuestring, &want)) {
-        return fail(why, "the FIR needs its \"name\", and as \"crc\" 8 hex digits");
-    }
-    if (!firs_find(name->valuestring, out, why)) {
+    if (!firs_find(name, out, why)) {
         return false;
     }
     if (out->crc != want) {
@@ -186,6 +180,25 @@ static bool parse_fir(const cJSON *json, fir_info_t *out, char *why)
         return false;
     }
     return true;
+}
+
+static bool parse_fir(const cJSON *json, fir_info_t *out, char *why)
+{
+    const cJSON *name = cJSON_GetObjectItemCaseSensitive(json, "name");
+    const cJSON *crc = cJSON_GetObjectItemCaseSensitive(json, "crc");
+    uint32_t want;
+    if (!cJSON_IsString(name) || !cJSON_IsString(crc) || !fpga_crc_from_hex(crc->valuestring, &want)) {
+        return fail(why, "the FIR needs its \"name\", and as \"crc\" 8 hex digits");
+    }
+    return find_fir(name->valuestring, want, out, why);
+}
+
+bool settings_complete(settings_t *s, char why[SETTINGS_WHY])
+{
+    char name[FIRS_NAME_MAX + 1];
+    strcpy(name, s->fir.name);
+    return check_eq(&s->eq, why) && check_source(&s->eq, s->has_fir, why) &&
+           (!s->has_fir || find_fir(name, s->fir.crc, &s->fir, why));
 }
 
 bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY])
@@ -227,7 +240,7 @@ bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY])
     return !out->has_fir || parse_fir(fir, &out->fir, why);
 }
 
-static cJSON *to_json(const settings_t *s)
+cJSON *settings_to_json(const settings_t *s)
 {
     cJSON *o = cJSON_CreateObject();
     cJSON_AddNumberToObject(o, "format", SETTINGS_FORMAT);
@@ -294,7 +307,7 @@ static settings_t *copy_applied(void)
 cJSON *settings_json(void)
 {
     settings_t *s = copy_applied();
-    cJSON *o = s ? to_json(s) : NULL;
+    cJSON *o = s ? settings_to_json(s) : NULL;
     free(s);
     return o;
 }
@@ -324,7 +337,7 @@ static bool read_file(const char *name, settings_t *out, char *why)
 /* The new file is complete and has been read back before it takes the old one's place. */
 static bool write_file(const settings_t *s, char *why)
 {
-    cJSON *json = to_json(s);
+    cJSON *json = settings_to_json(s);
     char *text = json ? cJSON_PrintUnformatted(json) : NULL;
     cJSON_Delete(json);
     settings_t *back = malloc(sizeof *back);
@@ -807,6 +820,30 @@ esp_err_t settings_apply_eq(const settings_eq_t *eq, char why[SETTINGS_WHY])
     }
     settings_end();
     return res;
+}
+
+esp_err_t settings_apply_sound(const settings_t *sound, char why[SETTINGS_WHY])
+{
+    settings_begin();
+    settings_t *s = malloc(sizeof *s);
+    esp_err_t res = ESP_ERR_NO_MEM;
+    if (s) {
+        *s = *sound;
+        s->input = s_applied.input;             /* only changed with s_op held */
+        res = apply(s, false, why);
+        free(s);
+    } else {
+        fail(why, "no memory");
+    }
+    settings_end();
+    return res;
+}
+
+void settings_applied(settings_t *out)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    *out = s_applied;
+    xSemaphoreGive(s_lock);
 }
 
 esp_err_t settings_restore(char why[SETTINGS_WHY])

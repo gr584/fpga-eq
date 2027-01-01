@@ -8,7 +8,9 @@
     uv run python host/fir_load.py both.wav --wifi                  # through the XIAO, without USB
     uv run python host/fir_load.py both.wav --store room-1          # kept by the XIAO, and played
     uv run python host/fir_load.py both.wav --store room-1 --save   # also after a power-up
-    uv run python host/fir_load.py --stored                         # the filters the XIAO keeps
+    uv run python host/fir_load.py both.wav --store room-1 --preset A   # also as the preset "A"
+    uv run python host/fir_load.py --play A                         # play a preset
+    uv run python host/fir_load.py --stored                         # the filters and presets the XIAO keeps
     uv run python host/fir_load.py --forget room-1
 
 Files: 48 kHz WAV (float, or integer with full scale = 1.0), .npy, or text with one tap per line;
@@ -28,7 +30,8 @@ The FPGA keeps nothing: after a reset or a lock loss it is muted, with the bypas
 Loaded without --store, a filter is gone then. --store puts it into the XIAO's flash under a name
 and applies it with its EQ as the box's settings (docs/control-design.md, "Stored FIRs"): the XIAO
 brings them back after every lock loss, and with --save after a power-up too. A name that the
-settings use can't be given to another filter: take a new name, and forget the old one afterwards.
+settings or a preset use can't be given to another filter: take a new name, and forget the old one
+afterwards. --preset keeps the filter with its EQ as a preset, to choose on the web page.
 """
 
 from __future__ import annotations
@@ -36,6 +39,7 @@ from __future__ import annotations
 import argparse
 import http.client
 import json
+import re
 import sys
 import urllib.error
 import urllib.request
@@ -274,29 +278,43 @@ def main(argv=None) -> int:
                     help="through the XIAO (default eq.local) instead of USB")
     ap.add_argument("--store", metavar="NAME", help="keep the filter in the XIAO and play it from there")
     ap.add_argument("--save", action="store_true", help="with --store: save the settings, for the next power-up")
-    ap.add_argument("--stored", action="store_true", help="list the filters the XIAO keeps")
+    ap.add_argument("--preset", metavar="NAME", help="with --store: keep it, with its EQ, as this preset too")
+    ap.add_argument("--play", metavar="NAME", help="play a preset")
+    ap.add_argument("--stored", action="store_true", help="list the filters and presets the XIAO keeps")
     ap.add_argument("--forget", metavar="NAME", help="delete one of them")
     args = ap.parse_args(argv)
     if len(args.files) > 2:
         ap.error("at most two files")
-    if "" in (args.store, args.forget):
-        ap.error("the filter's name is empty")
-    if (args.stored or args.forget) and (args.files or args.store or args.dry_run or args.eq):
-        ap.error("--stored and --forget go alone")
+    if "" in (args.store, args.forget, args.preset, args.play):
+        ap.error("a name is empty")
+    if (args.stored or args.forget or args.play) and (args.files or args.store or args.dry_run or args.eq):
+        ap.error("--stored, --play and --forget go without a filter")
+    if args.play and (args.preamp is not None or args.delay or args.port or args.tap != "chain"):
+        ap.error("a preset plays as it was stored, over Wi-Fi")
+    if args.preset and not re.fullmatch(r"[A-Za-z0-9_-]{1,24}", args.preset):
+        ap.error("a preset's name has 1 to 24 letters, digits, '-' or '_'")
     if args.store and (not args.files or args.tap == "fir" or args.port):
         ap.error("--store needs a filter, goes over Wi-Fi, and plays the chain or the bypass")
-    if args.save and not args.store:
-        ap.error("--save needs --store")
+    if (args.save or args.preset) and not args.store:
+        ap.error("--save and --preset need --store")
     host = args.wifi or "eq.local"
     try:
+        if args.play:
+            st = xiao(host, "POST", f"/api/presets/{args.play}/apply")
+            print(f"plays: {args.play}" + (" (the box is muted)" if st["fpga"]["mute"]["on"] else ""))
         if args.forget:
             xiao(host, "DELETE", f"/api/firs/{args.forget}")
             print(f"{args.forget} is deleted")
         if args.stored or args.forget:
             a = xiao(host, "GET", "/api/firs")
             for x in a["firs"]:
-                print(f"{x['name']:<24} {x['crc']}{'  in use' if x['in_use'] else ''}")
-            print(f"{len(a['firs'])} of {a['max']} stored")
+                print(f"{x['name']:<24} {x['crc']}{'  in use' if x['in_use'] or x['presets'] else ''}")
+            print(f"{len(a['firs'])} of {a['max']} filters stored")
+            b = xiao(host, "GET", "/api/presets")
+            for x in b["presets"]:
+                print(f"preset {x['name']:<24} {'FIR ' + x['fir'] if x['fir'] else 'EQ only'}")
+            print(f"{len(b['presets'])} of {b['max']} presets")
+        if args.stored or args.forget or args.play:
             return 0
         p = None
         if args.files:
@@ -313,6 +331,9 @@ def main(argv=None) -> int:
                   + ("saved" if not st["settings"]["unsaved_changes"] else "not saved (--save): lost at a power-down"))
             if st["fpga"]["mute"]["on"]:
                 print("note: the box is muted")
+            if args.preset:
+                xiao(host, "POST", f"/api/presets/{args.preset}/store")
+                print(f"kept as the preset {args.preset}")
             return 0
         link = (stt.WifiLink(args.wifi, verbose=False) if args.wifi else
                 stt.Link(args.port or stt.find_port(), pr.BAUD, verbose=False))

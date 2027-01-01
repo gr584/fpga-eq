@@ -23,6 +23,7 @@ from model.eq_fir import F0
 class FakeXiao:
     def __init__(self):
         self.firs, self.applied, self.saved, self.refuse, self.log = {}, {"input": 2}, None, "", []
+        self.presets = {}
 
     def status(self):
         s = self.applied
@@ -39,13 +40,24 @@ class FakeXiao:
             assert len(rq.data) == 36864
             name = path.rsplit("/", 1)[1]
             self.firs[name] = rq.data
-            a = {"name": name, "crc": f"{zlib.crc32(rq.data):08x}", "in_use": False}
+            a = {"name": name, "crc": f"{zlib.crc32(rq.data):08x}", "in_use": False, "presets": []}
         elif m == "DELETE":
             del self.firs[path.rsplit("/", 1)[1]]
             a = {}
         elif path == "/api/firs":
-            a = {"max": 16, "firs": [{"name": k, "crc": f"{zlib.crc32(v):08x}", "in_use": False}
+            a = {"max": 16, "firs": [{"name": k, "crc": f"{zlib.crc32(v):08x}", "in_use": False,
+                                      "presets": [n for n, p in self.presets.items() if p["fir"]["name"] == k]}
                                      for k, v in self.firs.items()]}
+        elif path == "/api/presets":
+            a = {"max": 12, "presets": [{"name": n, "fir": p["fir"]["name"], "eq_crc": p["eq"]["crc"]}
+                                        for n, p in self.presets.items()]}
+        elif path.startswith("/api/presets/") and m == "POST":
+            _, _, _, name, do = path.split("/")
+            if do == "store":
+                self.presets[name] = self.applied
+            else:
+                self.applied = self.presets[name] | {"input": self.applied["input"], "bypass": False}
+            a = self.status()
         elif path == "/api/settings" and m == "GET":
             a = self.applied
         elif path == "/api/settings":
@@ -83,6 +95,21 @@ def test_store(xiao, tmp_path, capsys):
     assert fl.main(["--forget", "one"]) == 0 and list(xiao.firs) == ["two"]
 
 
+def test_presets(xiao, tmp_path, capsys):
+    np.save(tmp_path / "h.npy", fc.example_filter(600, 100))
+    f = str(tmp_path / "h.npy")
+    assert fl.main([f, "--store", "one", "--preset", "A"]) == 0
+    assert fl.main([f, "--store", "two", "--preset", "B"]) == 0
+    assert fl.main(["--play", "A"]) == 0 and xiao.applied["fir"]["name"] == "one"
+    assert xiao.log[-1] == ("POST", "/api/presets/A/apply")
+    capsys.readouterr()
+    assert fl.main(["--stored"]) == 0
+    out = capsys.readouterr().out
+    assert "2 of 12 presets" in out and out.count("in use") == 2
+    xiao.refuse = "/api/presets/"
+    assert fl.main(["--play", "A"]) == 1
+
+
 def test_refusals(xiao, tmp_path, capsys):
     np.save(tmp_path / "h.npy", fc.example_filter(600, 100))
     f = str(tmp_path / "h.npy")
@@ -90,7 +117,9 @@ def test_refusals(xiao, tmp_path, capsys):
     assert fl.main([f, "--store", "one"]) == 1 and "in use" in capsys.readouterr().out
     assert xiao.applied == {"input": 2}
     for bad in (["--store", "one"], [f, "--store", "one", "--tap", "fir"], [f, "--save"],
-                [f, "--store", "one", "--port", "COM5"]):
+                [f, "--store", "one", "--port", "COM5"], [f, "--preset", "A"], ["--play", ""],
+                [f, "--store", "one", "--preset", "a b"], ["--play", "A", "--preamp", "-6"], ["--play", "A", "--tap", "dry"],
+                [f, "--play", "A"]):
         with pytest.raises(SystemExit):
             fl.main(bad)
 

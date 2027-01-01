@@ -11,57 +11,61 @@
   <h1>FPGA EQ</h1>
 </header>
 
-<p id="message" class="message" hidden></p>
+<p id="message" class="message" role="alert" hidden></p>
 
 <main id="status-page">
   <section class="fpga">
     <h2>Input</h2>
     <p class="note stale-note" hidden></p>
-    <div class="choices" id="inputs">
+    <div class="choices thirds" id="inputs">
       <button type="button" data-input="1">Optical</button>
       <button type="button" data-input="2">Coax</button>
       <button type="button" data-input="3">Test source</button>
     </div>
     <dl>
       <dt>Receiver</dt><dd id="rx">–</dd>
-      <dt>Output</dt><dd id="muted">–</dd>
       <dt>Activity</dt><dd id="activity">–</dd>
       <dt>S/PDIF errors</dt><dd id="errors">–</dd>
     </dl>
-  </section>
-
-  <section class="fpga">
-    <h2>EQ</h2>
-    <p class="note stale-note" hidden></p>
-    <div class="choices">
-      <button type="button" id="bypass">–</button>
+    <h2 class="next">Output</h2>
+    <div class="choices thirds">
       <button type="button" id="mute">–</button>
     </div>
     <dl>
-      <dt>FIR</dt><dd id="fir">–</dd>
-      <dt>EQ</dt><dd id="eq-kind">–</dd>
-      <dt>Active bank</dt><dd id="eq-bank">–</dd>
-      <dt>Upload CRC</dt><dd id="eq-crc">–</dd>
-      <dt>Commits</dt><dd id="eq-commits">–</dd>
+      <dt>Sound</dt><dd id="muted">–</dd>
     </dl>
+  </section>
+
+  <section>
+    <h2>Filter sets</h2>
+    <p id="sets-none" class="note" hidden></p>
+    <div class="store">
+      <div class="row first"><button type="button" id="bypass">–</button></div>
+      <ul id="set-list"></ul>
+    </div>
+    <p class="note footer">A set is a FIR and an EQ, made on the PC. Choosing one plays it at once, with the
+      bypass off; Save keeps it for the next power-up. Bypass skips the filters and their delay, at full level.</p>
   </section>
 
   <section id="settings">
     <h2>Settings</h2>
-    <div class="choices">
-      <button type="button" id="save">Save</button>
+    <div class="choices quarters">
+      <button type="button" id="save" data-no-fpga>Save</button>
       <button type="button" id="restore">Restore</button>
-      <a class="button" id="export" href="/api/settings" download="fpga-eq-settings.json">Export</a>
+      <a class="button" id="export" href="/api/backup" download="fpga-eq-backup.eqb">Export</a>
       <button type="button" id="import">Import</button>
-      <input type="file" id="import-file" accept=".json,application/json" hidden>
+      <input type="file" id="import-file" accept=".eqb" hidden>
     </div>
     <dl>
-      <dt>Applied</dt><dd id="set-applied">–</dd>
+      <dt>Input</dt><dd id="set-input">–</dd>
+      <dt>Filter set</dt><dd id="set-name">–</dd>
+      <dt>FIR</dt><dd id="set-fir">–</dd>
+      <dt>EQ</dt><dd id="set-eq">–</dd>
       <dt>Saved</dt><dd id="set-saved">–</dd>
       <dt>In the FPGA</dt><dd id="set-fpga">–</dd>
     </dl>
-    <p class="note footer">Input, bypass, FIR and EQ. After a power-up the box plays the saved settings,
-      after a lock loss the applied ones; it stays muted until they are back.</p>
+    <p class="note footer">After a power-up the box plays what is saved, after a lock loss what was chosen
+      last; it stays muted until that is back. Export and Import: all sets and what is saved.</p>
   </section>
 
   <section>
@@ -104,11 +108,50 @@
         <dt>PLL</dt><dd id="sens-pll">–</dd>
         <dt>Frames</dt><dd id="frames">–</dd>
         <dt>Commands</dt><dd id="commands">–</dd>
+        <dt>EQ commits</dt><dd id="eq-commits">–</dd>
+        <dt>Slot 0</dt><dd id="slot-0">–</dd>
+        <dt>Slot 1</dt><dd id="slot-1">–</dd>
       </dl>
     </div>
     <p class="note footer">Rails: average of the last second (lowest–highest). The onboard
       clock (the USB chip's) is measured against the external 50 MHz oscillator, which
       clocks the FPGA.</p>
+  </section>
+</main>
+
+<main id="set-page" hidden>
+  <section>
+    <div class="choices"><a class="button" href="/">‹ Back</a></div>
+    <h2><span id="set-title"></span> <span id="set-state" class="note"></span></h2>
+    <div class="choices">
+      <button type="button" id="set-apply">Apply</button>
+      <button type="button" id="set-disable" data-set="0">Disable</button>
+    </div>
+    <p id="set-note" class="note" hidden></p>
+    <div id="set-view">
+      <dl>
+        <dt>FIR</dt><dd id="view-fir">–</dd>
+        <dt>EQ</dt><dd id="view-eq">–</dd>
+        <dt>Preamp</dt><dd id="view-preamp">–</dd>
+        <dt>Filter delay</dt><dd id="view-delay">–</dd>
+      </dl>
+      <div id="set-curve"></div>
+      <div id="set-bands" class="bands"></div>
+      <div id="set-change">
+        <form id="set-rename" class="change">
+          <button type="submit" id="set-rename-button" data-no-fpga>Rename</button>
+          <input type="text" id="set-new-name" aria-label="New name" placeholder="New name" required
+            maxlength="24" pattern="[A-Za-z0-9_\-]+" title="Letters, digits, - and _"
+            autocomplete="off" autocapitalize="off" spellcheck="false">
+        </form>
+        <div class="change">
+          <button type="button" id="set-delete" data-no-fpga>Delete</button>
+          <span id="set-in-use" class="note">Chosen or saved, so it can't be deleted.</span>
+        </div>
+      </div>
+    </div>
+    <p class="note footer">The curves are what the set does, FIR and EQ together. Level: without the preamp. Delay: how much later
+      (+) or earlier (−) a frequency comes relative to the filter delay.</p>
   </section>
 </main>
 
@@ -121,6 +164,7 @@
   </section>
 </main>
 
+<script src="/sets.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

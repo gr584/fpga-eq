@@ -1,5 +1,5 @@
 :root {
-  --page: 107rem; /* four cards of 26rem */
+  --page: 80rem; /* three cards of 26rem, also on a wider screen */
   --bg: #f6f7f9;
   --card: #ffffff;
   --text: #1d2330;
@@ -10,6 +10,8 @@
   --ok: #1f8a4c;
   --warn: #b25e00;
   --bad: #c0352b;
+  --left: #2a78d6; /* the two channels' curves, told apart also by the colour-blind, in both modes */
+  --right: #eb6834;
   color-scheme: light dark;
 }
 
@@ -48,6 +50,7 @@ header {
 
 h1 { font-size: 1.4rem; margin: 0; }
 h2 { font-size: 1rem; margin: 0 0 0.75rem; }
+h2.next { margin-top: 1.25rem; } /* a second part in the same card */
 .note { margin: 0; color: var(--muted); }
 .footer { margin-top: auto; padding-top: 0.75rem; } /* any card's: at its bottom */
 
@@ -69,6 +72,10 @@ section {
 }
 
 .message {
+  position: sticky; /* seen wherever the button is that caused it */
+  top: 0.5rem;
+  z-index: 1;
+  background: var(--card);
   max-width: var(--page);
   margin: 0 auto 1rem;
   padding: 0.6rem 0.8rem;
@@ -78,9 +85,64 @@ section {
 }
 
 .choices { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.75rem; }
-/* equal widths, filling the card */
-#inputs { display: grid; grid-template-columns: repeat(3, 1fr); }
-#inputs button { padding-inline: 0.25rem; } /* the longest label on one line on a phone */
+/* buttons of equal widths, filling the card */
+.thirds, .quarters { display: grid; grid-template-columns: repeat(3, 1fr); }
+.quarters { grid-template-columns: repeat(4, 1fr); }
+.thirds > *, .quarters > * { padding-inline: 0.25rem; text-align: center; } /* one line on a phone */
+
+/* the filter sets: a row each: what it does now, its button, and View */
+.store { margin-bottom: 0.75rem; }
+.store ul { list-style: none; margin: 0; padding: 0; }
+.store li { padding: 0.35rem 0; border-top: 1px solid var(--line); }
+.store .first { padding-bottom: 0.35rem; }
+.store .first button { grid-column: 2; } /* in line with the sets' */
+.store .row { display: grid; grid-template-columns: 4rem 1fr 4.25rem; align-items: center; gap: 0.5rem; }
+.store .row :is(button, .button) { text-align: center; padding-inline: 0.25rem; overflow-wrap: anywhere; }
+.store .note { font-size: 0.87rem; }
+.store .note.ok, #set-state.ok { color: var(--ok); }
+button.chosen { border-color: var(--accent); } /* chosen, but the bypass is on */
+
+/* the page of one set */
+#set-state { margin-left: 0.5rem; font-size: 0.94rem; font-weight: normal; }
+#set-page :is(button, .button) { flex: none; width: 7.5rem; text-align: center; }
+#set-view > * + * { margin-top: 1.25rem; }
+#set-curve { min-height: 480px; } /* nothing jumps much when the curves come */
+#set-curve > * + * { margin-top: 1.25rem; }
+.curve h3 { margin: 0 0 0.4rem; font-size: 0.87rem; }
+.change { display: flex; align-items: center; gap: 0.5rem; }
+.change + .change { margin-top: 0.75rem; }
+.change input { flex: 1; min-width: 0; max-width: 20rem; }
+.bands { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(20rem, 100%), 1fr)); gap: 1.25rem 3rem; align-items: start; }
+
+.curve { position: relative; }
+.curve svg { display: block; width: 100%; touch-action: pan-y; }
+.curve svg:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.curve text { fill: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+.curve .grid { stroke: var(--line); stroke-width: 1; }
+.curve .zero, .curve .cross { stroke: var(--muted); stroke-width: 1; }
+.curve path { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve circle { stroke: var(--card); stroke-width: 2; }
+.legend { display: flex; flex-wrap: wrap; gap: 0.25rem 1rem; font-size: 0.87rem; color: var(--muted); }
+.key { display: inline-block; width: 1rem; height: 0; margin-right: 0.4rem; border-top: 2px solid; vertical-align: middle; }
+.tip {
+  position: absolute;
+  top: 1.9rem; /* below the title */
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--card);
+  font-size: 0.87rem;
+  white-space: nowrap;
+  pointer-events: none;
+}
+
+table { width: 100%; border-collapse: collapse; font-size: 0.87rem; font-variant-numeric: tabular-nums; }
+th { font-weight: normal; color: var(--muted); text-align: left; }
+th, td { padding: 0.2rem 0.5rem 0.2rem 0; }
+tr > :nth-child(n + 2) { text-align: right; }
+tr > :last-child { padding-right: 0; }
+caption { padding-bottom: 0.25rem; text-align: left; font-weight: 600; }
+tr.off { color: var(--muted); }
 
 a { color: var(--accent); }
 
@@ -94,8 +156,17 @@ button, .button {
   cursor: pointer;
 }
 .button { display: inline-block; text-decoration: none; }
+input[type="text"] {
+  font: inherit;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: transparent;
+  color: var(--text);
+}
 button:hover, .button:hover { border-color: var(--accent); }
-button:disabled { opacity: 0.5; cursor: wait; }
+button:disabled, button[aria-disabled="true"] { opacity: 0.5; cursor: wait; }
+button[data-off] { cursor: not-allowed; }
 .button.disabled { opacity: 0.5; pointer-events: none; }
 button.on { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
 

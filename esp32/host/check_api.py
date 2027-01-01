@@ -395,11 +395,12 @@ TESTS = ("check-api-1", "check-api-2")
 
 
 def forget_tests(api: "Api") -> None:
-    for name in (*TESTS, "check-api-3"):
+    """The presets first: they hold the filters."""
+    for name, kind in [(n, k) for k in ("presets", "firs") for n in (*TESTS, "check-api-3")]:
         why = ""
         for _ in range(5):
             try:
-                code, ans = api.call("DELETE", f"/api/firs/{name}")
+                code, ans = api.call("DELETE", f"/api/{kind}/{name}")
                 if code in (200, 404):
                     break
                 why = f"HTTP {code}: {ans.get('error')}"
@@ -407,7 +408,7 @@ def forget_tests(api: "Api") -> None:
                 why = f"{type(e).__name__}: {e}"
             time.sleep(1.0)
         else:
-            check(False, f"the test filter {name} is still in the XIAO: {why}")
+            check(False, f"{name} is still in the XIAO's {kind}: {why}")
 
 
 def check_firs(api: "Api") -> None:
@@ -424,7 +425,7 @@ def check_firs(api: "Api") -> None:
         t = time.monotonic()
         code, ans = store(api, name, data)
         crc = f"{zlib.crc32(data):08x}"
-        check(code == 200 and ans == {"name": name, "crc": crc, "in_use": False},
+        check(code == 200 and ans == {"name": name, "crc": crc, "in_use": False, "presets": []},
               f"PUT /api/firs/{name} in {time.monotonic() - t:.1f} s: {ans}")
         refs.append({"name": name, "crc": crc})
     check(set(TESTS) <= set(names()), "  both are in the list")
@@ -482,6 +483,73 @@ def check_firs(api: "Api") -> None:
     check(code == 200 and TESTS[1] not in names(), "deleted, now that it is not used")
     code, _ = api.call("GET", f"/api/firs/{TESTS[1]}")
     check(code == 404, "  and gone (404)")
+
+
+def check_presets(api: "Api") -> None:
+    code, ans = api.call("GET", "/api/presets")
+    check(code == 200, f"GET /api/presets: {len(ans['presets'])} of {ans['max']} stored: {ans['presets']}")
+    if len(ans["presets"]) + 2 > ans["max"] or len(api.call("GET", "/api/firs")[1]["firs"]) + 1 > 16:
+        check(False, "not tested: no room for two presets and a FIR")
+        return
+    before = ans["presets"]
+    get = lambda: [p for p in api.call("GET", "/api/presets")[1]["presets"] if p not in before]    # noqa: E731
+    forget_tests(api)
+    one, two = TESTS
+    data = test_fir(3)
+    code, ref = store(api, one, data)
+    ref = {k: ref[k] for k in ("name", "crc")}
+    a, b = example(3.0, fir=ref), example(-4.0)
+    code, st = api.call("PUT", "/api/settings", a)
+    saved = st["settings"]["saved"], api.call("GET", "/api/settings")[1]
+    code, ans = api.call("POST", f"/api/presets/{one}/store")
+    info = {"name": one, "fir": one, "eq_crc": a["eq"]["crc"]}
+    check(code == 200 and get() == [info], f"the applied FIR and EQ stored as a preset: {code} {get()}")
+    code, ans = api.call("PUT", f"/api/presets/{two}", b)
+    check(code == 200 and get() == [info, {"name": two, "fir": None, "eq_crc": b["eq"]["crc"]}],
+          "another one from a file, an EQ alone")
+    check((api.call("GET", "/api/status")[1]["settings"]["saved"], api.call("GET", "/api/settings")[1]) == saved,
+          "  what plays and what is saved stay as they were")
+    check(api.call("GET", f"/api/presets/{one}")[1] == a, "  GET gives the first one as a settings file")
+
+    for name, want in ((two, b), (one, a), (two, b)):
+        t = time.monotonic()
+        code, st = api.call("POST", f"/api/presets/{name}/apply")
+        check(code == 200 and plays(st["fpga"], want) and st["settings"]["fpga_differs"] == [],
+              f"played: {name}, in {time.monotonic() - t:.2f} s {st.get('error', '')}")
+    api.call("PUT", "/api/bypass", {"bypass": True})
+    settle(api)
+    api.call("PUT", "/api/input", {"input": 3})
+    api.call("PUT", "/api/mute", {"mute": True})
+    code, st = api.call("POST", f"/api/presets/{one}/apply")
+    check(code == 200 and plays(st["fpga"], a | {"input": 3}) and st["settings"]["input"] == 1
+          and st["fpga"]["mute"]["on"], "  one switches the bypass off, and leaves the input and the mute alone")
+    api.call("PUT", "/api/mute", {"mute": False})
+    settle(api)
+
+    code, st = api.call("POST", f"/api/presets/{two}/apply")     # so that only the preset holds the FIR
+    for method, raw, what in (("DELETE", None, "deleted"), ("PUT", test_fir(4), "replaced")):
+        code, ans = api.call(method, f"/api/firs/{one}", raw=raw)
+        check(code == 409 and one in ans["error"], f"  a preset's FIR can't be {what} (409): {ans.get('error')}")
+    firs = {x["name"]: x for x in api.call("GET", "/api/firs")[1]["firs"]}
+    check(firs[one]["presets"] == [one] and not firs[one]["in_use"], "  and its list says why")
+    code, ans = api.call("PUT", f"/api/presets/{one}", b)
+    check(code == 200 and get()[0] == {"name": one, "fir": None, "eq_crc": b["eq"]["crc"]}, "a preset replaced")
+    check(api.call("DELETE", f"/api/firs/{one}")[0] == 200, "  and its FIR is free again")
+
+    for what, method, path, body, codes in (
+            ("a name with a dot", "PUT", "a.b", b, (400,)), ("a name too long", "PUT", "x" * 25, b, (400,)),
+            ("a FIR that is not there", "PUT", "check-api-3", a, (400,)), ("no settings", "PUT", "check-api-3", {}, (400,)),
+            ("the plain input", "PUT", "check-api-3", b | {"eq": None, "bypass": True}, (409,)),
+            ("one that is not there, played", "POST", "check-api-3/apply", None, (404,)),
+            ("another word", "POST", f"{one}/play", None, (404,)), ("no name", "POST", "/apply", None, (404,)),
+            ("one that is not there, deleted", "DELETE", "check-api-3", None, (404,)),
+            ("one that is not there, read", "GET", "check-api-3", None, (404,))):
+        code, ans = api.call(method, f"/api/presets/{path}", body)
+        check(code in codes and "error" in ans, f"  refused: {what}: {code} {ans.get('error')}")
+    check(len(get()) == 2, "  and nothing of it is stored")
+    for name in TESTS:
+        check(api.call("DELETE", f"/api/presets/{name}")[0] == 200, f"  {name} deleted")
+    check(get() == [], "  the presets are as before")
 
 
 def check_settings(api: Api) -> None:
@@ -771,6 +839,7 @@ def main() -> int:
         compare_record(api)   # again, with non-zero counters, CRC and bank
         check_settings(api)
         check_firs(api)
+        check_presets(api)
         if args.flash:
             check_flash(api)
         if args.lock_test:

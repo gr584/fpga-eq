@@ -100,6 +100,8 @@ void settings_note_mute(bool on);
 esp_err_t settings_apply(const settings_t *s, char why[SETTINGS_WHY]);
 /* Only its EQ: the FPGA's input stays, also the test source, and the FIR. */
 esp_err_t settings_apply_eq(const settings_eq_t *eq, char why[SETTINGS_WHY]);
+/* Its FIR and EQ (a preset's); the FPGA's input stays, also the test source. */
+esp_err_t settings_apply_sound(const settings_t *s, char why[SETTINGS_WHY]);
 /* The saved settings; ESP_ERR_NOT_FOUND if there are none. */
 esp_err_t settings_restore(char why[SETTINGS_WHY]);
 /* Write the applied settings to the flash, if it has others. */
@@ -113,11 +115,18 @@ bool settings_uses_fir(const char *name, const uint32_t *crc);
 /* The storage partition can be used. */
 bool settings_storage_ok(void);
 
+/* A copy of the applied settings. */
+void settings_applied(settings_t *out);
+/* Check the EQ and FIR of settings that did not come as JSON (needed: the EQ's words, crc and warm, the
+ * FIR's name and crc) and fill in the rest. */
+bool settings_complete(settings_t *s, char why[SETTINGS_WHY]);
+
 /* Leave the FPGA alone after a reset for so long (0: no longer), for tests. */
 void settings_pause(uint32_t seconds);
 
 /* As JSON: the file that Export gives and Import takes. NULL: no memory. */
 cJSON *settings_json(void);
+cJSON *settings_to_json(const settings_t *s);
 /* false, and the reason: not usable. */
 bool settings_parse(const cJSON *json, settings_t *out, char why[SETTINGS_WHY]);
 bool settings_parse_eq(const cJSON *json, settings_eq_t *out, char why[SETTINGS_WHY]);

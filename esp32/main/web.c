@@ -14,9 +14,15 @@
  *   PUT  /api/mute             {"mute": true|false}: silences the output, with a short fade
  *   GET  /api/firs             the stored FIR filters (firs.h): names, checksums, whether in use
  *   PUT  /api/firs/<name>      stores one; body: the 9,216 words of its upload, little-endian.
- *                              409 if the settings use another one of this name
+ *                              409 if the settings or a preset use another one of this name
  *   GET  /api/firs/<name>      its words back
- *   DELETE /api/firs/<name>    409 if the settings use it
+ *   DELETE /api/firs/<name>    409 if the settings or a preset use it
+ *   GET  /api/presets          the stored presets (presets.h): name, FIR, the EQ's checksum
+ *   POST /api/presets/<name>/apply   plays one: its FIR and EQ, the bypass off
+ *   POST /api/presets/<name>/store   stores the applied FIR and EQ under this name
+ *   GET  /api/presets/<name>   one as a settings file (with the applied input)
+ *   PUT  /api/presets/<name>   stores the FIR and EQ of such a file, without playing them
+ *   DELETE /api/presets/<name>
  *   GET  /api/settings         the applied input, bypass, FIR and EQ (settings.h): the export file
  *   PUT  /api/settings         such a file: checked whole, then applied
  *   PUT  /api/eq               its "eq" object alone
@@ -29,8 +35,8 @@
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
  *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
- *   GET  /, /events            the page; its script shows the part for the address
- *   GET  /app.js, /style.css
+ *   GET  /, /events, /set       the page; its script shows the part for the address
+ *   GET  /app.js, /sets.js, /style.css
  *
  * A changing request answers with the status once a record newer than the command
  * shows the change: 200; 409 if the FPGA did not apply it; 504 if no record came.
@@ -58,6 +64,7 @@
 #include "mdns.h"
 #include "monitor.h"
 #include "ota.h"
+#include "presets.h"
 #include "sdkconfig.h"
 #include "settings.h"
 #include "wifi.h"
@@ -990,7 +997,8 @@ static esp_err_t refuse(httpd_req_t *req, size_t left, const char *status, const
 
 /* ---- stored FIRs ------------------------------------------------------------------------ */
 
-static cJSON *fir_json(const fir_info_t *fir)
+/* presets: the n stored ones */
+static cJSON *fir_json(const fir_info_t *fir, const preset_info_t *presets, int n)
 {
     char crc[9];
     snprintf(crc, sizeof crc, "%08lx", (unsigned long)fir->crc);
@@ -1000,22 +1008,32 @@ static cJSON *fir_json(const fir_info_t *fir)
     settings_begin();
     cJSON_AddBoolToObject(o, "in_use", settings_uses_fir(fir->name, NULL));
     settings_end();
+    cJSON *by = cJSON_AddArrayToObject(o, "presets");
+    for (int i = 0; i < n; i++) {
+        if (!strcmp(presets[i].fir, fir->name)) {
+            cJSON_AddItemToArray(by, cJSON_CreateString(presets[i].name));
+        }
+    }
     return o;
 }
 
 static esp_err_t get_firs(httpd_req_t *req)
 {
     fir_info_t *all = malloc(FIRS_MAX * sizeof *all);
-    if (!all) {
+    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
+    if (!all || !presets) {
+        free(all);
+        free(presets);
         return httpd_resp_send_500(req);
     }
-    const int n = firs_list(all);
+    const int n = firs_list(all), n_presets = presets_list(presets);
     cJSON *o = cJSON_CreateObject();
     cJSON *list = cJSON_AddArrayToObject(o, "firs");
     for (int i = 0; i < n; i++) {
-        cJSON_AddItemToArray(list, fir_json(&all[i]));
+        cJSON_AddItemToArray(list, fir_json(&all[i], presets, n_presets));
     }
     free(all);
+    free(presets);
     cJSON_AddNumberToObject(o, "max", FIRS_MAX);
     return send_json(req, "200 OK", o);
 }
@@ -1089,9 +1107,21 @@ static esp_err_t put_fir(httpd_req_t *req)
     free(buf);
     fir_info_t info;
     const char *status = "400 Bad Request";
-    if (ok && firs_finish(w, name, &info, why)) {
+    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
+    const int n_presets = presets ? presets_list(presets) : 0;
+    if (ok && !presets) {
+        ok = false;
+        status = "500 Internal Server Error";
+        strcpy(why, "out of memory");
+    } else if (ok && firs_finish(w, name, &info, why)) {
+        const int by = presets_use_fir(presets, n_presets, name, &info.crc);
         settings_begin();                           /* nobody starts to use it meanwhile */
-        if (settings_uses_fir(name, &info.crc)) {
+        if (by >= 0) {
+            ok = false;
+            status = "409 Conflict";
+            snprintf(why, sizeof why, "the preset \"%s\" uses another \"%s\": store it under a new name",
+                     presets[by].name, name);
+        } else if (settings_uses_fir(name, &info.crc)) {
             ok = false;
             status = "409 Conflict";
             snprintf(why, sizeof why, "the applied or saved settings use another \"%s\": store it under a new name", name);
@@ -1105,12 +1135,15 @@ static esp_err_t put_fir(httpd_req_t *req)
     if (!ok) {
         firs_drop(w);
         free(w);
+        free(presets);
         ESP_LOGW(TAG, "FIR refused: %s", why);
         return refuse(req, left, status, why);
     }
     free(w);
+    cJSON *answer = fir_json(&info, presets, n_presets);
+    free(presets);
     ESP_LOGI(TAG, "FIR \"%s\" stored", name);
-    return send_json(req, "200 OK", fir_json(&info));
+    return send_json(req, "200 OK", answer);
 }
 
 static esp_err_t get_fir(httpd_req_t *req)
@@ -1144,6 +1177,18 @@ static esp_err_t delete_fir(httpd_req_t *req)
     if (!firs_name_ok(name)) {
         return send_error(req, "404 Not Found", "there is no such FIR");
     }
+    preset_info_t *presets = malloc(PRESETS_MAX * sizeof *presets);
+    if (!presets) {
+        return httpd_resp_send_500(req);
+    }
+    const int by = presets_use_fir(presets, presets_list(presets), name, NULL);
+    if (by >= 0) {
+        snprintf(why, sizeof why, "the preset \"%s\" uses this FIR", presets[by].name);
+    }
+    free(presets);
+    if (by >= 0) {
+        return send_error(req, "409 Conflict", why);
+    }
     settings_begin();
     const bool used = settings_uses_fir(name, NULL);
     const bool ok = !used && firs_delete(name, why);
@@ -1152,6 +1197,152 @@ static esp_err_t delete_fir(httpd_req_t *req)
         return send_error(req, "409 Conflict", "the applied or saved settings use this FIR");
     }
     return ok ? get_firs(req) : send_error(req, "404 Not Found", why);
+}
+
+/* ---- presets ----------------------------------------------------------------------------- */
+
+#define PRESET_URI "/api/presets/"
+
+static esp_err_t get_presets(httpd_req_t *req)
+{
+    preset_info_t *all = malloc(PRESETS_MAX * sizeof *all);
+    if (!all) {
+        return httpd_resp_send_500(req);
+    }
+    const int n = presets_list(all);
+    cJSON *o = cJSON_CreateObject();
+    cJSON *list = cJSON_AddArrayToObject(o, "presets");
+    for (int i = 0; i < n; i++) {
+        char crc[9];
+        cJSON *p = cJSON_CreateObject();
+        cJSON_AddStringToObject(p, "name", all[i].name);
+        if (all[i].fir[0]) {
+            cJSON_AddStringToObject(p, "fir", all[i].fir);
+        } else {
+            cJSON_AddNullToObject(p, "fir");
+        }
+        snprintf(crc, sizeof crc, "%08lx", (unsigned long)all[i].eq_crc);
+        cJSON_AddStringToObject(p, "eq_crc", crc);
+        cJSON_AddItemToArray(list, p);
+    }
+    free(all);
+    cJSON_AddNumberToObject(o, "max", PRESETS_MAX);
+    return send_json(req, "200 OK", o);
+}
+
+/* The name in /api/presets/<name>, or /<name><tail>; false: it is none. */
+static bool preset_name(const httpd_req_t *req, const char *tail, char out[PRESETS_NAME_MAX + 1])
+{
+    const char *name = req->uri + strlen(PRESET_URI);
+    const size_t all = strlen(name), end = strlen(tail);
+    if (all <= end || all - end > PRESETS_NAME_MAX || strcmp(&name[all - end], tail)) {
+        return false;
+    }
+    memcpy(out, name, all - end);
+    out[all - end] = '\0';
+    return firs_name_ok(out);
+}
+
+/* Store s under this name, and answer with the list. */
+static esp_err_t store_preset(httpd_req_t *req, const char *name, const settings_t *s)
+{
+    char why[SETTINGS_WHY] = "";
+    if (!s->has_eq) {
+        return send_error(req, "409 Conflict", "there is no EQ to store: the plain input needs no preset");
+    }
+    if (!settings_storage_ok()) {
+        return send_error(req, "409 Conflict", "the storage partition could not be opened");
+    }
+    preset_info_t *all = malloc(PRESETS_MAX * sizeof *all);
+    if (!all) {
+        return httpd_resp_send_500(req);
+    }
+    const int n = presets_list(all);
+    bool fits = n < PRESETS_MAX;
+    for (int i = 0; i < n; i++) {
+        fits |= !strcmp(all[i].name, name);
+    }
+    free(all);
+    if (!fits) {
+        return send_error(req, "409 Conflict", "12 presets are stored already: delete one first");
+    }
+    if (!presets_store(name, s, why)) {
+        ESP_LOGE(TAG, "preset not stored: %s", why);
+        return send_error(req, "500 Internal Server Error", why);
+    }
+    ESP_LOGI(TAG, "preset \"%s\" stored", name);
+    return get_presets(req);
+}
+
+static esp_err_t post_preset(httpd_req_t *req)
+{
+    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "";
+    const bool store = preset_name(req, "/store", name);
+    if (!store && !preset_name(req, "/apply", name)) {
+        return send_error(req, "404 Not Found",
+                          "/api/presets/<name>/apply or /store; a name has 1 to 24 letters, digits, '-' or '_'");
+    }
+    settings_t *s = malloc(sizeof *s);
+    esp_err_t res;
+    if (!s) {
+        res = httpd_resp_send_500(req);
+    } else if (store) {
+        settings_applied(s);
+        res = store_preset(req, name, s);
+    } else if (!presets_load(name, s, why)) {
+        res = send_error(req, "404 Not Found", why);
+    } else {
+        const esp_err_t err = settings_apply_sound(s, why);
+        res = answer_settings(req, err, why);
+    }
+    free(s);
+    return res;
+}
+
+static esp_err_t put_preset(httpd_req_t *req)
+{
+    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "";
+    if (!preset_name(req, "", name)) {
+        return refuse(req, req->content_len, "400 Bad Request",
+                      "a preset's name has 1 to 24 letters, digits, '-' or '_'");
+    }
+    cJSON *body = read_json(req, SETTINGS_BODY_MAX);
+    if (!body) {
+        return ESP_OK;
+    }
+    settings_t *s = malloc(sizeof *s);
+    const bool ok = s && settings_parse(body, s, why);
+    cJSON_Delete(body);
+    const esp_err_t res = !s ? httpd_resp_send_500(req)
+                          : ok ? store_preset(req, name, s) : send_error(req, "400 Bad Request", why);
+    free(s);
+    return res;
+}
+
+static esp_err_t get_preset(httpd_req_t *req)
+{
+    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "there is no such preset";
+    settings_t *s = malloc(sizeof *s);
+    esp_err_t res;
+    if (!s) {
+        res = httpd_resp_send_500(req);
+    } else if (!preset_name(req, "", name) || !presets_load(name, s, why)) {
+        res = send_error(req, "404 Not Found", why);
+    } else {
+        settings_info_t now;
+        settings_info(&now);
+        s->input = now.input;
+        res = send_json(req, "200 OK", settings_to_json(s));
+    }
+    free(s);
+    return res;
+}
+
+static esp_err_t delete_preset(httpd_req_t *req)
+{
+    char name[PRESETS_NAME_MAX + 1], why[SETTINGS_WHY] = "there is no such preset";
+    return preset_name(req, "", name) && presets_delete(name, why) ? get_presets(req)
+                                                                   : send_error(req, "404 Not Found", why);
 }
 
 /* ---- firmware update, continued ----------------------------------------------------------- */
@@ -1242,6 +1433,8 @@ extern const uint8_t index_html_start[] asm("_binary_index_html_start");
 extern const uint8_t index_html_end[] asm("_binary_index_html_end");
 extern const uint8_t app_js_start[] asm("_binary_app_js_start");
 extern const uint8_t app_js_end[] asm("_binary_app_js_end");
+extern const uint8_t sets_js_start[] asm("_binary_sets_js_start");
+extern const uint8_t sets_js_end[] asm("_binary_sets_js_end");
 extern const uint8_t style_css_start[] asm("_binary_style_css_start");
 extern const uint8_t style_css_end[] asm("_binary_style_css_end");
 
@@ -1252,7 +1445,9 @@ static const struct {
     {"/", "text/html; charset=utf-8", index_html_start, index_html_end},
     {"/index.html", "text/html; charset=utf-8", index_html_start, index_html_end},
     {"/events", "text/html; charset=utf-8", index_html_start, index_html_end},
+    {"/set", "text/html; charset=utf-8", index_html_start, index_html_end},     /* ?id=... */
     {"/app.js", "text/javascript; charset=utf-8", app_js_start, app_js_end},
+    {"/sets.js", "text/javascript; charset=utf-8", sets_js_start, sets_js_end},
     {"/style.css", "text/css; charset=utf-8", style_css_start, style_css_end},
 };
 
@@ -1295,7 +1490,7 @@ void web_start(void)
 {
     httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
     cfg.uri_match_fn = httpd_uri_match_wildcard;
-    cfg.max_uri_handlers = 24;
+    cfg.max_uri_handlers = 32;
     cfg.stack_size = 8192;
     cfg.lru_purge_enable = true;
 
@@ -1318,6 +1513,11 @@ void web_start(void)
         {.uri = "/api/firs/*", .method = HTTP_PUT, .handler = put_fir},
         {.uri = "/api/firs/*", .method = HTTP_GET, .handler = get_fir},
         {.uri = "/api/firs/*", .method = HTTP_DELETE, .handler = delete_fir},
+        {.uri = "/api/presets", .method = HTTP_GET, .handler = get_presets},
+        {.uri = PRESET_URI "*", .method = HTTP_POST, .handler = post_preset},
+        {.uri = PRESET_URI "*", .method = HTTP_PUT, .handler = put_preset},
+        {.uri = PRESET_URI "*", .method = HTTP_GET, .handler = get_preset},
+        {.uri = PRESET_URI "*", .method = HTTP_DELETE, .handler = delete_preset},
         {.uri = "/api/ota", .method = HTTP_POST, .handler = post_ota},
 #if CONFIG_EQ_DEBUG_API
         {.uri = "/api/debug/record", .method = HTTP_GET, .handler = get_debug_record},

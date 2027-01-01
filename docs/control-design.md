@@ -120,7 +120,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 ## 3. Link to the FPGA
 
 - **UART, 8N1, 1 Mbaud** (our choice; generic `G_BAUD`). Traffic is small: a status
-  record is 235 bytes every 21.3 ms (about 11 kB/s), a full biquad bank for both channels
+  record is 239 bytes every 21.3 ms (about 11 kB/s), a full biquad bank for both channels
   4 KB as data (1026 frames: 72 ms), the 8,192-tap stereo FIR 36 KB as data, 64.5 KB
   of 7-byte commands (9,218 frames: 0.645 s; [eq-fir-design.md](eq-fir-design.md#7-commands)).
   Both FPGA ports run at **one** baud rate: one
@@ -132,7 +132,7 @@ dividers, so no pad is left for its reset, which is optional in ESP-IDF
 - **Same framing as the USB link**
   ([uart-link.md](uart-link.md#commands)): commands are 7 bytes,
   `5A cmd d0 d1 d2 d3 chk`; the FPGA sends `A5 5A type seq len payload crc` packets,
-  status records only (format 11),
+  status records only (format 12),
   the same bytes to both ports. One parser, one test suite, and
   `host/selftest_proto.py` can talk to either port.
 - **Status on request:** the FPGA sends a record every 21.3 ms anyway (every 85 ms until
@@ -214,12 +214,12 @@ The first commit after a reset must use clear. The FIR's `H`, `J`, `Z` and the p
   crossfades too. The XIAO picks the warm-up from the new filters' slowest pole
   (`model.eq_iir.warm_code()`) and a fade of about 20 ms: a preset switch then deviates
   by −104 dBFS from the ideal transition, against −19 dBFS for a switch with clear and
-  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 84 b3):
+  no warm-up. While a change runs, `A`, `X` and `Y` are rejected (status byte 88 b3):
   the XIAO waits for it to end.
 - **Preamp:** no command of its own. It is the gain word in the bank (word 5 of stage 0
   per channel; unity 2^44), applied after the cascade, whose nodes have +24 dB of
   headroom.
-- **Status record** (format 11): bypass, active bank, "upload open", the active
+- **Status record** (format 12): bypass, active bank, "upload open", the active
   bank's CRC, a commit counter, the EQ's kind and size and "change running" (bytes 75..84),
   and the existing counters for accepted and rejected commands. From the CRC the XIAO knows whether the FPGA holds the preset it expects,
   including after an FPGA reset or a new bitstream (then the CRC reads 0, and it
@@ -387,8 +387,15 @@ room the XIAO is the only connection, so it must keep the FIR too.
 - **Tested** on the board: `esp32/host/check_api.py --flash --lock-test`, and
   [host/fir_store_bench.py](../host/fir_store_bench.py): after a lock loss the sound through the restored FIR, EQ and gain
   equals the model bit for bit, for both banks.
-- **Not built** of the plan's F11: named presets, the level check on the XIAO (the PC tool does it), WAV files sent to
-  the XIAO, the response plot. The page shows the filter's name, but has no list of them yet.
+- **On the page:** the card "FIR filters" lists them with what uses each, and deletes the unused ones.
+- **Not built** of the plan's F11: the level check on the XIAO (the PC tool does it), WAV files sent to
+  the XIAO, the response plot.
+
+### Presets
+
+Replaced before they reached the box: [filter-sets.md](filter-sets.md) (2026-12-31, designed, not built) makes
+a FIR and its EQ one **filter set**, with two sets loaded in the FPGA at a time. It also replaces
+"Stored FIRs" above, the settings file with an EQ in it, and the page's cards for them.
 
 ## 6. HTTP API
 
@@ -407,7 +414,7 @@ requests; the exact fields are in [esp32/README.md](../esp32/README.md#api).
 | `GET /api/eq/response?points=N` | the quantized coefficients and the response they give, for the plot |
 | `PUT /api/bypass`, `PUT /api/preamp` | bypass on / off (after an FPGA reset, off only once an EQ has been uploaded); gain in dB |
 | `PUT /api/mute` | mute on / off (built 2026-12-26) |
-| `GET /api/presets`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply` | stored presets |
+| `GET /api/presets`, `GET`, `PUT`, `DELETE /api/presets/{name}`, `POST /api/presets/{name}/apply`, `/store` | the stored [presets](#presets) |
 | `GET /ws` | WebSocket: status pushed as it arrives (about 47 per s, or fewer) |
 
 Parametric settings (example):

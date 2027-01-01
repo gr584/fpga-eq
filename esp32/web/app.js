@@ -1,5 +1,5 @@
 // FPGA EQ status page: polls /api/status (and /api/events on the events page) and sends the input,
-// bypass, mute and settings commands.
+// bypass, mute and settings commands. The filter sets are in sets.js.
 "use strict";
 
 const POLL_MS = 1000;
@@ -259,14 +259,17 @@ function renderSensors(s) {
           wd === null || (wd >= 32.5e6 && wd <= 97.5e6) ? "" : "bad");
 }
 
-// The settings: what was last applied, whether it is saved, and whether the FPGA plays it. What the
+// The settings: what was chosen last, whether it is saved, and whether the FPGA plays it. What the
 // FPGA has is unknown while its records are old.
-const DIFFERENCES = { input: "input", bypass: "bypass", eq: "EQ", fir: "FIR" };
+const DIFFERENCES = { input: "input", bypass: "bypass", set: "filter set" };
 
 function renderSettings(s) {
   const n = s.settings, known = s.fpga !== null && !s.link.stale;
-  setText("set-applied", `${n.input === 2 ? "coax" : "optical"}, ` +
-          (n.fir === null ? "" : `FIR ${n.fir}, `) + (n.eq_crc === null ? "no EQ" : `EQ ${n.eq_crc}, bypass ${n.bypass ? "on" : "off"}`));
+  setText("set-input", n.input === 2 ? "coax" : "optical");
+  setText("set-name", setName(n.set) + (n.bypass ? ", bypass on" : ""));
+  const set = findSet(n.set);
+  setText("set-fir", set ? set.fir : "–");
+  setText("set-eq", set ? bandsText(set) : "–");
   if (n.load_error !== null) setText("set-saved", `can't be used, so the box started muted: ${n.load_error}`, "bad");
   else if (!n.saved) setText("set-saved", "nothing saved yet", "warn");
   else setText("set-saved", n.unsaved_changes ? "other settings: unsaved changes" : "yes", n.unsaved_changes ? "warn" : "ok");
@@ -282,7 +285,18 @@ function renderSettings(s) {
   } else if (n.fpga_differs.length) {
     setText("set-fpga", `differs: ${n.fpga_differs.map((x) => DIFFERENCES[x] || x).join(", ")}${why}`, "warn");
   } else {
-    setText("set-fpga", `as applied${why}`, n.error ? "warn" : "ok");
+    setText("set-fpga", `as chosen${why}`, n.error ? "warn" : "ok");
+  }
+}
+
+// What the FPGA holds in its two slots, by its records. A checksum only if no set has it.
+function renderSlots(f) {
+  for (const k of [0, 1]) {
+    const slot = f && f.slots ? f.slots[k] : null;
+    if (!slot) setText(`slot-${k}`, "unknown");
+    else if (slot.crc === null) setText(`slot-${k}`, "empty");
+    else setText(`slot-${k}`, (slot.set === null ? `no set of this box (${slot.crc})` : setName(slot.set)) + (k === f.slot ? ", active" : ", ready"),
+                 slot.set === null ? "warn" : "");
   }
 }
 
@@ -305,7 +319,10 @@ function render(s) {
   renderXiao(s.xiao);
   renderMonitor(s);
   renderSensors(s);
+  current = s;
   renderSettings(s);
+  renderSlots(f);
+  markSets();
 
   // An old record says nothing about now: its values are greyed, under a note with their age,
   // and what the audio does at the moment is unknown. With no record at all (the XIAO has
@@ -321,8 +338,7 @@ function render(s) {
     b.classList.toggle("on", f !== null && Number(b.dataset.input) === f.input);
   }
   if (!f) {
-    for (const id of ["rx", "muted", "activity", "fir", "eq-kind", "eq-bank", "eq-crc", "eq-commits",
-                      "frames", "commands", "errors"]) setText(id, "unknown");
+    for (const id of ["rx", "muted", "activity", "eq-commits", "commands", "errors"]) setText(id, "unknown");
     setSwitch("bypass", "Bypass", null);
     setSwitch("mute", "Mute", null);
     return;
@@ -333,7 +349,7 @@ function render(s) {
     setText("rx", f.rx.locked ? `locked, ${rate(f.rx.rate_hz)}` : "no signal",
             f.rx.locked ? "ok" : "warn");
     // f.muted: by itself, for want of a valid input; f.mute: the button
-    setText("muted", f.mute.by_reset ? "muted until the settings are back" : f.muted ? "muted"
+    setText("muted", f.mute.by_reset ? "muted until the filter set is back" : f.muted ? "muted"
             : f.mute.on ? "muted by the Mute button" : "playing",
             f.muted || f.mute.on ? "warn" : "ok");
     setText("activity", `optical ${f.activity[0] ? "yes" : "no"}, coax ${f.activity[1] ? "yes" : "no"}`);
@@ -341,14 +357,6 @@ function render(s) {
 
   setSwitch("bypass", "Bypass", f.eq.bypass);
   setSwitch("mute", "Mute", f.mute.on);
-  // the filter ahead of the EQ, whether or not the bypass is on; its name only if the settings know it
-  const known = s.settings.fir !== null && !s.settings.fpga_differs.includes("fir");
-  setText("fir", !f.fir.taps ? "this FPGA build has none" : f.path.source === "delay" ? "none"
-          : known ? s.settings.fir : `not from the settings (bank ${f.path.source.toUpperCase()})`);
-  setText("eq-kind", `${f.eq.biquads} biquads per channel` +
-          (f.eq.change_running ? ", change running" : ""));
-  setText("eq-bank", `${f.eq.bank}` + (f.eq.upload_open ? " (upload open)" : ""));
-  setText("eq-crc", f.eq.crc === "00000000" ? "none since reset" : f.eq.crc);
   setText("eq-commits", String(f.eq.commits));
 
   // Counted by the FPGA since its last reset: the command frames that came in whole on each
@@ -366,11 +374,12 @@ function render(s) {
 let reachable = true;
 let ready = true;
 let busy = null;
+let current = null;             // the latest status
 
 function updateButtons() {
   for (const b of document.querySelectorAll("button")) {
-    // saving needs no FPGA
-    b.disabled = !reachable || (!ready && b.id !== "save") || b === busy;
+    b.disabled = !reachable || (!ready && !("noFpga" in b.dataset)) || "off" in b.dataset;
+    b.setAttribute("aria-disabled", String(b === busy));    // not disabled: that would take its focus away
   }
   $("export").classList.toggle("disabled", !reachable);
 }
@@ -393,8 +402,9 @@ async function poll() {
     setReachable(true);
     if ($("message").dataset.source === "poll") showMessage("");
     await updateEvents(s);
+    if (!busy) await updateSets(false);
   } catch (err) {
-    // It answers one request at a time, and settings with an EQ take seconds.
+    // It answers one request at a time, and loading a set takes a second or more.
     if (busy) return;
     setReachable(false);
     setText("xiao-status", "not reachable", "bad");
@@ -407,27 +417,43 @@ async function poll() {
   }
 }
 
-// body: an object, a string that is JSON already, or nothing.
-async function send(method, path, body, button) {
+// Send a change. body: an object (sent as JSON), a file, or nothing. fail: what to say before the reason if
+// it did not work, or a function of the HTTP status (0: no answer) that gives it. Whether it worked. The
+// answer is a status, or for a change of what is stored anything else. done: called once it has worked,
+// before the list of sets is loaded again.
+const SEND_TIMEOUT_MS = 20000, FILE_TIMEOUT_MS = 120000;
+
+async function send(method, path, body, button, fail = "Not applied", done = null) {
+  if (busy === button) return false;
   busy = button;
   updateButtons();
+  markSets();
+  let ok = false, code = 0;
   try {
+    const file = body instanceof Blob;
     const r = await fetch(path, {
       method,
-      headers: { "Content-Type": "application/json" },
-      body: typeof body === "object" ? JSON.stringify(body) : body,
+      headers: body === undefined ? {} : { "Content-Type": file ? "application/octet-stream" : "application/json" },
+      body: file || body === undefined ? body : JSON.stringify(body),
+      signal: AbortSignal.timeout(file ? FILE_TIMEOUT_MS : SEND_TIMEOUT_MS),
     });
+    code = r.status;
     const answer = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(answer.error || `HTTP ${r.status}`);
-    render(answer);
+    if (answer.settings) render(answer);
     showMessage("");
+    ok = true;
   } catch (err) {
-    showMessage(`Not ${path.endsWith("/save") ? "saved" : "applied"}: ${err.message}`);
+    showMessage(`${typeof fail === "function" ? fail(code) : fail}: ${err.message}`);
     $("message").dataset.source = "command";
   } finally {
     if (busy === button) busy = null;
     updateButtons();
+    markSets();
   }
+  if (ok && done) done();
+  await updateSets(true);       // which sets are in use may have changed, or the sets
+  return ok;
 }
 
 for (const b of document.querySelectorAll("#inputs button")) {
@@ -436,37 +462,72 @@ for (const b of document.querySelectorAll("#inputs button")) {
 $("bypass").addEventListener("click", (ev) => {
   send("PUT", "/api/bypass", { bypass: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
+for (const id of ["set-apply", "set-disable"]) {        // Disable applies "Default": no correction
+  $(id).addEventListener("click", (ev) => {
+    send("POST", `/api/sets/${ev.currentTarget.dataset.set}/play`, undefined, ev.currentTarget);
+  });
+}
+$("set-rename").addEventListener("submit", (ev) => {
+  ev.preventDefault();
+  const id = viewed;
+  send("POST", `/api/sets/${id}/rename`, { name: $("set-new-name").value }, $("set-rename-button"), "Not renamed", () => {
+    if (viewed === id) $("set-new-name").value = "";
+  });
+});
+$("set-delete").addEventListener("click", (ev) => {
+  const id = viewed;
+  if (!confirm(`Delete the filter set "${setName(id)}"?`)) return;
+  send("DELETE", `/api/sets/${id}`, undefined, ev.currentTarget, "Not deleted", () => {
+    if (viewed === id) goTo("/", true);
+  });
+});
 $("mute").addEventListener("click", (ev) => {
   send("PUT", "/api/mute", { mute: ev.currentTarget.dataset.state !== "1" }, ev.currentTarget);
 });
-$("save").addEventListener("click", (ev) => send("POST", "/api/settings/save", undefined, ev.currentTarget));
+$("save").addEventListener("click", (ev) => send("POST", "/api/settings/save", undefined, ev.currentTarget, "Not saved"));
 $("restore").addEventListener("click", (ev) => send("POST", "/api/settings/restore", undefined, ev.currentTarget));
+$("export").addEventListener("click", (ev) => {
+  const n = current && current.settings;
+  if (n && n.unsaved_changes && !confirm("The file will not have the changes that are not saved yet. Export it anyway?")) {
+    ev.preventDefault();
+  }
+});
 $("import").addEventListener("click", () => $("import-file").click());
 $("import-file").addEventListener("change", async (ev) => {
   const file = ev.target.files[0];
   ev.target.value = "";                 // the same file again is a change too
-  if (file) send("PUT", "/api/settings", await file.text(), $("import"));     // the XIAO checks it
+  if (file && confirm("Import replaces all settings on the box. Continue?")) {
+    // The XIAO checks the file. Without its clear refusal the new contents may be in place already.
+    await send("PUT", "/api/backup", file, $("import"), (code) =>
+      code >= 400 && code < 500 ? "Nothing was changed" : "Not known whether the import worked, look at the sets");
+  }
 });
 
 // The pages are all in index.html, which the firmware serves at each of their addresses
-// (FILES in main/web.c): the status at /, the events at /events. Links between them switch
-// without loading anything, so they work while the XIAO can't be reached too.
+// (FILES in main/web.c): the status at /, one filter set at /set?id=..., the events at /events. Links between
+// them switch without loading anything, so they work while the XIAO can't be reached too.
 function showPage() {
-  const events = location.pathname === "/events";
-  $("status-page").hidden = events;
-  $("events-page").hidden = !events;
-  document.title = events ? "FPGA EQ: events" : "FPGA EQ";
+  const id = location.pathname === "/set" ? new URLSearchParams(location.search).get("id") : null;
+  const set = /^\d+$/.test(id ?? "") ? Number(id) : null;
+  const page = location.pathname === "/events" ? "events-page" : set !== null ? "set-page" : "status-page";
+  for (const p of ["status-page", "set-page", "events-page"]) $(p).hidden = p !== page;
+  document.title = page === "events-page" ? "FPGA EQ: events" : "FPGA EQ";
   window.scrollTo(0, 0);
+  viewSet(set);
   updateEvents(null);
 }
-for (const a of document.querySelectorAll('a[href^="/"]')) {
-  a.addEventListener("click", (ev) => {
-    if (ev.ctrlKey || ev.shiftKey || ev.metaKey || ev.altKey) return;   // a new tab or window
-    ev.preventDefault();
-    history.pushState(null, "", a.href);
-    showPage();
-  });
+
+// replace: instead of the present page, so that Back doesn't lead there.
+function goTo(address, replace) {
+  history[replace ? "replaceState" : "pushState"](null, "", address);
+  showPage();
 }
+document.addEventListener("click", (ev) => {
+  const a = ev.target.closest('a[href^="/"]:not([download])');
+  if (!a || ev.ctrlKey || ev.shiftKey || ev.metaKey || ev.altKey) return;   // those: a new tab or window
+  ev.preventDefault();
+  goTo(a.href);
+});
 window.addEventListener("popstate", showPage);
 showPage();
 
