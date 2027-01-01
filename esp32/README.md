@@ -10,7 +10,8 @@ records: [docs/uart-link.md](../docs/uart-link.md#commands).
 the board core's protocol, and serves a JSON API and a status page: input select, EQ
 bypass, mute (2026-12-26), the S/PDIF errors, a XIAO card (whether it can be reached, firmware version,
 uptime, chip temperature, supply rails: 5 V on D1, 3.3 V on D2, Wi-Fi, the status
-records received, the lock wire's dips), an FPGA card: whether it runs and if not why,
+records received, the FPGA's PLL lock and its dips, read from the lock wire), an FPGA card:
+whether it runs and if not why,
 its build and uptime, the Cmod A7's sensors (temperature, supplies, the USB chip's 12
 MHz, the PLL's losses), the command frames and commands it counted, and, on a page of
 its own (`/events`), a list of what happened: the FPGA's last 32 lock

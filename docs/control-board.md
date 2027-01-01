@@ -207,7 +207,7 @@ R401 and R402. DIP pin 6 is next to the UART's pin 5, D8 next to its D9.
   the DIP pins. An FPGA design that does not use pin 6 (any before 2026-12-24) has its weak
   pull-down there (68–330 µA, DS181), about as strong as the XIAO's pull-up, so the test may then
   say either; nothing is sent in both cases. A missing 3.3 V supply shows on D2.
-  The page's "PLL lock" says "locked", "unlocked", or "no signal" for everything else.
+  The page's "FPGA PLL status" says "locked", "unlocked", or "no signal" for everything else.
 - **What of this was tested** (2026-12-24, with the firmware of that day): the open wire, before it
   was fitted, read "no signal"; losses of 1 s each read "unlocked". Not tested: an FPGA without
   configuration, one without its 3.3 V while VU is there, and a wire shorted to GND.
