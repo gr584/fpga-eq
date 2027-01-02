@@ -38,7 +38,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/lock_wire.c` | the FPGA's PLL lock on D8: level, dips and their length ([control-board.md](../docs/control-board.md#the-lock-wire)) |
 | `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, its stored lock losses and the XIAO's own events, its supplies over each second; lets the UART output float unless the lock has been steady for 100 ms ([control-board.md](../docs/control-board.md#when-the-xiao-talks-to-the-fpga)) |
 | `main/wifi.c` | Wi-Fi station: joins, tries again, restarts the driver ([below](#staying-on-the-network)) |
-| `main/online.c` | restarts the XIAO if it stays without Wi-Fi, and keeps a note of why in NVS |
+| `main/online.c` | undoes an update that stays without Wi-Fi, and keeps a note in NVS of why there was none |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
@@ -50,7 +50,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `host/check_api.py` | checks the API and the link from the PC against `selftest_proto.py` and `host/sets.py` |
 | `test/` | tests on the PC: [below](#tests-on-the-pc) |
 | `host/preview.py` | shows the page on the PC from `web/`, with the real XIAO's data; nothing built or flashed |
-| `host/wifi_bench.py` | tries the way back to the network on the box: the driver's restart, a minute and five minutes without Wi-Fi |
+| `host/wifi_bench.py` | tries the way back to the network on the box: the driver's restart, a minute and six minutes without Wi-Fi |
 | `host/ota.py` | updates the firmware over Wi-Fi and checks that it came up; `--refusals` checks that bad uploads are refused |
 
 ## Wi-Fi credentials
@@ -256,21 +256,25 @@ before, an update had left it off the network until the power was cut, for a rea
 |---|---|
 | every 10 s | tries to join again (a try that gets no answer is given up after 20 s) |
 | every minute | restarts the whole Wi-Fi driver, whatever the reason |
-| after 5 minutes | restarts itself, again and again; an app on trial is undone by that |
+| after 5 minutes | only an app on trial, which an update has just installed: restarts itself, and the bootloader goes back to the app before |
 
+- **No restart later** (user decision, 2027-01-01; until then every app restarted the XIAO after 5 minutes, again and
+  again): an app that has had an address once is no longer on trial and goes on trying, however long it takes.
 - **The sound goes on:** the FPGA plays without the XIAO, and a restarted XIAO sends it nothing
-  unless the FPGA was reset. Settings that were chosen but not saved are forgotten by the XIAO, though the FPGA
-  still plays them. It does not restart while the FPGA waits for its settings, for a minute at most.
+  unless the FPGA was reset. An update is not undone while the FPGA waits for its settings, for a minute at most.
 - **A hung driver** holds up only the task that calls it (`main/wifi.c`), which asks it for the signal every 2 s, so it is noticed
-  within 17 s even with an address. The main task, which never calls it,
-  restarts the XIAO, without ESP-IDF's `esp_wifi_stop()` on the way, which would hang as well. If the main task itself
+  within 17 s even with an address. The main task never calls it, so it can
+  still undo an update, without ESP-IDF's `esp_wifi_stop()` on the way, which would hang as well. An app that is not on
+  trial stays off the network then until somebody cuts the power; the note says `stuck`. If the main task itself
   stops for a minute, a watchdog restarts the XIAO (`last_reset`: `watchdog`).
 - **The note** (`wifi.last_outage`, and on the events page): `cause`: `not_joined` (with the driver's
   `reason`), `no_address` (joined, but none came), `refused` or `no_start` (with the `error`), `no_answer`, `stuck`;
   `firmware` that it happened to; `ended`; what it took: `wifi_restarts`, `xiao_restarted`; `test`. It is
-  written after a minute, so it is there even if somebody cuts the power then.
+  written after a minute, so it is there even if somebody cuts the power then, and again if the driver hangs later. Only
+  the last one is kept, without a date.
 - **To try it:** `PUT /api/debug/wifi {"off": n}` leaves the network until the n-th restart of the driver
-  (0: restart it now); `host/wifi_bench.py` does and checks it.
+  (0: restart it now; at most 10, about as many minutes); `host/wifi_bench.py` does and checks it. The undoing of an
+  update can't be tried that way: it takes an image that can't join, built with a wrong network name.
 
 ## Flash layout
 

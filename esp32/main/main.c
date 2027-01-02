@@ -7,7 +7,8 @@
  *
  * An app installed by an OTA update starts on trial (rollback is on in the bootloader):
  * it marks itself valid once the Wi-Fi has an address. Without one for 5 minutes the XIAO
- * restarts (online.c), which undoes an update that cannot get on the network.
+ * restarts (online.c), which undoes an update that cannot get on the network. Once valid, an app
+ * never does that: it goes on trying to join.
  */
 #include <stdbool.h>
 
@@ -69,7 +70,7 @@ void app_main(void)
     wifi_start();
     web_start();
 
-    /* This loop brings the box back if its Wi-Fi fails, so if it stops, the XIAO restarts. (ESP-IDF's own use of this
+    /* This loop undoes an update that has no Wi-Fi, so if it stops, the XIAO restarts. (ESP-IDF's own use of this
      * watchdog, for the idle task, only prints a message.) */
     const esp_task_wdt_config_t dog = {.timeout_ms = WATCHDOG_MS, .trigger_panic = true};
     ESP_ERROR_CHECK(esp_task_wdt_reconfigure(&dog));
@@ -83,7 +84,7 @@ void app_main(void)
             ESP_LOGI(TAG, "Wi-Fi is up: this app is now marked valid");
             trial = false;
         }
-        online_tick();
+        online_tick(trial);
         esp_task_wdt_reset();
         /* Also once soon after boot: after a reset the PC reopens the USB port too late
          * to see the start-up messages. */

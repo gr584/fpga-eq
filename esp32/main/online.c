@@ -1,8 +1,8 @@
-/* Restarts the XIAO if it stays without Wi-Fi, and keeps a note of why; see online.h.
+/* Undoes an update that stays without Wi-Fi, and keeps a note of why there was none; see online.h.
  *
  * All of it runs in the main task, which never calls the Wi-Fi driver. The note is written after a minute,
- * before the XIAO's restart if it says something new, and when there is an address again: a night without
- * the router costs a few writes. */
+ * when the driver hangs, before the restart that undoes an update, and when there is an address again: a
+ * night without the router costs three writes at most. */
 #include "online.h"
 
 #include <assert.h>
@@ -15,7 +15,6 @@
 #include "freertos/semphr.h"
 #include "nvs.h"
 
-#include "ota.h"
 #include "settings.h"
 
 #define SPACE   "online"
@@ -35,7 +34,7 @@ _Static_assert(sizeof(stored_t) == 44, "no gaps: it is compared as a whole");
 
 static SemaphoreHandle_t s_lock;    /* for s_note: the web server reads it */
 static stored_t s_note;             /* layout 0: none */
-static bool s_noted;                /* this time without an address has its note */
+static uint8_t s_noted;             /* this time without an address: 1 it has its note, 2 and that says that the driver hangs */
 static uint32_t s_restarts;         /* of the driver, this time */
 
 void online_init(void)
@@ -84,7 +83,7 @@ static void note(const wifi_state_t *w, bool restarting)
     /* One that has not ended went on through a restart. */
     const char *version = esp_app_get_description()->version;
     const bool goes_on = s_note.layout && !s_note.ended && !strncmp(s_note.firmware, version, sizeof s_note.firmware - 1);
-    if (goes_on && !restarting) {
+    if (goes_on && !restarting && w->cause != WIFI_STUCK) {
         return;
     }
     stored_t n;
@@ -95,11 +94,11 @@ static void note(const wifi_state_t *w, bool restarting)
     n.err = w->err;
     n.test = w->test;
     strlcpy(n.firmware, version, sizeof n.firmware);
-    n.xiao_restarted = restarting;
+    n.xiao_restarted = restarting || (goes_on && s_note.xiao_restarted);
     store(&n);
 }
 
-void online_tick(void)
+void online_tick(bool trial)
 {
     wifi_state_t w;
     wifi_state(&w);
@@ -110,19 +109,21 @@ void online_tick(void)
             n.wifi_restarts = (uint16_t)(s_restarts < UINT16_MAX ? s_restarts : UINT16_MAX);
             store(&n);
         }
-        s_noted = false;
+        s_noted = 0;
         s_restarts = 0;
         return;
     }
     s_restarts = w.restarts;
-    if (!w.configured && !ota_on_trial()) {
+    if (!w.configured && !trial) {
         return;                     /* without a network's name only an update is undone */
     }
-    if (w.down_ms >= WIFI_RESTART_MS && !s_noted) {
-        s_noted = true;
+    /* A driver that hangs may never come back, whatever it began with, so that is noted as well. */
+    const uint8_t noted = w.cause == WIFI_STUCK ? 2 : 1;
+    if (w.down_ms >= WIFI_RESTART_MS && s_noted < noted) {
+        s_noted = noted;
         note(&w, false);
     }
-    if (w.down_ms < ONLINE_RESTART_MS) {
+    if (!trial || w.down_ms < ONLINE_RESTART_MS) {
         return;
     }
     /* Not while the FPGA waits for its settings, in silence: that takes a second. But if it can't be done,
@@ -132,7 +133,7 @@ void online_tick(void)
         return;
     }
     note(&w, true);
-    ESP_LOGE(TAG, "no Wi-Fi for %lu s: restarting the XIAO", (unsigned long)(w.down_ms / 1000));
+    ESP_LOGE(TAG, "no Wi-Fi for %lu s: restarting the XIAO, which undoes the update", (unsigned long)(w.down_ms / 1000));
     wifi_leave_it();
     esp_restart();
 }

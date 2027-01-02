@@ -26,6 +26,8 @@
 #include "esp_timer.h"
 #include "sdkconfig.h"
 
+#include "wifi.h"
+
 #define HEAD_LEN \
     (sizeof(esp_image_header_t) + sizeof(esp_image_segment_header_t) + sizeof(esp_app_desc_t))
 
@@ -237,6 +239,7 @@ static void restart(void *arg)
 {
     (void)arg;
     ESP_LOGI(TAG, "restarting into the new app");
+    wifi_leave_it();        /* a driver that hangs must not keep the new app, and so its trial, from starting */
     esp_restart();
 }
 

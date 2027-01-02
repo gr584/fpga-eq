@@ -1,5 +1,5 @@
 """The XIAO without Wi-Fi: main/wifi.c and main/online.c against a driver that misbehaves (sim/wifi_shim.c), where time runs 50 times
-faster: a try every 0.2 s (10 s on the XIAO), the driver's restart after 1.2 s (1 minute), the XIAO's after 6 s (5 minutes). The web
+faster: a try every 0.2 s (10 s on the XIAO), the driver's restart after 1.2 s (1 minute), an update's undoing after 6 s (5 minutes). The web
 server of the simulator answers all the same."""
 
 from __future__ import annotations
@@ -41,7 +41,7 @@ def test_all_is_well(sim):                                                      
     sim.start()
     st = sim.until(up)
     assert st["wifi"]["restarts"] == 0 and st["wifi"]["last_outage"] is None and st["wifi"]["ip"] == "127.0.0.1"
-    time.sleep(7)                       # longer than until a restart
+    time.sleep(7)                       # longer than an update gets
     st = sim.status()
     assert up(st) and st["wifi"]["restarts"] == 0 and writes(sim) == 0
 
@@ -97,37 +97,66 @@ def test_a_restart_of_the_driver_helps(sim, mode, cause, reason, error):        
 
 
 @pytest.mark.parametrize("mode, cause", [("hidden", "not_joined"), ("address", "no_address"), ("nostart", "no_start"), ("stuck", "stuck")])
-def test_the_xiao_restarts(sim, mode, cause):                                           # noqa: F811
-    """After 5 minutes, also if the driver never returns from a call; again and again, and with few writes to the flash."""
+def test_an_update_is_undone(sim, mode, cause):                                         # noqa: F811
+    """After 5 minutes, also if the driver never returns from a call. The app before then tells why."""
     say(sim, mode)
-    for _ in range(3):
-        sim.start(wait=False)
-        wait_exit(sim, 9)
-        at = times(sim, "restarting the XIAO")
-        assert 6.0 <= at[-1] < 7.0, at
-    assert writes(sim) <= 2
+    sim.start("SIM_TRIAL=1", wait=False)
+    assert sim.status()["app"]["on_trial"]
+    wait_exit(sim, 9)
+    at = times(sim, "restarting the XIAO")
+    assert len(at) == 1 and 6.0 <= at[0] < 7.0, at
+    assert writes(sim) == (3 if mode == "stuck" else 2)
     n = len(times(sim, "restarting the driver"))        # every minute; the fifth is due together with the XIAO's
-    assert n == 3 if mode == "stuck" else 12 <= n <= 15, n
+    assert n == 1 if mode == "stuck" else 4 <= n <= 5, n
     say(sim, "")
-    sim.start()
-    st = sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 2)
-    x = st["wifi"]["last_outage"]
-    assert x["cause"] == cause and x["xiao_restarted"] and x["wifi_restarts"] == 0, x
-    assert writes(sim) <= 3
+    sim.start()                                         # as the bootloader does
+    x = sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 2)["wifi"]["last_outage"]
+    assert x["cause"] == cause and x["xiao_restarted"] and x["wifi_restarts"] == 0 and x["firmware"] == "new", x
 
 
-def test_a_driver_that_hangs_while_connected(sim):                                      # noqa: F811
-    """No event tells of it. It shows when the driver is asked for the signal, and the XIAO restarts 5 minutes after that."""
+@pytest.mark.parametrize("mode, cause", [("hidden", "not_joined"), ("address", "no_address"), ("nostart", "no_start")])
+def test_no_restart_later(sim, mode, cause):                                            # noqa: F811
+    """An app that is not on trial goes on, past the 5 minutes and the minute after them, and finds back. Few writes to the flash."""
+    say(sim, mode)
+    sim.start(wait=False)
+    time.sleep(9)
+    st = sim.status()                                   # (it still runs)
+    assert not up(st) and st["wifi"]["restarts"] >= 6 and not times(sim, "restarting the XIAO") and writes(sim) == 1, st["wifi"]
+    say(sim, "")
+    x = sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 3)["wifi"]["last_outage"]
+    assert x["cause"] == cause and not x["xiao_restarted"] and x["wifi_restarts"] >= 6 and x["firmware"] == "sim" and writes(sim) == 2, x
+
+
+def test_an_update_that_was_on_the_network_stays(sim):                                  # noqa: F811
+    """The trial ends with the first address: a later loss undoes nothing."""
+    sim.start("SIM_TRIAL=1")
+    assert not sim.until(up)["app"]["on_trial"]
+    say(sim, "hidden")
+    sim.sims.sh(f"touch {sim.dir}/wifi-drop")
+    time.sleep(9)
+    assert not up(sim.status()) and not times(sim, "restarting the XIAO")
+    say(sim, "")
+    assert not sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 3)["wifi"]["last_outage"]["xiao_restarted"]
+
+
+@pytest.mark.parametrize("mode", ["deaf", "stuck"])
+def test_a_driver_that_hangs(sim, mode):                                                # noqa: F811
+    """While connected (no event tells of it: it shows when the driver is asked for the signal), or when it is restarted during
+    an outage that began otherwise. Nothing but a reset helps then, which is left to somebody; the note says what it was."""
     sim.start()
     sim.until(up)
     time.sleep(1)
-    say(sim, "deaf")
+    say(sim, mode)
+    if mode == "stuck":
+        sim.sims.sh(f"touch {sim.dir}/wifi-drop")
     sim.until(lambda st: not up(st), 2)
-    wait_exit(sim, 9)
+    time.sleep(9)
+    assert not up(sim.status()) and not times(sim, "restarting the XIAO") and writes(sim) == (2 if mode == "stuck" else 1)
+    sim.kill()
     say(sim, "")
     sim.start()
     x = sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 2)["wifi"]["last_outage"]
-    assert x["cause"] == "stuck" and x["xiao_restarted"] and x["wifi_restarts"] == 0, x
+    assert x["cause"] == "stuck" and not x["xiao_restarted"] and x["wifi_restarts"] == 0, x
 
 
 def test_the_note_of_one_cut_short(sim):                                                # noqa: F811
@@ -145,7 +174,7 @@ def test_the_note_of_one_cut_short(sim):                                        
 def test_a_second_outage_starts_afresh(sim):                                            # noqa: F811
     """What one outage did is not told of the next."""
     say(sim, "hidden")
-    sim.start(wait=False)
+    sim.start("SIM_TRIAL=1", wait=False)
     wait_exit(sim, 9)
     say(sim, "")
     sim.start()
@@ -158,12 +187,12 @@ def test_a_second_outage_starts_afresh(sim):                                    
 
 
 def test_not_while_the_fpga_is_silent(sim):                                             # noqa: F811
-    """It never restarts while the FPGA waits for its settings, but not later than a minute after its time either."""
+    """An update is not undone while the FPGA waits for its settings, but not later than a minute after its time either."""
     sim.start()
     sim.until(up)
     sim.kill()
     say(sim, "hidden")
-    sim.start("SIM_LOSSES=30", wait=False)
+    sim.start("SIM_TRIAL=1 SIM_LOSSES=30", wait=False)
     wait_exit(sim, 11)
     at = times(sim, "restarting the XIAO")
     assert 6.0 <= at[-1] < 7.6, at
@@ -187,7 +216,7 @@ def test_on_request(sim):                                                       
     """PUT /api/debug/wifi, for trying it on the box."""
     sim.start()
     sim.until(up)
-    for bad in (-1, 1.5, 1001, "1", None, True):
+    for bad in (-1, 1.5, 11, "1", None, True):
         assert sim.api.call("PUT", "/api/debug/wifi", {"off": bad})[0] == 400
     assert sim.api.call("PUT", "/api/debug/wifi", {"off": 0})[0] == 200
     sim.until(lambda st: up(st) and st["wifi"]["restarts"] == 1, 2)
@@ -196,8 +225,9 @@ def test_on_request(sim):                                                       
     sim.until(lambda st: not up(st), 1)
     st = sim.until(lambda st: up(st) and st["wifi"]["last_outage"] and st["wifi"]["last_outage"]["ended"], 3)
     assert st["wifi"]["restarts"] == 2 and st["wifi"]["last_outage"]["test"] and st["wifi"]["last_outage"]["reason"] == 8
-    assert sim.api.call("PUT", "/api/debug/wifi", {"off": 1000})[0] == 200
-    wait_exit(sim, 9)
-    sim.start()
-    x = sim.until(lambda st: up(st) and st["wifi"]["last_outage"]["ended"], 2)["wifi"]["last_outage"]
-    assert x["test"] and x["xiao_restarted"], x
+    assert sim.api.call("PUT", "/api/debug/wifi", {"off": 6})[0] == 200         # past the 5 minutes: it finds back without a restart
+    sim.until(lambda st: not up(st), 1)
+    st = sim.until(up, 10)
+    assert st["wifi"]["restarts"] == 8 and not times(sim, "restarting the XIAO"), st["wifi"]
+    x = sim.until(lambda st: st["wifi"]["last_outage"]["ended"], 1)["wifi"]["last_outage"]
+    assert x["test"] and x["wifi_restarts"] == 6 and not x["xiao_restarted"], x

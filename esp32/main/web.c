@@ -32,7 +32,7 @@
  *   POST /api/debug/commands   {"commands": [["A", 0], ["D", 123], ...]}: raw commands,
  *                              then 'T' (EQ_DEBUG_API)
  *   PUT  /api/debug/wifi       {"off": n}: off the network until the n-th restart of the
- *                              Wi-Fi, one a minute; 0: restart it now (EQ_DEBUG_API)
+ *                              Wi-Fi, one a minute, at most 10; 0: restart it now (EQ_DEBUG_API)
  *   POST /api/ota              body: the app image (build/eq_ctl.bin); needs the password
  *   GET  /, /events, /set       the page; its script shows the part for the address
  *   GET  /app.js, /sets.js, /style.css
@@ -906,12 +906,12 @@ static esp_err_t put_debug_wifi(httpd_req_t *req)
         return ESP_OK;
     }
     const cJSON *v = cJSON_GetObjectItemCaseSensitive(body, "off");
-    const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= 1000 &&
+    const bool ok = cJSON_IsNumber(v) && v->valuedouble >= 0 && v->valuedouble <= WIFI_TEST_MAX &&
                     v->valuedouble == (double)(unsigned)v->valuedouble;
     const unsigned n = ok ? (unsigned)v->valuedouble : 0;
     cJSON_Delete(body);
     if (!ok) {
-        return send_error(req, "400 Bad Request", "\"off\" must be a whole number, 0 to 1000");
+        return send_error(req, "400 Bad Request", "\"off\" must be a whole number, 0 to 10");
     }
     wifi_test_off(n);
     return send_json(req, "200 OK", status_json());

@@ -4,6 +4,7 @@
  *
  * SIM_NO_STORAGE=1: the storage can't be opened until it has been formatted.
  * The Wi-Fi: see wifi_shim.c. Whatever its state, the web server answers.
+ * SIM_TRIAL=1: the app is "new" instead of "sim", and on trial until it has an address.
  * SIM_LOSSES=n: for n seconds the PLL loses its lock every now and then, at any moment.
  * A file DIR/no-writes: the flash can't be written.
  * A file DIR/lose-X: it loses it once, just before the next command X arrives, which is then the first one after
@@ -470,7 +471,7 @@ esp_err_t httpd_start(httpd_handle_t *out, const httpd_config_t *cfg)
 
 /* ---- the board ------------------------------------------------------------------------------------ */
 
-const esp_app_desc_t *esp_app_get_description(void) { static const esp_app_desc_t d = {"sim"}; return &d; }
+const esp_app_desc_t *esp_app_get_description(void) { static esp_app_desc_t d; snprintf(d.version, sizeof d.version, "%s", getenv("SIM_TRIAL") ? "new" : "sim"); return &d; }
 bool board_temperature(float *celsius) { *celsius = 40; return true; }
 bool board_rail(board_rail_t rail, board_rail_values_t *v)
 {
@@ -483,7 +484,8 @@ bool board_rail_recent_min(board_rail_t rail, float *volts) { return board_rail_
 uint32_t board_adc_restarts(void) { return 0; }
 const char *board_reset_reason(void) { return "power-on"; }
 void ota_running(ota_info_t *info) { *info = (ota_info_t){"ota_0", "sim", "", ""}; }
-bool ota_on_trial(void) { return false; }
+static bool s_trial;
+bool ota_on_trial(void) { return s_trial; }
 esp_err_t ota_open(size_t size, ota_job_t **job, char *why, size_t n) { (void)size; (void)job; snprintf(why, n, "no updates here"); return ESP_FAIL; }
 esp_err_t ota_feed(ota_job_t *job, const void *data, size_t len, char *why, size_t n) { (void)job; (void)data; (void)len; (void)why; (void)n; return ESP_FAIL; }
 esp_err_t ota_finish(ota_job_t *job, ota_info_t *info, char *why, size_t n) { (void)job; (void)info; (void)why; (void)n; return ESP_FAIL; }
@@ -619,7 +621,10 @@ static void main_loop(void *arg)
 {
     (void)arg;
     for (unsigned tick = 1;; tick++, vTaskDelay(5)) {
-        online_tick();
+        if (s_trial && wifi_connected()) {
+            s_trial = false;
+        }
+        online_tick(s_trial);
         if (tick % 100 == 0) {
             wifi_log_status();
         }
@@ -635,6 +640,7 @@ int main(int argc, char **argv)
     must(!chdir(argv[2]), "no such directory");
     mkdir("store", 0777);
     s_broken = getenv("SIM_NO_STORAGE") != NULL;
+    s_trial = getenv("SIM_TRIAL") != NULL;
     monitor_init();
     online_init();
     fpga_link_start();

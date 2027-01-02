@@ -2,7 +2,7 @@
 
     uv run python esp32/host/wifi_bench.py                 # 10 restarts of the Wi-Fi driver, one after the other
     uv run python esp32/host/wifi_bench.py --minute        # off for a minute, until the driver's restart
-    uv run python esp32/host/wifi_bench.py --xiao          # off for 5 minutes, until the XIAO restarts itself
+    uv run python esp32/host/wifi_bench.py --long          # off for 6 minutes: the XIAO must not restart (only an update on trial is undone after 5)
 
 The box can't be reached meanwhile, but plays on: the FPGA must come out of it as it went in. Needs the debug API
 (PUT /api/debug/wifi). If something is wrong with the firmware, only a power cut brings the box back."""
@@ -60,7 +60,7 @@ def main() -> int:
     ap.add_argument("--host", default="eq.local")
     ap.add_argument("-n", type=int, default=10, help="restarts of the driver")
     ap.add_argument("--minute", action="store_true")
-    ap.add_argument("--xiao", action="store_true")
+    ap.add_argument("--long", action="store_true")
     args = ap.parse_args()
     api = Api(args.host, 3.0)
     if args.minute:
@@ -68,11 +68,11 @@ def main() -> int:
         x = st["wifi"]["last_outage"]
         check(st["wifi"]["restarts"] == b["wifi"]["restarts"] + 1 and st["xiao"]["uptime_s"] > b["xiao"]["uptime_s"], "the driver was restarted, the XIAO was not")
         check(bool(x) and x["test"] and x["ended"] and x["wifi_restarts"] == 1 and not x["xiao_restarted"], f"its note: {x}")
-    elif args.xiao:
-        _, st, _ = go(api, 1000, 290, 400)
+    elif args.long:
+        b, st, _ = go(api, 6, 350, 420)
         x = st["wifi"]["last_outage"]
-        check(st["xiao"]["last_reset"] == "software" and st["xiao"]["uptime_s"] < 120, f"the XIAO has restarted itself ({st['xiao']['last_reset']})")
-        check(bool(x) and x["test"] and x["xiao_restarted"], f"its note: {x}")
+        check(st["wifi"]["restarts"] == b["wifi"]["restarts"] + 6 and st["xiao"]["uptime_s"] > b["xiao"]["uptime_s"], "the driver was restarted six times, the XIAO was not")
+        check(bool(x) and x["test"] and x["ended"] and x["wifi_restarts"] == 6 and not x["xiao_restarted"], f"its note: {x}")
     else:
         away, heap = [], []
         for _ in range(args.n):
