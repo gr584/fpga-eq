@@ -240,6 +240,11 @@ static void start_driver(void)
 static void restart_driver(void)
 {
     lock();
+    if (s_has_ip) {             /* only a test does that; the cause is still the last join's */
+        s_cause = WIFI_NOT_JOINED;
+        s_reason = WIFI_REASON_ASSOC_LEAVE;
+        s_err = ESP_OK;
+    }
     lost_address(esp_timer_get_time());
     s_restarting = true;
     s_ready = s_joined = s_trying = false;

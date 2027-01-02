@@ -222,6 +222,15 @@ def test_xiao_only():
     assert s.log.problems == {"fpga event": 4, "xiao uart": 1}
 
 
+def test_wifi_outage():
+    """It is no fault of the FPGA's; the requests that failed meanwhile are the problem."""
+    s = _Quiet()
+    s.link = None
+    s.on_api(_answer())
+    s.on_api(_answer([{"kind": "wifi_outage", "ago_s": 0.1, "lasted_s": 12.3, "cause": "not_joined", "reason": 200}]))
+    assert not s.log.problems and s.api_events == 1
+
+
 def test_losses_before_the_start():
     """The XIAO's list from before the soak is no problem; the rest of a burst that arrives with a
     later poll is one each."""

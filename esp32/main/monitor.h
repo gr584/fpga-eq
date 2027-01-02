@@ -1,6 +1,6 @@
 /* What the XIAO knows about the FPGA's health beyond its latest record: whether it runs, and
  * if not, why; what happened to it (its last 32 lock losses, which the FPGA itself stores, and
- * the last 64 events that only the XIAO can see); its supplies over each second. It also decides when the
+ * the last 64 events that only the XIAO can see, among them its own times without Wi-Fi); its supplies over each second. It also decides when the
  * XIAO may talk to the FPGA: only while the lock wire has been high for MONITOR_STEADY_MS
  * without a dip. Until then, and again from any dip on, the UART output floats: a high lock wire
  * proves that the FPGA has power, is configured and has its clock.
@@ -14,6 +14,7 @@
 
 #include "fpga_proto.h"
 #include "lock_wire.h"
+#include "wifi.h"
 
 #define MONITOR_STALE_MS 500    /* one record comes per 21 ms */
 #define MONITOR_STEADY_MS 100   /* the lock wire high for this long: the UART output goes on */
@@ -41,6 +42,7 @@ typedef enum {
     EV_SILENT,          /* records stopped; `state` says why */
     EV_BACK,            /* they came back, from the same configuration (if a lock loss stopped them,
                            it is in the losses) */
+    EV_WIFI,            /* the XIAO was without a Wi-Fi address, and has one again: one event for it all */
 } event_kind_t;
 
 /* The rails' lowest readings around an event; 0: unknown. */
@@ -49,17 +51,30 @@ typedef struct {
     float dip15;                /* the 3.3 V rail by the FPGA */
 } rail_mins_t;
 
+/* A time without a Wi-Fi address that is over. */
+typedef struct {
+    int64_t lasted_us;
+    wifi_cause_t cause;
+    uint8_t reason;             /* the driver's; 0: none */
+    esp_err_t err;
+    uint32_t driver_restarts;
+    bool test;                  /* somebody wanted it so (wifi_test_off) */
+} wifi_outage_t;
+
 typedef struct {
     event_kind_t kind;
-    int64_t at_us;              /* esp_timer time */
+    int64_t at_us;              /* esp_timer time; EV_WIFI: of its end */
     fpga_state_t state;         /* EV_SILENT */
     uint32_t gap_ms;            /* between the records on both sides (not EV_SILENT) */
     double wire_us;             /* how long the lock wire was low; 0: no dip seen */
     rail_mins_t low;
-    struct {                    /* EV_CONFIGURED: the last record before it */
-        uint32_t losses, wd, tests, uptime_s, build_id;
-        double max_out_us;      /* the longest loss; 0: none, or unknown */
-    } before;
+    union {
+        struct {                /* EV_CONFIGURED: the last record before it */
+            uint32_t losses, wd, tests, uptime_s, build_id;
+            double max_out_us;  /* the longest loss; 0: none, or unknown */
+        } before;
+        wifi_outage_t wifi;     /* EV_WIFI; the rest up to here stays 0 */
+    };
 } event_t;
 
 typedef struct {
@@ -112,6 +127,9 @@ void monitor_wrong_format(void);
 
 /* board, once a second, when it publishes the rails: the FPGA's window ends too. */
 void monitor_second(void);
+
+/* online.c: there is an address again. */
+void monitor_wifi_outage(const wifi_outage_t *o);
 
 void monitor_get(monitor_t *m);
 

@@ -6,8 +6,8 @@
  *   error             esp_wifi_connect() fails, and no event follows
  *   silent            a try never ends
  *   nostart           the driver can't be loaded (which counts as a try)
- *   stuck             tries fail, and esp_wifi_stop() never returns
- *   deaf              joins, and then no call of the driver returns
+ *   stuck             tries fail, and esp_wifi_stop() does not return while it is so
+ *   deaf              joins, and then no call of the driver returns while it is so
  * Without it all is well. A file DIR/wifi-drop: the connection is lost, once.
  *
  * esp_restart() ends the program with the exit code 42. */
@@ -188,7 +188,7 @@ esp_err_t esp_wifi_start(void)
 esp_err_t esp_wifi_stop(void)
 {
     while (mode_is("stuck") || mode_is("deaf")) {
-        pause();
+        usleep(5000);
     }
     if (!s_loaded) {
         return ESP_ERR_WIFI_NOT_INIT;
@@ -240,7 +240,7 @@ esp_err_t esp_wifi_disconnect(void)
 esp_err_t esp_wifi_sta_get_ap_info(wifi_ap_record_t *r)
 {
     while (mode_is("deaf")) {
-        pause();
+        usleep(5000);
     }
     *r = (wifi_ap_record_t){.ssid = "sim", .primary = 6, .rssi = -50};
     return ESP_OK;
@@ -263,40 +263,3 @@ void esp_restart(void)
     fprintf(stderr, "shim: restart\n");
     _exit(42);
 }
-
-/* ---- nvs ---- */
-
-static const char *s_space;
-static void nvs_path(char out[64], const char *key) { snprintf(out, 64, "nvs-%s-%s", s_space, key); }
-esp_err_t nvs_open(const char *space, int mode, nvs_handle_t *h)
-{
-    (void)mode;
-    s_space = space;
-    *h = 1;
-    return ESP_OK;
-}
-esp_err_t nvs_get_blob(nvs_handle_t h, const char *key, void *out, size_t *len)
-{
-    (void)h;
-    char path[64];
-    nvs_path(path, key);
-    FILE *f = fopen(path, "rb");
-    if (!f) {
-        return ESP_ERR_NOT_FOUND;
-    }
-    *len = fread(out, 1, *len, f);
-    fclose(f);
-    return ESP_OK;
-}
-esp_err_t nvs_set_blob(nvs_handle_t h, const char *key, const void *data, size_t len)
-{
-    (void)h;
-    char path[64];
-    nvs_path(path, key);
-    FILE *f = fopen(path, "wb");
-    must(f && fwrite(data, 1, len, f) == len && !fclose(f), "no file for nvs");
-    fprintf(stderr, "shim: nvs write\n");
-    return ESP_OK;
-}
-esp_err_t nvs_commit(nvs_handle_t h) { (void)h; return ESP_OK; }
-void nvs_close(nvs_handle_t h) { (void)h; }

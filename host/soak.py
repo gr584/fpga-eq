@@ -678,6 +678,9 @@ class Soak:
             self.api_losses |= {e["id"] for e in lost}
             new += [{"kind": "lock_lost"} | e for e in lost[::-1]]
         for e in new:
+            if e["kind"] == "wifi_outage":     # the requests without an answer have been reported
+                self.log.line(f"  the XIAO was without Wi-Fi for {e['lasted_s']:.0f} s: {e['cause']}, reason {e['reason']}")
+                continue
             text = ", ".join(f"{a_} {b_}" for a_, b_ in e.items() if b_ is not None)
             if e["kind"] in ("lock_lost", "configured"):
                 self.reset_t = time.monotonic()

@@ -14,8 +14,8 @@ records received, the FPGA's PLL lock and its dips, read from the lock wire), an
 whether it runs and if not why,
 its build and uptime, the Cmod A7's sensors (temperature, supplies, the USB chip's 12
 MHz, the PLL's losses), the command frames and commands it counted, and, on a page of
-its own (`/events`), a list of what happened: the FPGA's last 32 lock
-losses and the XIAO's last 64 events. Values that are no longer current are
+its own (`/events`), a list of what happened, with dates: the FPGA's last 32 lock
+losses and the XIAO's last 64 events, among them its Wi-Fi outages. Values that are no longer current are
 greyed out with their age (2026-12-24). Since 2026-12-14 the build uses the **UART
 link** (D9 TX, D10 RX) by default and runs on the XIAO, which sits on the breadboard
 with the Cmod A7, powered from its VU, with no USB cable: updates go over Wi-Fi only.
@@ -38,7 +38,7 @@ work on the XIAO, with rollback; see [Updates over Wi-Fi](#updates-over-wi-fi).
 | `main/lock_wire.c` | the FPGA's PLL lock on D8: level, dips and their length ([control-board.md](../docs/control-board.md#the-lock-wire)) |
 | `main/monitor.c` | puts the records, the lock wire and the rails together: the FPGA's state, its stored lock losses and the XIAO's own events, its supplies over each second; lets the UART output float unless the lock has been steady for 100 ms ([control-board.md](../docs/control-board.md#when-the-xiao-talks-to-the-fpga)) |
 | `main/wifi.c` | Wi-Fi station: joins, tries again, restarts the driver ([below](#staying-on-the-network)) |
-| `main/online.c` | undoes an update that stays without Wi-Fi, and keeps a note in NVS of why there was none |
+| `main/online.c` | undoes an update that stays without Wi-Fi, and reports every outage to the list of events |
 | `main/fpga_link.c` | the link: parses status records, keeps the latest, sends command sequences and waits for a newer record that shows the change |
 | `main/fpga_uart.c` | the real transport: UART1, 1 Mbaud, D9 TX / D10 RX |
 | `main/fpga_mock.c` | the mock FPGA, as the Cmod A7 (90.625 MHz, its EQ: 32 biquads, 1024-word uploads, crossfaded changes): takes command frames, keeps the FPGA's state, sends records every 21 ms and per `T`, with fixed sensor readings and build `0123abc-dirty`; checks EQ and FIR uploads as the FPGA does |
@@ -185,7 +185,7 @@ To try something by hand: `bash esp32/test/sim/build.sh /tmp/eqsim`, then there 
 | Field | What |
 |---|---|
 | `firmware`, `app` | version; running slot, version, build time, ELF SHA-256, `on_trial` |
-| `wifi` | address, signal; `restarts` of the driver since the XIAO's start; `last_outage`: the note of the last time without an address for over a minute, `null` if there is none ([below](#staying-on-the-network)) |
+| `wifi` | address, signal; `restarts` of the driver since the XIAO's start; the outages are in the [events](#the-events) |
 | `xiao` | `uptime_s`; `last_reset`: why it last started; `adc_restarts`: times the ADC fell silent and was started again; `heap`: free memory now and at its lowest, bytes; `temperature_c`: the ESP32-C6's die, not the air; `rail_5v_v`, `rail_3v3_v`: VU on D1 and the 3.3 V rail on D2 over the last second as `{min, avg, max}` in volts, `null` in the first second or if the ADC failed, meaningless without the [dividers](../docs/control-board.md#measuring-the-rails); `rail_5v_lowest_v`, `rail_3v3_lowest_v`: the lowest since the start |
 | `monitor` | `state`: `running`, or why not (`starting`: locked just now, `no_records` although locked, `unlocked`, `no_power`, `silent`: nor is the lock wire driven, so the FPGA is not configured or its wires are off, `not_seen` since the start, `wrong_format`: the two builds don't match, `wire_fault`: records arrive although the lock wire is low); `uart_output_on`: commands go out; `lock_wire`: `high`, `steady_ms` (high for so long without a dip; `null`: low), `driven` (false: the pin floats, so the wire is open or the FPGA not configured), `dips`, `last_us`, `longest_us`, `cut_offs` (pauses because of too many edges); `last_outage_us`, `longest_outage_us`: how long the PLL was unlocked, by the FPGA's own count; `events_total`: the XIAO's own [events](#the-events) since its start |
 | `settings` | `state`: `idle`, or after a reset of the FPGA `waiting`, `restoring` or `paused`; `error`: why the last try failed; `load_error`: why the saved settings can't be used (the box then started muted); `saved`, `unsaved_changes`, `storage_ok`; the chosen `input`, `set` (its number), `bypass` and `auto_idle`; `fpga_differs`: which of `input`, `bypass`, `auto_idle`, `set` the FPGA has otherwise (input 3, or a change over USB or the debug API); `restores` since the start, `last_restore_ms`; `pause_s` |
@@ -198,6 +198,11 @@ To try something by hand: `bash esp32/test/sim/build.sh /tmp/eqsim`, then there 
 Two lists, each newest first. The page loads them only while its events page is open, and shows them
 as one. `losses_total` and `events_total` are also in the status (`fpga_sensors.pll_lock_losses`,
 `monitor.events_total`), so a program sees there when to load the lists again.
+
+**Dates:** the XIAO has no clock with a date and asks for none. Every entry says how long ago it was (`ago_s`, to the
+millisecond), and `uptime_s` beside the lists is the XIAO's uptime at that moment; the page makes the dates from these with the
+clock of the device that shows it. So an event has its date even if it happened before the XIAO had any network. All of this is
+in RAM and gone when the XIAO restarts.
 
 - **`losses`:** the FPGA's last 32 lock losses since it was configured, as it stores them
   ([uart-link.md](../docs/uart-link.md#stored-lock-losses)); `losses_total` counts all of them
@@ -214,6 +219,11 @@ as one. `losses_total` and `events_total` are also in the status (`fpga_sensors.
   `wire_us` and the rails as above. `configured` means that the FPGA started afresh, which clears its
   losses: `before` has the last known `build`, `uptime_s`, `pll_lock_losses`, `watchdog_resets`,
   `lock_tests` and `longest_outage_us`.
+- **`wifi_outage`**, also in `events`: a time without a Wi-Fi address, one event for all of it, listed once it is over. `ago_s`: its end;
+  `lasted_s`; `cause`: `not_joined` (with the driver's `reason` and `reason_text`), `no_address` (joined, but none came), `refused` or
+  `no_start` (with the `error`), `no_answer`, `stuck` (the driver hung), `starting`; of an outage of over a minute it is the cause after a
+  minute, of a shorter one how it began; `driver_restarts`; `test`. The first join after the XIAO's start counts only if it takes over
+  a minute.
 
 ## Updates over Wi-Fi
 
@@ -265,13 +275,10 @@ before, an update had left it off the network until the power was cut, for a rea
 - **A hung driver** holds up only the task that calls it (`main/wifi.c`), which asks it for the signal every 2 s, so it is noticed
   within 17 s even with an address. The main task never calls it, so it can
   still undo an update, without ESP-IDF's `esp_wifi_stop()` on the way, which would hang as well. An app that is not on
-  trial stays off the network then until somebody cuts the power; the note says `stuck`. If the main task itself
+  trial stays off the network then until somebody cuts the power. If the main task itself
   stops for a minute, a watchdog restarts the XIAO (`last_reset`: `watchdog`).
-- **The note** (`wifi.last_outage`, and on the events page): `cause`: `not_joined` (with the driver's
-  `reason`), `no_address` (joined, but none came), `refused` or `no_start` (with the `error`), `no_answer`, `stuck`;
-  `firmware` that it happened to; `ended`; what it took: `wifi_restarts`, `xiao_restarted`; `test`. It is
-  written after a minute, so it is there even if somebody cuts the power then, and again if the driver hangs later. Only
-  the last one is kept, without a date.
+- **The history** of the outages is in the list of [events](#the-events), in RAM only (user decision, 2027-01-01; before, a note of the
+  last one was kept in the flash). So nothing is left to tell why an update was undone, or what was before somebody cut the power.
 - **To try it:** `PUT /api/debug/wifi {"off": n}` leaves the network until the n-th restart of the driver
   (0: restart it now; at most 10, about as many minutes); `host/wifi_bench.py` does and checks it. The undoing of an
   update can't be tried that way: it takes an image that can't join, built with a wrong network name.
@@ -282,7 +289,7 @@ before, an update had left it off the network until the power was cut, for a rea
 
 | Partition | Offset | Size | Use |
 |---|---|---|---|
-| nvs | 0x9000 | 24 KB | Wi-Fi calibration; the note of the last time without Wi-Fi |
+| nvs | 0x9000 | 24 KB | Wi-Fi calibration |
 | otadata | 0xF000 | 8 KB | which app slot boots |
 | phy_init | 0x11000 | 4 KB | RF data (ESP-IDF default) |
 | ota_0, ota_1 | 0x20000, 0x1A0000 | 1.5 MB each | the app (with the web page), two slots for updates over Wi-Fi |

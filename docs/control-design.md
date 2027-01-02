@@ -276,7 +276,8 @@ the firmware never overwrites the filter sets; LittleFS keeps the user's data on
   stores and sends one per record ([uart-link.md](uart-link.md#stored-lock-losses)), with the
   rails' lowest values around those it saw happen; and the last 64 events that only the XIAO can
   see: the FPGA configured again (with its counters from before, because the FPGA's losses start at 1
-  again), records stopped and back. Both are in RAM and gone with its power. It talks to the FPGA only while the
+  again), records stopped and back, and its own Wi-Fi outages (since 2027-01-01). Both are in RAM and gone with its power.
+  It keeps no dates: the page makes them, from how long ago an event was. It talks to the FPGA only while the
   lock has been steady for 100 ms, and lets its UART output float otherwise
   ([control-board.md](control-board.md#when-the-xiao-talks-to-the-fpga), 2026-12-25). The settings come
   back after a loss as described [below](#apply-save-restore-and-mute).

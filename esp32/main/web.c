@@ -7,7 +7,8 @@
  *                              latest record (every 21 ms) with its sensors. link.stale: the
  *                              record is old, `fpga` and `fpga_sensors` are the last known
  *   GET  /api/events           what happened: the FPGA's last 32 lock losses and the XIAO's
- *                              last 64 events, each newest first; the status has their numbers
+ *                              last 64 events, each newest first; the status has their numbers.
+ *                              Times as seconds ago: the box has no date, the reader does
  *   PUT  /api/input            {"input": 1|2|3}: optical, coax, generator
  *   PUT  /api/bypass           {"bypass": true|false}; off needs an EQ uploaded since the
  *                              FPGA's last reset
@@ -61,7 +62,6 @@
 #include "fpga_link.h"
 #include "mdns.h"
 #include "monitor.h"
-#include "online.h"
 #include "ota.h"
 #include "sets.h"
 #include "sdkconfig.h"
@@ -382,31 +382,6 @@ static cJSON *app_json(const ota_info_t *info)
     return o;
 }
 
-/* The last time without an address for over a minute, from the flash; null: none yet. */
-static cJSON *outage_json(void)
-{
-    online_note_t n;
-    online_note(&n);
-    if (!n.known) {
-        return cJSON_CreateNull();
-    }
-    cJSON *o = cJSON_CreateObject();
-    cJSON_AddStringToObject(o, "cause", wifi_cause_name(n.cause));
-    add_number_or_null(o, "reason", n.reason != 0, n.reason);
-    cJSON_AddStringToObject(o, "reason_text", wifi_reason_text(n.reason));
-    if (n.err != ESP_OK) {
-        cJSON_AddStringToObject(o, "error", esp_err_to_name(n.err));
-    } else {
-        cJSON_AddNullToObject(o, "error");
-    }
-    cJSON_AddStringToObject(o, "firmware", n.firmware);
-    cJSON_AddBoolToObject(o, "ended", n.ended);
-    cJSON_AddNumberToObject(o, "wifi_restarts", n.wifi_restarts);
-    cJSON_AddBoolToObject(o, "xiao_restarted", n.xiao_restarted);
-    cJSON_AddBoolToObject(o, "test", n.test);
-    return o;
-}
-
 static cJSON *status_json(void)
 {
     cJSON *o = cJSON_CreateObject();
@@ -448,7 +423,6 @@ static cJSON *status_json(void)
     wifi_state_t ws;
     wifi_state(&ws);
     cJSON_AddNumberToObject(w, "restarts", ws.restarts_total);
-    cJSON_AddItemToObject(w, "last_outage", outage_json());
 
     monitor_t *m = malloc(sizeof *m);    /* too big for this task's stack */
     if (!m) {
@@ -499,13 +473,19 @@ static void add_rail_mins(cJSON *j, const rail_mins_t *r)
     add_number_or_null(j, "dip15_min_v", r->dip15 > 0, r->dip15);
 }
 
+/* Seconds, to the millisecond, so that a reader gets the same date for an event every time. */
+static double ago_s(int64_t at_us, int64_t now)
+{
+    return (double)((now - at_us) / 1000) / 1000;
+}
+
 /* A loss of the PLL's lock. The fields from gap_ms on are the XIAO's: null if it did not see
  * the loss happen, the first two also if another followed before the next record. */
 static cJSON *loss_json(const loss_t *x, int64_t now)
 {
     cJSON *j = cJSON_CreateObject();
     cJSON_AddNumberToObject(j, "id", x->fpga.id);
-    cJSON_AddNumberToObject(j, "ago_s", (double)((now - x->at_us) / 1000000));
+    cJSON_AddNumberToObject(j, "ago_s", ago_s(x->at_us, now));
     cJSON_AddNumberToObject(j, "uptime_s", x->fpga.uptime_s);
     cJSON_AddNumberToObject(j, "tick", x->fpga.tick);
     add_number_or_null(j, "after_previous_us", x->after_us > 0, x->after_us);
@@ -519,13 +499,36 @@ static cJSON *loss_json(const loss_t *x, int64_t now)
     return j;
 }
 
+static cJSON *wifi_outage_json(const event_t *e, int64_t now)
+{
+    const wifi_outage_t *o = &e->wifi;
+    cJSON *j = cJSON_CreateObject();
+    cJSON_AddStringToObject(j, "kind", "wifi_outage");
+    cJSON_AddNumberToObject(j, "ago_s", ago_s(e->at_us, now));
+    cJSON_AddNumberToObject(j, "lasted_s", (double)(o->lasted_us / 1000) / 1000);
+    cJSON_AddStringToObject(j, "cause", wifi_cause_name(o->cause));
+    add_number_or_null(j, "reason", o->reason != 0, o->reason);
+    cJSON_AddStringToObject(j, "reason_text", wifi_reason_text(o->reason));
+    if (o->err != ESP_OK) {
+        cJSON_AddStringToObject(j, "error", esp_err_to_name(o->err));
+    } else {
+        cJSON_AddNullToObject(j, "error");
+    }
+    cJSON_AddNumberToObject(j, "driver_restarts", o->driver_restarts);
+    cJSON_AddBoolToObject(j, "test", o->test);
+    return j;
+}
+
 static cJSON *event_json(const event_t *e, int64_t now)
 {
+    if (e->kind == EV_WIFI) {
+        return wifi_outage_json(e, now);
+    }
     static const char *const KIND[] = {
         [EV_CONFIGURED] = "configured", [EV_SILENT] = "records_stopped", [EV_BACK] = "records_back"};
     cJSON *j = cJSON_CreateObject();
     cJSON_AddStringToObject(j, "kind", KIND[e->kind]);
-    cJSON_AddNumberToObject(j, "ago_s", (double)((now - e->at_us) / 1000000));
+    cJSON_AddNumberToObject(j, "ago_s", ago_s(e->at_us, now));
     if (e->kind == EV_SILENT) {
         cJSON_AddStringToObject(j, "state", fpga_state_name(e->state));
     } else {
@@ -577,13 +580,11 @@ static esp_err_t get_events(httpd_req_t *req)
     const int64_t now = esp_timer_get_time();
     httpd_resp_set_type(req, "application/json");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    char text[80];
+    char text[80], total[12] = "null";
     if (m->have_losses) {
-        snprintf(text, sizeof text, "{\"losses_total\":%lu,\"losses\":[",
-                 (unsigned long)m->losses_total);
-    } else {
-        strcpy(text, "{\"losses_total\":null,\"losses\":[");
+        snprintf(total, sizeof total, "%lu", (unsigned long)m->losses_total);
     }
+    snprintf(text, sizeof text, "{\"uptime_s\":%.3f,\"losses_total\":%s,\"losses\":[", (double)now / 1e6, total);
     esp_err_t err = httpd_resp_sendstr_chunk(req, text);
     for (int i = 0; err == ESP_OK && i < m->n_losses; i++) {
         err = send_item(req, i ? "," : "", loss_json(&m->losses[i], now));

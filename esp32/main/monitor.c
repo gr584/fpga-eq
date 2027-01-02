@@ -83,7 +83,9 @@ static void settle_events(void)
         if (now - e->at_us > SETTLE_US) {
             break;
         }
-        take_rails(&e->low);
+        if (e->kind != EV_WIFI) {
+            take_rails(&e->low);
+        }
     }
     for (int i = 0; i < FPGA_LOSSES; i++) {
         if (s_seen[i].id && now - s_seen[i].record_us <= SETTLE_US) {
@@ -381,6 +383,15 @@ void monitor_start(void)
     if (xTaskCreate(monitor_task, "monitor", 4096, NULL, 7, NULL) != pdPASS) {
         ESP_LOGE(TAG, "no memory for the monitor task");
     }
+}
+
+void monitor_wifi_outage(const wifi_outage_t *o)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_ring[s_mon.events_total++ % MONITOR_EVENTS] = (event_t){.kind = EV_WIFI, .at_us = esp_timer_get_time(), .wifi = *o};
+    xSemaphoreGive(s_lock);
+    ESP_LOGW(TAG, "%lu s without Wi-Fi: %s, reason %u, error 0x%x", (unsigned long)(o->lasted_us / 1000000), wifi_cause_name(o->cause),
+             o->reason, (unsigned)o->err);
 }
 
 void monitor_get(monitor_t *m)

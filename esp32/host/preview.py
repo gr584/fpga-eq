@@ -59,6 +59,11 @@ def event(ago_s: int, kind: str, v5: float, v33: float, dip15: float | None, wir
                 dip15_min_v=dip15, **kw)
 
 
+def wifi(ago_s: int, lasted_s: float, cause: str, reason=None, reason_text="", error=None, restarts=0, test=False) -> dict:
+    return dict(kind="wifi_outage", ago_s=ago_s, lasted_s=lasted_s, cause=cause, reason=reason, reason_text=reason_text, error=error,
+                driver_restarts=restarts, test=test)
+
+
 # As main/web.c writes GET /api/events, newest first; ago_s at the start of this script.
 BURST = (4.66, 3.19, 3.214)
 EVENTS = {
@@ -71,10 +76,15 @@ EVENTS = {
         loss(31, 5230, 7.1, after_us=20.3, rails=BURST),
         loss(30, 5230, 6.85, rails=BURST),
     ] + [loss(n, 7000 + 10 * (29 - n), 6.85, after_us=1e7) for n in range(29, 2, -1)],
-    "events_total": 5,
+    "events_total": 10,
     "events": [
+        wifi(40, 11.3, "not_joined", 200, "lost the access point: signal too weak?"),
         event(95, "records_back", 4.74, 3.26, 3.281, gap_ms=2140),
         event(97, "records_stopped", 4.74, 3.26, None, state="no_records"),
+        wifi(600, 366.1, "not_joined", 8, restarts=6, test=True),
+        wifi(1400, 95000.0, "not_joined", 201, "network not found: name wrong, out of range, or 5 GHz only?", restarts=1580),
+        wifi(3000, 75.0, "no_start", error="ESP_ERR_NO_MEM", restarts=1),
+        wifi(5200, 130.0, "no_address", restarts=2),
         event(8000, "configured", 4.75, 3.27, 3.282, gap_ms=1890, wire_us=1850000.0,
               before=dict(build="0ec0e0e", uptime_s=93000, pll_lock_losses=5, watchdog_resets=2,
                           lock_tests=3, longest_outage_us=199957.3)),
@@ -88,8 +98,8 @@ EVENTS = {
 
 def fake_events() -> dict:
     """The answer to GET /api/events with --fake events."""
-    up = int(time.monotonic() - T0)
-    return EVENTS | {k: [dict(e, ago_s=e["ago_s"] + up) for e in EVENTS[k]] for k in ("losses", "events")}
+    up = round(time.monotonic() - T0, 3)
+    return EVENTS | {"uptime_s": 99000 + up} | {k: [dict(e, ago_s=e["ago_s"] + up) for e in EVENTS[k]] for k in ("losses", "events")}
 
 
 def band(type_: str, f: float, q: float, gain_db: float | None = None, on: bool = True) -> dict:

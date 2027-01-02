@@ -35,6 +35,14 @@ function uptime(sec) {
   return `${x} s`;
 }
 
+// A date and time here; without the date if it is the same day as `after`.
+function dateTime(ms, after = null) {
+  const two = (n) => String(n).padStart(2, "0");
+  const day = (d) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
+  const d = new Date(ms), time = [d.getHours(), d.getMinutes(), d.getSeconds()].map(two).join(":");
+  return after !== null && day(d) === day(new Date(after)) ? time : `${day(d)} ${time}`;
+}
+
 // A time in microseconds, to three digits.
 function duration(us) {
   if (us < 1000) return `${us.toPrecision(3)} µs`;
@@ -127,7 +135,7 @@ function renderMonitor(s) {
 // The rails' lowest values around an event, by who measured them.
 function lowest(e) {
   const by = (adc, rails) => {
-    const v = rails.filter((x) => x[1] !== null).map((x) => `${x[0]} rail read ${x[1].toFixed(2)} V`);
+    const v = rails.filter((x) => (x[1] ?? null) !== null).map((x) => `${x[0]} rail read ${x[1].toFixed(2)} V`);
     return v.length ? [`${adc} ${v.join(", ")}`] : [];
   };
   const low = [...by("XIAO ADC", [["5 V", e.rail_5v_min_v], ["3.3 V", e.rail_3v3_min_v]]),
@@ -147,7 +155,28 @@ function lossText(x) {
           ...wdResets(x.watchdog_resets)];
 }
 
+// Why the XIAO had no Wi-Fi.
+const WIFI_CAUSES = {
+  starting: "nothing had happened yet",
+  no_start: "its Wi-Fi driver did not start",
+  refused: "its Wi-Fi driver refused to connect",
+  no_answer: "a try to connect never came to an end",
+  not_joined: "it could not join the network, or lost it",
+  no_address: "it joined the network, but got no address",
+  stuck: "its Wi-Fi driver hung",
+};
+
+function outageText(e) {
+  return [`Wi-Fi outage, lasted ${uptime(Math.round(e.lasted_s))} until ${dateTime(e.at, e.at - e.lasted_s * 1000)}`,
+          ...(e.test ? ["test"] : []),
+          WIFI_CAUSES[e.cause] || e.cause,
+          ...(e.reason !== null ? [`reason ${e.reason}${e.reason_text ? ` (${e.reason_text})` : ""}`] : []),
+          ...(e.error !== null ? [e.error] : []),
+          ...(e.driver_restarts ? [count(e.driver_restarts, "restart of the Wi-Fi driver", "restarts of the Wi-Fi driver")] : [])];
+}
+
 function eventText(e) {
+  if (e.kind === "wifi_outage") return outageText(e);
   if (e.kind === "records_stopped") return ["records stopped", (STATES[e.state] || [e.state])[0]];
   if (e.kind === "records_back") return ["records back"];
   if (e.kind !== "configured") return [e.kind];
@@ -159,17 +188,28 @@ function eventText(e) {
            ...(b.longest_outage_us !== null ? [`longest ${duration(b.longest_outage_us)}`] : [])].join(", ")];
 }
 
-// The FPGA's lock losses and the XIAO's own events in one list. a: /api/events, received age
-// seconds ago.
-function renderEvents(a, age) {
-  const list = [...a.events.map((e) => [e, eventText(e), false]),
+// When the XIAO started, by this device's clock. The XIAO has no date, only the time since its start, so the dates are
+// made here: also those of events from before it had a network. Kept from one list to the next, so that they don't jump
+// with the time an answer takes; a start later than that means that it has restarted, or that the clocks have drifted apart.
+let started = null;
+
+function dateEvents(a) {
+  const t = Date.now() - a.uptime_s * 1000;
+  if (!(t >= started && t <= started + POLL_TIMEOUT_MS)) started = t;      // (also if it is null or not a number)
+  for (const e of [...a.events, ...a.losses]) e.at = started + (a.uptime_s - e.ago_s) * 1000;
+}
+
+// The FPGA's lock losses and the XIAO's own events in one list, by when they began. a: /api/events, with dates.
+function renderEvents(a) {
+  const list = [...a.events.map((e) => [e, eventText(e), e.kind === "wifi_outage" && !e.test]),
                 ...a.losses.map((x) => [x, lossText(x), !x.lock_test])];
-  list.sort((p, q) => p[0].ago_s - q[0].ago_s);     // stable: the order within a second stays
+  const began = (e) => e.at - (e.lasted_s ?? 0) * 1000;
+  list.sort((p, q) => began(q[0]) - began(p[0]));   // stable: the order of equal times stays
   $("event-list").replaceChildren(...list.map(([e, parts, bad]) => {
     const li = document.createElement("li");
-    if (e.wire_us !== null) parts.push(`wire low ${duration(e.wire_us)}`);
+    if ((e.wire_us ?? null) !== null) parts.push(`wire low ${duration(e.wire_us)}`);
     if ((e.gap_ms ?? null) !== null) parts.push(`${e.gap_ms} ms without records`);
-    li.textContent = `${uptime(e.ago_s + age)} ago: ${[...parts, ...lowest(e)].join("; ")}`;
+    li.textContent = `${dateTime(began(e))}: ${[...parts, ...lowest(e)].join("; ")}`;
     li.className = bad ? "bad" : "";
     return li;
   }));
@@ -181,30 +221,7 @@ function renderEvents(a, age) {
        : total > held ? ` (the last ${held} are listed).` : ".");
   const own = `Other events since the XIAO started: ${a.events_total}` +
     (a.events_total > a.events.length ? ` (the last ${a.events.length} are listed).` : ".");
-  $("events-note").textContent = `${losses} ${own} Newest first.`;
-}
-
-// The last time the XIAO had no address for over a minute: it keeps this in its flash, without a date.
-const WIFI_CAUSES = {
-  starting: "nothing had happened yet",
-  no_start: "its Wi-Fi driver did not start",
-  refused: "its Wi-Fi driver refused to connect",
-  no_answer: "a try to connect never came to an end",
-  not_joined: "it could not join the network, or lost it",
-  no_address: "it joined the network, but got no address",
-  stuck: "its Wi-Fi driver hung",
-};
-
-function renderOutage(x) {
-  $("wifi-note").hidden = !x;
-  if (!x) return;
-  const why = [WIFI_CAUSES[x.cause] || x.cause,
-               ...(x.reason !== null ? [`reason ${x.reason}${x.reason_text ? `: ${x.reason_text}` : ""}`] : []),
-               ...(x.error !== null ? [x.error] : [])];
-  const did = [...(x.wifi_restarts ? [count(x.wifi_restarts, "restart of the Wi-Fi", "restarts of the Wi-Fi")] : []),
-               ...(x.xiao_restarted ? ["the XIAO restarting itself"] : [])];
-  $("wifi-note").textContent = `The XIAO's last time without Wi-Fi for over a minute${x.test ? " (a test)" : ""}: ` +
-    `${why.join("; ")}. ${did.length ? `It took ${did.join(" and ")}. ` : ""}Firmware then: ${x.firmware}.`;
+  $("events-note").textContent = `${losses} ${own} Newest first, in this device's time.`;
 }
 
 // The list is loaded only while its page is open: at once, when its numbers change (and three
@@ -229,14 +246,16 @@ async function updateEvents(s) {
         signal: AbortSignal.timeout(POLL_TIMEOUT_MS),
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
-      events = await r.json();
+      const a = await r.json();
+      dateEvents(a);
+      events = a;
       eventsAt = Date.now();
       if (eventsSoon > 0) eventsSoon--;
     } catch (err) {         // tried again at the next poll; a list from before stays
       error = `The list could not be loaded (${err.message}). `;
     }
   }
-  if (events) renderEvents(events, Math.floor((Date.now() - eventsAt) / 1000));
+  if (events) renderEvents(events);
   if (error) $("events-note").textContent = error + (events ? $("events-note").textContent : "");
 }
 
@@ -335,7 +354,6 @@ function setSwitch(id, on) {
 function render(s) {
   const f = s.fpga;
   setText("firmware", s.firmware);
-  renderOutage(s.wifi.last_outage);
   setText("wifi", s.wifi.connected ? `${s.wifi.ip}, ${s.wifi.rssi_dbm} dBm` : "not connected",
           s.wifi.rssi_dbm < -80 ? "warn" : "");
   setText("records", `${s.link.records}, lost ${s.link.records_lost}, CRC errors ${s.link.crc_errors}` +

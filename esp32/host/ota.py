@@ -115,7 +115,7 @@ def wait_back(api: Api, want_sha: str, want_slot: str, limit_s: float) -> dict |
                 print(f"      back after {time.monotonic() - t0:.1f} s")
                 return st
             if app.get("elf_sha256") != want_sha and time.monotonic() - t0 > 15:
-                print(f"      {app.get('version')} is back after {time.monotonic() - t0:.0f} s, not the new one: {st['wifi'].get('last_outage')}")
+                print(f"      {app.get('version')} is back after {time.monotonic() - t0:.0f} s, not the new one: that did not get on the network, or crashed")
                 return st
         except (OSError, http.client.HTTPException, ValueError):
             pass

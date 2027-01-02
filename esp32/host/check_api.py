@@ -151,9 +151,6 @@ def check_xiao(st: dict) -> None:
 def check_wifi(api: Api, st: dict) -> None:
     w = st["wifi"]
     check(w["connected"] and isinstance(w["restarts"], int), f"Wi-Fi driver restarted {w['restarts']} times since the XIAO's start")
-    x = w["last_outage"]
-    check(x is None or x["cause"] in ("starting", "no_start", "refused", "no_answer", "not_joined", "no_address", "stuck") and x["ended"],
-          f"its last time without Wi-Fi: {x}")
     check(api.call("PUT", "/api/debug/wifi", {"off": -1})[0] == 400, "a wrong request to leave the network is refused")
 
 
@@ -195,6 +192,13 @@ def check_events(api: Api) -> dict:
         check(ago == sorted(ago) and all(a >= 0 for a in ago), f"  the {name}' times are in order")
         for e in ev[name][:12]:
             print(f"      {e}")
+    up = ev["uptime_s"]
+    check(abs(up - st["xiao"]["uptime_s"]) < 10, f"  given {up} s after the XIAO's start")
+    for e in ev["events"]:
+        if e["kind"] == "wifi_outage":
+            check(0 < e["lasted_s"] <= up - e["ago_s"] + 0.01 and e["driver_restarts"] >= 0 and isinstance(e["test"], bool)
+                  and e["cause"] in ("starting", "no_start", "refused", "no_answer", "not_joined", "no_address", "stuck"),
+                  f"  without Wi-Fi for {e['lasted_s']} s: {e['cause']}, reason {e['reason']}")
     return ev
 
 
@@ -263,8 +267,8 @@ def lock_test(api: Api, cycles: int, paused: bool, mute: bool) -> None:
     check(e is not None, "  the loss is in the event list")
     if e is None:
         return
-    # whole seconds, rounded down; a request may take seconds when the Wi-Fi is bad
-    check(t1 - t0 - 1.5 <= e["ago_s"] <= t2 - t0, f"  {e['ago_s']} s ago; the command was sent "
+    # the loss's time is good to about 1 s; a request may take seconds when the Wi-Fi is bad
+    check(t1 - t0 - 1.5 <= e["ago_s"] <= t2 - t0 + 1.0, f"  {e['ago_s']} s ago; the command was sent "
           f"{t1 - t0:.1f} to {t2 - t0:.1f} s before the answer")
     print(f"      {e}")
     check(e["lock_test"] and e["watchdog_resets"] == b["fpga_sensors"]["watchdog_resets"]

@@ -33,6 +33,12 @@ def kept(st: dict) -> dict:
             "losses": st["fpga_sensors"]["pll_lock_losses"]}
 
 
+def outage(api: Api) -> dict | None:
+    """The latest in the box's list of events."""
+    time.sleep(1.0)                     # it is listed up to 250 ms after the box has its address
+    return next((e for e in api.call("GET", "/api/events")[1]["events"] if e["kind"] == "wifi_outage"), None)
+
+
 def go(api: Api, off: int, least: float, most: float) -> tuple[dict, dict, float]:
     """Off until the driver's restart number `off`; the status before and after, and how long it was away."""
     before = status(api)
@@ -67,15 +73,15 @@ def main() -> int:
         raise SystemExit("the box does not answer")
     api = Api(st["wifi"]["ip"], 3.0)    # by its address: after minutes without the box, the PC may take long to find its name again
     if args.minute:
-        b, st, _ = go(api, 1, 55, 90)
-        x = st["wifi"]["last_outage"]
+        b, st, dt = go(api, 1, 55, 90)
+        x = outage(api)
         check(st["wifi"]["restarts"] == b["wifi"]["restarts"] + 1 and st["xiao"]["uptime_s"] > b["xiao"]["uptime_s"], "the driver was restarted, the XIAO was not")
-        check(bool(x) and x["test"] and x["ended"] and x["wifi_restarts"] == 1 and not x["xiao_restarted"], f"its note: {x}")
+        check(bool(x) and x["test"] and x["driver_restarts"] == 1 and abs(x["lasted_s"] - dt) < 10, f"its event: {x}")
     elif args.long:
-        b, st, _ = go(api, 6, 350, 420)
-        x = st["wifi"]["last_outage"]
+        b, st, dt = go(api, 6, 350, 420)
+        x = outage(api)
         check(st["wifi"]["restarts"] == b["wifi"]["restarts"] + 6 and st["xiao"]["uptime_s"] > b["xiao"]["uptime_s"], "the driver was restarted six times, the XIAO was not")
-        check(bool(x) and x["test"] and x["ended"] and x["wifi_restarts"] == 6 and not x["xiao_restarted"], f"its note: {x}")
+        check(bool(x) and x["test"] and x["driver_restarts"] == 6 and abs(x["lasted_s"] - dt) < 10, f"its event: {x}")
     else:
         away, heap = [], []
         for _ in range(args.n):

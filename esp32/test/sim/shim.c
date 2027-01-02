@@ -642,7 +642,6 @@ int main(int argc, char **argv)
     s_broken = getenv("SIM_NO_STORAGE") != NULL;
     s_trial = getenv("SIM_TRIAL") != NULL;
     monitor_init();
-    online_init();
     fpga_link_start();
     monitor_start();
     esp_timer_handle_t every;
