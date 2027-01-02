@@ -62,7 +62,10 @@ def main() -> int:
     ap.add_argument("--minute", action="store_true")
     ap.add_argument("--long", action="store_true")
     args = ap.parse_args()
-    api = Api(args.host, 3.0)
+    st = status(Api(args.host, 10.0))
+    if st is None:
+        raise SystemExit("the box does not answer")
+    api = Api(st["wifi"]["ip"], 3.0)    # by its address: after minutes without the box, the PC may take long to find its name again
     if args.minute:
         b, st, _ = go(api, 1, 55, 90)
         x = st["wifi"]["last_outage"]
