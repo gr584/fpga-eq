@@ -423,6 +423,11 @@ Written to the flash and verified; the board booted it. **The optical loopback w
 audio with this build was checked the next day, below. (Earlier builds that day had the optical pins on DIP
 10 and 20, then 39 and 29; all carry the same build identifier, `172df19-dirty`.)
 
+2027-01-01, **auto idle** ([docs/optical-board.md](../docs/optical-board.md#switched-off-without-an-input)), a build of commit 8d54c81:
+setup +1.495 ns, hold +0.014 ns, 8,110 LUTs (39.0 %), 11,110 registers, 36 block RAM tiles, 49 DSPs. Written to the flash
+and verified, together with the XIAO's firmware of the same commit. `esp32/host/check_api.py --lock-test` and the full
+`host/selftest.py` with audio at every rate pass, the resampler bypass bit for bit. Kept in `cmoda7/build/` as `cmoda7_top_8d54c81.*`.
+
 2026-12-31, **two slots** ([docs/filter-sets.md](../docs/filter-sets.md#3-fpga); status format 12), a build of commit ba4f5f1:
 setup +0.357 ns (the enable of the status record's shift register, 94 %
 routing, as on 2026-12-27), hold +0.019 ns, 8,086 LUTs (38.9 %), 11,071 registers, 36 block RAM tiles, 49 DSPs. Written to the
