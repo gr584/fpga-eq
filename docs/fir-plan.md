@@ -297,6 +297,10 @@ The FIR's pre-peak window is built from this mask, as an FDW before the peak (DR
 
 ## 4. Lip sync and latency budget
 
+> **Measured 2027-01-01: [lip-sync.md](lip-sync.md), which wins over this section.** From the Apple TV the sound is 80 ms (60 fps) to
+> 151 ms (24 fps) **before** the picture, so lip sync does not limit the filter's delay. The target is now the longest one,
+> **4,096 samples** (86.2 ms for the box; user decision), instead of class 1,024. There is no AVR in the chain.
+
 ### 4.1 The chain can only add audio delay
 
 - **Apple TV Wireless Audio Sync** (Settings > Video and Audio > Calibration, with an iPhone):
@@ -366,6 +370,9 @@ Content itself may be off by up to half a frame (±20.8 ms at 24 fps).
 - Classes above 1,024 (up to N − 1 is possible) only if the TV's optical output is measured ≥ 25 ms early.
 
 ### 4.3a TV Bypass test (LG C1, in F5)
+
+Done 2027-01-01 without the box: at 60 fps no difference between Bypass on and off with the slider at 0 (sound 79 and 81 ms early); at 24 fps the runs
+differ too much from each other to tell ([lip-sync.md](lip-sync.md#result)).
 
 At box latency 0.85 ms (no FIR), in the picture mode the user watches in (and again in game mode if it is used: it changes the picture latency):
 
@@ -996,7 +1003,7 @@ Each step starts only on the user's go-ahead. "User" marks steps that need the u
 
 | # | Question | Recommended default |
 |---|---|---|
-| 1 | Latency class (decided 2026-12-26: as recommended) | **1,024 (22.2 ms box total)** for the first calibration; 512 or 256 after F5/F12 if lip sync or the A/B test say so (no rebuild) |
+| 1 | Latency class (decided 2026-12-26: as recommended; **replaced 2027-01-01 by 4,096 samples**, [lip-sync.md](lip-sync.md)) | **1,024 (22.2 ms box total)** for the first calibration; 512 or 256 after F5/F12 if lip sync or the A/B test say so (no rebuild) |
 | 2 | Phase correction: option A (LF linearization from ~100 Hz), B (crossover only), or magnitude only | **build all three, A as the default**, decided by the blind test in F12 |
 | 3 | Taps per channel (decided 2026-12-26: as recommended) | **8,192**; 10,240 only if F6's data show a gain |
 | 4 | Chain order FIR → IIR, with per-bank IIR node 0 (an IIR model and RTL change) (decided 2026-12-26: as recommended) | **yes** |

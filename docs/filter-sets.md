@@ -329,7 +329,8 @@ User decisions, 2026-12-31:
 - Bypass skips both FIR and EQ, and their delay, at full level.
 - Sets come from the PC. Editing bands on the page may come later.
 - Import replaces everything; the page doesn't count what it replaces.
-- No lip sync delay until the TV has been measured ([12](#12-left-out)).
+- No lip sync delay until the TV has been measured ([12](#12-left-out)). Measured 2027-01-01; the target is now a
+  peak at 4,096 samples for every set, "Default" too, not built yet ([lip-sync.md](lip-sync.md#what-the-target-takes)).
 
 Settled while writing this, to be changed if the user wants it otherwise:
 
@@ -383,9 +384,9 @@ Settled while writing this, to be changed if the user wants it otherwise:
 
 ## 12. Left out
 
-- **A lip sync delay** for the whole box, on top of the filters' delay. Whether it is needed shows when the TV
-  has been measured. If so, first try sets made with a later peak (`host/design.py --delay`, up to 4,096 samples),
-  which needs no new FPGA build but does nothing for the bypass. A delay stage of its own, up to 85 ms, would take about 6 of
+- **A lip sync delay** for the whole box, on top of the filters' delay. The TV has been measured (2027-01-01,
+  [lip-sync.md](lip-sync.md)): from the Apple TV the sound is 80 to 151 ms early. First come sets made with a later peak
+  (`host/design.py --delay 4096`), which need no new FPGA build but do nothing for the bypass and shorten the FIR's tail. A delay stage of its own, up to 85 ms, would take about 6 of
   the 14 free block RAM tiles (our estimate) and a new build.
 - **Editing bands on the page,** which needs the filter design in C on the XIAO
   ([control-design.md, 7](control-design.md#7-coefficients-where-they-are-computed)).
